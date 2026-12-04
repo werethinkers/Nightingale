@@ -1,35 +1,80 @@
 "use client";
 import { create } from "zustand";
-import { costBreakdown, placeFurniture, sampleImagePlan, type Plan } from "./plan";
-import type { Action } from "./voice";
-import { formatINR, formatFtIn } from "./units";
-import { WALL_COLORS, FLOORS } from "./materials";
+import { migrate, sampleImagePlan, checkPlan, type Plan } from "./plan";
+import type { Edit, ParseResult, ViewMode } from "./voice";
+import { costPlan, formatINR } from "./cost";
+import { generateHome, type GenReport } from "./generator";
+
+export type InspectMode = "solid" | "xray" | "exploded" | "section";
+export type Change = {
+  label: string; at: number;
+  costBefore: number; costAfter: number;
+  issuesBefore: number; issuesAfter: number;
+  /** Everything downstream that was regenerated from the same plan object. */
+  downstream: string[];
+};
 
 type State = {
   plan: Plan;
   past: Plan[];
   future: Plan[];
   selectedId: string | null;
-  view: "2d" | "3d";
+  view: ViewMode;
+  inspect: { id: string; mode: InspectMode } | null;
   lastRoomIds: string[];
+  lastFurnitureIds: string[];
   highlightIds: string[];
   cloudId: string | null;
-  setPlan: (p: Plan, opts?: { resetHistory?: boolean }) => void;
-  update: (fn: (p: Plan) => Plan) => void;
+  levels: Plan[] | null;
+  levelIndex: number;
+  genReport: GenReport | null;
+  lastChange: Change | null;
+  marginRate: number;
+  overlays: { clearance: boolean; lux: boolean; dims: boolean };
+  setPlan: (p: Plan, opts?: { resetHistory?: boolean; label?: string }) => void;
+  update: (fn: (p: Plan) => Plan, label?: string) => void;
   select: (id: string | null) => void;
-  setView: (v: "2d" | "3d") => void;
+  setView: (v: ViewMode) => void;
+  setInspect: (i: { id: string; mode: InspectMode } | null) => void;
   undo: () => void;
   redo: () => void;
-  apply: (actions: Action[]) => { spoken: string; problems: string[] };
+  runVoice: (r: Extract<ParseResult, { ok: true }>) => string;
   setCloudId: (id: string | null) => void;
+  setLevels: (levels: Plan[], report: GenReport | null) => void;
+  switchLevel: (i: number) => void;
+  setMargin: (m: number) => void;
+  toggleOverlay: (k: keyof State["overlays"]) => void;
   dragStart: Plan | null;
   beginDrag: () => void;
   dragUpdate: (fn: (p: Plan) => Plan) => void;
-  endDrag: () => void;
+  endDrag: (label?: string) => void;
 };
 
 const clone = (p: Plan): Plan => structuredClone(p);
-const LS_KEY = "nightingale:plan:v1";
+const LS_KEY = "nightingale:plan:v2";
+const total = (p: Plan) => costPlan(p).total;
+const issueCount = (p: Plan) => checkPlan(p).filter((i) => i.level === "error").length;
+
+/** What else changed when the plan changed: the blueprint's "downstream updates" panel. */
+function downstreamOf(before: Plan, after: Plan): string[] {
+  const out: string[] = [];
+  const changedFurn = after.furniture.filter((f) => {
+    const b = before.furniture.find((x) => x.id === f.id);
+    return !b || JSON.stringify(b) !== JSON.stringify(f);
+  });
+  if (changedFurn.length) out.push(`3D model, BOM and shop drawing for ${changedFurn.length} piece${changedFurn.length > 1 ? "s" : ""}`);
+  const changedRooms = after.rooms.filter((r) => { const b = before.rooms.find((x) => x.id === r.id); return !b || JSON.stringify(b) !== JSON.stringify(r); });
+  if (changedRooms.length) out.push(`Plan, 3D walls, DXF and BOQ for ${changedRooms.map((r) => r.name).slice(0, 4).join(", ")}${changedRooms.length > 4 ? "…" : ""}`);
+  if (before.openings.length !== after.openings.length) out.push("Door and window schedule, wall openings in 3D");
+  if (before.lights.length !== after.lights.length) out.push("Lighting plan and lux heatmap");
+  if (JSON.stringify(before.palette) !== JSON.stringify(after.palette)) out.push("Every room that uses the palette");
+  out.push("Live cost, client share link");
+  return out;
+}
+
+function changeOf(before: Plan, after: Plan, label: string): Change {
+  return { label, at: Date.now(), costBefore: total(before), costAfter: total(after), issuesBefore: issueCount(before), issuesAfter: issueCount(after), downstream: downstreamOf(before, after) };
+}
 
 export const useStudio = create<State>((set, get) => ({
   plan: sampleImagePlan(),
@@ -37,87 +82,92 @@ export const useStudio = create<State>((set, get) => ({
   future: [],
   selectedId: null,
   view: "2d",
+  inspect: null,
   lastRoomIds: [],
+  lastFurnitureIds: [],
   highlightIds: [],
   cloudId: null,
+  levels: null,
+  levelIndex: 0,
+  genReport: null,
+  lastChange: null,
+  marginRate: 0.25,
+  overlays: { clearance: true, lux: false, dims: true },
   setCloudId: (id) => set({ cloudId: id }),
+  setMargin: (m) => set({ marginRate: m }),
+  toggleOverlay: (k) => set((s) => ({ overlays: { ...s.overlays, [k]: !s.overlays[k] } })),
   dragStart: null,
   beginDrag: () => set((s) => ({ dragStart: s.plan })),
   dragUpdate: (fn) => set((s) => ({ plan: fn(clone(s.plan)) })),
-  endDrag: () => set((s) => (s.dragStart && s.dragStart !== s.plan ? { past: [...s.past, s.dragStart].slice(-100), future: [], dragStart: null } : { dragStart: null })),
-  setPlan: (p, opts) => set((s) => ({ plan: p, past: opts?.resetHistory ? [] : [...s.past, s.plan].slice(-100), future: [], selectedId: null })),
-  update: (fn) => set((s) => ({ past: [...s.past, s.plan].slice(-100), future: [], plan: fn(clone(s.plan)) })),
+  endDrag: (label = "Drag") => set((s) => (s.dragStart && s.dragStart !== s.plan
+    ? { past: [...s.past, s.dragStart].slice(-100), future: [], dragStart: null, lastChange: changeOf(s.dragStart, s.plan, label) }
+    : { dragStart: null })),
+  setPlan: (p, opts) => set((s) => ({ plan: migrate(p), past: opts?.resetHistory ? [] : [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: opts?.label ? changeOf(s.plan, p, opts.label) : s.lastChange })),
+  update: (fn, label = "Edit") => set((s) => {
+    const next = fn(clone(s.plan));
+    return { past: [...s.past, s.plan].slice(-100), future: [], plan: next, lastChange: changeOf(s.plan, next, label) };
+  }),
   select: (id) => set({ selectedId: id }),
   setView: (v) => set({ view: v }),
-  undo: () => set((s) => (s.past.length ? { plan: s.past[s.past.length - 1], past: s.past.slice(0, -1), future: [s.plan, ...s.future] } : s)),
-  redo: () => set((s) => (s.future.length ? { plan: s.future[0], future: s.future.slice(1), past: [...s.past, s.plan] } : s)),
+  setInspect: (i) => set({ inspect: i, view: i ? "inspect" : get().view === "inspect" ? "3d" : get().view }),
+  undo: () => set((s) => (s.past.length ? { plan: s.past[s.past.length - 1], past: s.past.slice(0, -1), future: [s.plan, ...s.future], lastChange: changeOf(s.plan, s.past[s.past.length - 1], "Undo") } : s)),
+  redo: () => set((s) => (s.future.length ? { plan: s.future[0], future: s.future.slice(1), past: [...s.past, s.plan], lastChange: changeOf(s.plan, s.future[0], "Redo") } : s)),
+  setLevels: (levels, report) => set((s) => ({ levels, levelIndex: 0, genReport: report, plan: levels[0], past: [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: changeOf(s.plan, levels[0], "Generated plan") })),
+  switchLevel: (i) => set((s) => {
+    if (!s.levels?.[i]) return s;
+    const levels = [...s.levels]; levels[s.levelIndex] = s.plan;
+    return { levels, levelIndex: i, plan: levels[i], past: [], future: [], selectedId: null };
+  }),
 
-  /** Apply parsed voice actions as ONE undo step. */
-  apply: (actions) => {
+  /** Apply a parsed voice sentence as ONE undo step and return the spoken confirmation. */
+  runVoice: (r) => {
     const s = get();
-    const problems: string[] = [];
     const spoken: string[] = [];
-    let changed = false;
-    const next = clone(s.plan);
-    let roomIds: string[] = s.lastRoomIds;
     const highlight: string[] = [];
-    const nameOf = (id: string) => next.rooms.find((r) => r.id === id)?.name ?? "room";
-
-    for (const a of actions) {
-      switch (a.type) {
-        case "undo": get().undo(); spoken.push("Undone."); break;
-        case "redo": get().redo(); spoken.push("Redone."); break;
-        case "view": set({ view: a.mode }); spoken.push(a.mode === "3d" ? "Showing 3D." : "Showing the 2D plan."); break;
-        case "select": set({ selectedId: a.roomId }); roomIds = [a.roomId]; spoken.push(`Selected ${nameOf(a.roomId)}.`); break;
+    let planChanged = false;
+    const before = s.plan;
+    for (const e of r.edits as Edit[]) {
+      switch (e.kind) {
+        case "undo": get().undo(); spoken.push(e.say); break;
+        case "redo": get().redo(); spoken.push(e.say); break;
+        case "view": if (e.inspect) set({ inspect: { id: e.inspect.id, mode: e.inspect.mode ?? "solid" }, view: "inspect", selectedId: e.inspect.id }); else set({ view: e.mode }); spoken.push(e.say); break;
+        case "select": set({ selectedId: e.id }); spoken.push(e.say); break;
         case "cost": {
-          const c = costBreakdown(s.plan);
-          spoken.push(`Estimated finishing cost is ${formatINR(c.low)} to ${formatINR(c.high)}.`);
+          const c = costPlan(get().plan, { marginRate: s.marginRate });
+          if (e.roomId) {
+            const lines = c.lines.filter((l) => l.roomId === e.roomId);
+            const t = lines.reduce((a, l) => a + l.total, 0);
+            spoken.push(`${lines[0]?.room ?? "That room"} comes to ${formatINR(t)} including GST, over ${lines.length} line items.`);
+          } else spoken.push(`The estimate is ${formatINR(c.total)} including 18% GST: materials ${formatINR(c.material)}, labour ${formatINR(c.labour)}, at ${c.city} rates.`);
           break;
         }
-        case "setWall":
-          for (const id of a.roomIds) { const r = next.rooms.find((x) => x.id === id); if (r) { r.wallColor = a.color; highlight.push(id); changed = true; } }
-          roomIds = a.roomIds;
-          spoken.push(`${a.roomIds.map(nameOf).join(", ")} walls are now ${WALL_COLORS.find((c) => c.id === a.color)?.name}.`);
-          break;
-        case "setFloor":
-          for (const id of a.roomIds) { const r = next.rooms.find((x) => x.id === id); if (r) { r.floor = a.material; highlight.push(id); changed = true; } }
-          roomIds = a.roomIds;
-          spoken.push(`${a.roomIds.map(nameOf).join(", ")} floor is now ${FLOORS.find((f) => f.id === a.material)?.name}.`);
-          break;
-        case "resize": {
-          const r = next.rooms.find((x) => x.id === a.roomId); if (!r) break;
-          if (a.dim === "w") r.w = a.mm; else r.h = a.mm;
-          // keep furniture inside the room
-          for (const f of next.furniture.filter((f) => f.roomId === r.id)) {
-            f.x = Math.min(Math.max(f.x, r.x), r.x + r.w - f.w);
-            f.y = Math.min(Math.max(f.y, r.y), r.y + r.h - f.h);
-          }
-          highlight.push(r.id); changed = true; roomIds = [r.id];
-          spoken.push(`${r.name} ${a.dim === "w" ? "width" : "length"} set to ${formatFtIn(a.mm)}.`);
+        case "costDelta": {
+          const lc = get().lastChange;
+          if (!lc) { spoken.push("Nothing has changed yet."); break; }
+          const d = lc.costAfter - lc.costBefore;
+          spoken.push(d === 0 ? `“${lc.label}” didn't change the cost.` : `“${lc.label}” ${d > 0 ? "added" : "saved"} ${formatINR(Math.abs(d))}. The total is now ${formatINR(lc.costAfter)}.`);
           break;
         }
-        case "addFurniture": {
-          const r = next.rooms.find((x) => x.id === a.roomId); if (!r) break;
-          const f = placeFurniture(a.kind, r);
-          if (!f) { problems.push(`That doesn't fit in ${r.name} with walking space around it.`); break; }
-          next.furniture.push(f); highlight.push(f.id); changed = true; roomIds = [r.id];
-          spoken.push(`Added to ${r.name}.`);
+        case "generate": {
+          const g = generateHome(e.brief);
+          if (!g.plans.length) { spoken.push(g.report.errors.join(" ")); break; }
+          get().setLevels(g.plans, g.report);
+          spoken.push(e.say);
           break;
         }
-        case "removeFurniture":
-          next.furniture = next.furniture.filter((f) => !a.ids.includes(f.id)); changed = true;
-          spoken.push("Removed.");
-          break;
-        case "rename": {
-          const r = next.rooms.find((x) => x.id === a.roomId); if (r) { r.name = a.name; changed = true; spoken.push(`Renamed to ${a.name}.`); }
-          break;
-        }
+        case "plan": planChanged = true; highlight.push(...e.highlight); spoken.push(e.say); break;
       }
     }
-    if (changed) set((st) => ({ past: [...st.past, st.plan].slice(-100), future: [], plan: next }));
-    set({ lastRoomIds: roomIds, highlightIds: highlight });
-    if (highlight.length) setTimeout(() => set({ highlightIds: [] }), 2000);
-    return { spoken: [...spoken, ...problems].join(" "), problems };
+    if (planChanged) {
+      const label = r.edits.filter((e) => e.kind === "plan").map((e) => e.chip).join(" · ");
+      set((st) => ({ past: [...st.past, before].slice(-100), future: [], plan: r.plan, lastChange: changeOf(before, r.plan, label) }));
+      const lc = get().lastChange!;
+      const d = lc.costAfter - lc.costBefore;
+      if (Math.abs(d) >= 1) spoken.push(`Cost ${d > 0 ? "up" : "down"} ${formatINR(Math.abs(d))}.`);
+    }
+    set({ lastRoomIds: r.rooms, lastFurnitureIds: r.furniture, highlightIds: highlight });
+    if (highlight.length) setTimeout(() => { if (get().highlightIds === highlight) set({ highlightIds: [] }); }, 2000);
+    return spoken.filter(Boolean).join(" ");
   },
 }));
 
@@ -125,5 +175,8 @@ export function saveLocal(p: Plan) {
   try { localStorage.setItem(LS_KEY, JSON.stringify(p)); } catch { /* quota: underlay images can be large */ }
 }
 export function loadLocal(): Plan | null {
-  try { const t = localStorage.getItem(LS_KEY); return t ? (JSON.parse(t) as Plan) : null; } catch { return null; }
+  try {
+    const t = localStorage.getItem(LS_KEY) ?? localStorage.getItem("nightingale:plan:v1");
+    return t ? migrate(JSON.parse(t)) : null;
+  } catch { return null; }
 }

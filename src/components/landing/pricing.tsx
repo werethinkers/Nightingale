@@ -14,12 +14,12 @@ const EASE_ENTRANCE = [0.21, 0.47, 0.32, 0.98] as const;
 const REVEAL_VIEWPORT = { once: true, margin: "0px 0px -12% 0px" } as const;
 
 const plans: Plan[] = [
-  { name: "Free", tagline: "For homeowners trying ideas", monthly: 0, yearly: 0, yearlyTotal: 0, cta: "Start free", featuresHeading: "Includes",
-    features: ["Unlimited 2D + 3D rooms", "Voice commands in English & Hindi", "Floor-plan image import", "WhatsApp share (one chat at a time)"] },
-  { name: "Pro", tagline: "For designers and serious renovators", monthly: 799, yearly: 666, yearlyTotal: 7990, cta: "Go Pro", featuresHeading: "Everything in Free, plus:",
-    features: ["AutoCAD DWG / DXF import", "Cloud projects on every device", "Client share links with comments", "Room-by-room cost breakdown"], featured: true },
-  { name: "Firm", tagline: "For architecture & interior studios", monthly: 3999, yearly: 3333, yearlyTotal: 39990, cta: "Talk to us", featuresHeading: "Everything in Pro, plus:",
-    features: ["5 team seats included", "Firm branding on shares", "Your own rate card", "Priority support"] },
+  { name: "Free", tagline: "Every design tool on one project", monthly: 0, yearly: 0, yearlyTotal: 0, cta: "Start free", featuresHeading: "Includes",
+    features: ["Plan a home by form or voice", "Real 3D, ISO and walk-through", "Voice in English, Hindi & Hinglish", "DWG / DXF / image import", "Plan PDF, 2K renders, WhatsApp share"] },
+  { name: "Pro", tagline: "For independent designers", monthly: 799, yearly: 666, yearlyTotal: 7990, cta: "Go Pro", featuresHeading: "Everything in Free, plus:",
+    features: ["Unlimited cloud projects", "DXF export with layers", "BOQ in Excel + PDF", "Shop drawings (PDF + DXF, A1–A3)", "4K renders + fly-through video", "Revisions A/B/C + client approval stamp", "WhatsApp versions per role"], featured: true },
+  { name: "Firm", tagline: "For architecture & interior studios", monthly: 3999, yearly: 3333, yearlyTotal: 39990, cta: "Start Firm", featuresHeading: "Everything in Pro, plus:",
+    features: ["5 seats, then ₹499/seat/month", "Roles + magic-link invites", "Firm portal across projects", "Your logo on client links", "Firm margin + rate card"] },
 ];
 
 function useIsCompact() {
@@ -37,7 +37,7 @@ export default function Pricing() {
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="mx-auto mb-12 max-w-2xl text-center">
           <h2 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">Simple plans, priced for India</h2>
-          <p className="mt-4 text-base text-muted-foreground sm:text-lg">Voice, 3D and WhatsApp sharing are free on every plan. Prices include GST. Cancel anytime.</p>
+          <p className="mt-4 text-base text-muted-foreground sm:text-lg">Voice, 3D and WhatsApp sharing are free on every plan. GST extra. Cancel anytime.</p>
         </div>
         <div className="mb-14 flex justify-center">
           <div className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 p-1.5">
@@ -84,7 +84,7 @@ export default function Pricing() {
                 </div>
                 <p className={cn("mb-8 h-4 text-xs", plan.featured ? "text-white/50" : "text-muted-foreground")}>{!isFree && yearly ? `${inr(plan.yearlyTotal)} billed yearly` : ""}</p>
                 <Button asChild variant={plan.featured ? "default" : "outline"} size="lg" className="mb-8 w-full rounded-lg">
-                  <Link href="/studio">{plan.cta}</Link>
+                  <Link href={plan.monthly ? "/pricing" : "/studio?new=1"}>{plan.cta}</Link>
                 </Button>
                 <div className="flex-1">
                   <p className={cn("mb-4 text-xs font-semibold uppercase tracking-widest", plan.featured ? "text-white/50" : "text-muted-foreground")}>{plan.featuresHeading}</p>

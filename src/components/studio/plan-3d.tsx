@@ -1,146 +1,326 @@
 "use client";
+/* eslint-disable react-hooks/immutability -- three.js cameras, materials and refs are mutated imperatively inside R3F frame loops by design */
+// Plan → 3D. ISO (orthographic, 45° azimuth, 35° elevation) and perspective with shadows.
+// Walls come from the shared wall graph (shared walls once, 230/115 mm, openings cut with sills and
+// lintels), floors use the library textures, furniture is the parametric model.
 import * as React from "react";
 import * as THREE from "three";
-import { Canvas, useThree } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
-import { FURNITURE_CATALOG, isOutdoor, type Plan, type Room } from "@/lib/plan";
-import { floorMaterial, wallColor } from "@/lib/materials";
+import { Canvas, useThree, useFrame } from "@react-three/fiber";
+import { OrbitControls, OrthographicCamera, PerspectiveCamera, Html } from "@react-three/drei";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { FURNITURE_CATALOG, isOutdoor, wallMat, floorMat, resolveMaterial, footprintOf, type Plan, type Room, type Furniture } from "@/lib/plan";
+import { wallSegments, wallPieces, type WallSeg } from "@/lib/walls";
+import { materialCanvas } from "@/lib/textures";
+import { CEILINGS } from "@/lib/library";
+import { FurnitureMesh } from "@/components/three/furniture-mesh";
 
-const S = 0.001; // mm -> metres
-const WALL_T = 115; // mm, interior face thickness drawn inside each room
-const ENCLOSED: Room["kind"][] = ["bedroom", "toilet", "puja", "stair", "utility", "wash", "kitchen", "other"];
+const S = 0.001;
+export type Mode3D = "iso" | "3d" | "walk";
 
 const texCache = new Map<string, THREE.Texture>();
-function floorTexture(id: string): THREE.Texture | null {
-  if (texCache.has(id)) return texCache.get(id)!;
-  if (typeof document === "undefined") return null;
-  const f = floorMaterial(id);
-  const c = document.createElement("canvas"); c.width = c.height = 256;
-  const g = c.getContext("2d")!;
-  g.fillStyle = f.hex; g.fillRect(0, 0, 256, 256);
-  if (f.pattern === "wood") {
-    for (let i = 0; i < 8; i++) {
-      g.fillStyle = `rgba(0,0,0,${0.04 + (i % 3) * 0.03})`; g.fillRect(0, i * 32, 256, 31);
-      g.fillStyle = "rgba(0,0,0,0.25)"; g.fillRect(0, i * 32 + 31, 256, 1); g.fillRect(((i * 97) % 256), i * 32, 1, 32);
-    }
-  } else if (f.pattern === "tile" || f.pattern === "stone") {
-    g.strokeStyle = "rgba(0,0,0,0.18)"; g.lineWidth = 2; g.strokeRect(1, 1, 254, 254);
-    if (f.pattern === "stone") for (let i = 0; i < 6; i++) { g.strokeStyle = "rgba(120,120,120,0.18)"; g.beginPath(); g.moveTo(Math.random() * 256, 0); g.bezierCurveTo(80, 90, 170, 160, Math.random() * 256, 256); g.stroke(); }
-  } else if (f.pattern === "grass") {
-    for (let i = 0; i < 1400; i++) { g.fillStyle = `rgba(${30 + Math.random() * 40},${90 + Math.random() * 60},${30 + Math.random() * 30},0.6)`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 4); }
+function floorTex(id: string, w: number, h: number, tileMm: number) {
+  const key = id;
+  let t = texCache.get(key);
+  if (!t) {
+    const m = resolveMaterial({ palette: {} }, id) ?? null;
+    if (!m) return null;
+    const c = materialCanvas(m, 256);
+    if (!c) return null;
+    t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    texCache.set(key, t);
   }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  texCache.set(id, t);
-  return t;
+  const tt = t.clone(); tt.needsUpdate = true; tt.repeat.set(w / tileMm, h / tileMm);
+  return tt;
 }
 
-function RoomMesh({ r, wallH, highlighted }: { r: Room; wallH: number; highlighted: boolean }) {
-  const tex = React.useMemo(() => {
-    const t = floorTexture(r.floor)?.clone();
-    if (t) { t.needsUpdate = true; const tile = floorMaterial(r.floor).pattern === "wood" ? 1200 : 600; t.repeat.set(r.w / tile, r.h / tile); }
-    return t ?? null;
-  }, [r.floor, r.w, r.h]);
-  const color = wallColor(r.wallColor).hex;
-  const cx = (r.x + r.w / 2) * S, cz = (r.y + r.h / 2) * S;
-  const enclosed = ENCLOSED.includes(r.kind);
-  const h = (enclosed ? wallH : isOutdoor(r) ? 0 : 900) * S; // open plan rooms get a low reference wall
-  const walls: [number, number, number, number][] = h
-    ? [
-        [cx, (r.y + WALL_T / 2) * S, r.w * S, WALL_T * S],
-        [cx, (r.y + r.h - WALL_T / 2) * S, r.w * S, WALL_T * S],
-        [(r.x + WALL_T / 2) * S, cz, WALL_T * S, (r.h - 2 * WALL_T) * S],
-        [(r.x + r.w - WALL_T / 2) * S, cz, WALL_T * S, (r.h - 2 * WALL_T) * S],
-      ]
-    : [];
+function Floor({ plan, r, hl, onPick }: { plan: Plan; r: Room; hl: boolean; onPick: (id: string) => void }) {
+  const m = floorMat(plan, r);
+  const tile = m.pattern === "wood" || m.pattern === "herringbone" ? 1200 : m.pattern === "grass" ? 1500 : m.pattern === "stone" ? 1200 : 600;
+  const map = React.useMemo(() => floorTex(m.id, r.w, r.h, tile), [m.id, r.w, r.h, tile]);
+  return (
+    <mesh position={[(r.x + r.w / 2) * S, isOutdoor(r) ? -0.02 : 0, (r.y + r.h / 2) * S]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow onClick={(e) => { e.stopPropagation(); onPick(r.id); }}>
+      <planeGeometry args={[r.w * S, r.h * S]} />
+      <meshStandardMaterial map={map ?? undefined} color={map ? "#ffffff" : m.hex} roughness={m.pattern === "stone" ? 0.35 : 0.75} emissive={hl ? "#ff2d95" : "#000000"} emissiveIntensity={hl ? 0.35 : 0} />
+    </mesh>
+  );
+}
+
+function Wall({ plan, s, height, roomsById }: { plan: Plan; s: WallSeg; height: number; roomsById: Map<string, Room> }) {
+  // which room sits on each face: "after" = +z (horizontal) / +x (vertical)
+  const faceColor = (after: boolean) => {
+    const r = s.rooms.map((id) => roomsById.get(id)!).find((rm) => rm && (s.horiz ? Math.abs(rm.y - s.y1) < 1 === after : Math.abs(rm.x - s.x1) < 1 === after));
+    if (!r || isOutdoor(r)) return "#E6E0D5";
+    return wallMat(plan, r).hex;
+  };
+  const mats = React.useMemo(() => {
+    const a = new THREE.MeshStandardMaterial({ color: faceColor(true), roughness: 0.9 });
+    const b = new THREE.MeshStandardMaterial({ color: faceColor(false), roughness: 0.9 });
+    const top = new THREE.MeshStandardMaterial({ color: "#2B2A28", roughness: 1 });
+    const end = new THREE.MeshStandardMaterial({ color: "#D9D3C8", roughness: 0.9 });
+    // box faces: +x, -x, +y, -y, +z, -z
+    return s.horiz ? [end, end, top, top, a, b] : [a, b, top, top, end, end];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s, plan.palette, plan.rooms]);
+  const seg = { ...s, height: s.compound ? s.height : height, openings: s.openings.map((o) => ({ ...o, height: Math.min(o.height, height - o.sill) })) };
+  const pieces = wallPieces(seg);
   return (
     <group>
-      <mesh position={[cx, 0.001, cz]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[r.w * S, r.h * S]} />
-        <meshStandardMaterial map={tex} color={tex ? "#ffffff" : floorMaterial(r.floor).hex} roughness={0.85} emissive={highlighted ? "#ff3d9a" : "#000000"} emissiveIntensity={highlighted ? 0.25 : 0} />
-      </mesh>
-      {walls.map(([x, z, w, d], i) => (
-        <mesh key={i} position={[x, h / 2, z]} castShadow receiveShadow>
-          <boxGeometry args={[w, h, d]} />
-          <meshStandardMaterial color={color} roughness={0.9} emissive={highlighted ? "#ff3d9a" : "#000000"} emissiveIntensity={highlighted ? 0.3 : 0} />
+      {pieces.map((p, i) => {
+        const len = p.b - p.a, cx = (s.horiz ? s.x1 : s.y1) + (p.a + p.b) / 2;
+        const pos: [number, number, number] = s.horiz ? [cx * S, ((p.z0 + p.z1) / 2) * S, s.y1 * S] : [s.x1 * S, ((p.z0 + p.z1) / 2) * S, cx * S];
+        const size: [number, number, number] = s.horiz ? [len * S + (p.a === 0 ? s.thick * S / 2 : 0), (p.z1 - p.z0) * S, s.thick * S] : [s.thick * S, (p.z1 - p.z0) * S, len * S + (p.a === 0 ? s.thick * S / 2 : 0)];
+        return <mesh key={i} position={pos} castShadow receiveShadow material={mats}><boxGeometry args={size} /></mesh>;
+      })}
+      {s.openings.map((o) => {
+        const mid = (s.horiz ? s.x1 : s.y1) + (o.a + o.b) / 2, w = (o.b - o.a) * S;
+        const base: [number, number, number] = s.horiz ? [mid * S, 0, s.y1 * S] : [s.x1 * S, 0, mid * S];
+        const ry = s.horiz ? 0 : Math.PI / 2;
+        if (o.kind === "window") {
+          const h = Math.min(o.height, height - o.sill) * S;
+          return (
+            <group key={o.id} position={base} rotation={[0, ry, 0]}>
+              <mesh position={[0, o.sill * S + h / 2, 0]}><boxGeometry args={[w, h, 0.01]} /><meshPhysicalMaterial color="#BFD8E6" transparent opacity={0.3} roughness={0.05} transmission={0.6} /></mesh>
+              {[[-w / 2, h], [w / 2, h], [0, h]].map(([x], i) => <mesh key={i} position={[x as number, o.sill * S + h / 2, 0]}><boxGeometry args={[0.04, h, 0.06]} /><meshStandardMaterial color="#F2F0EA" /></mesh>)}
+              <mesh position={[0, o.sill * S, 0]}><boxGeometry args={[w, 0.04, s.thick * S + 0.04]} /><meshStandardMaterial color="#D8D2C6" /></mesh>
+            </group>
+          );
+        }
+        if (o.kind === "door") {
+          const h = Math.min(o.height, height) * S;
+          // leaf hinged at the start, opened 35° into the room
+          const into = (o.side === "n" || o.side === "w") === ((o.swing ?? "in") === "in") ? 1 : -1;
+          return (
+            <group key={o.id} position={base} rotation={[0, ry, 0]}>
+              <group position={[-w / 2, 0, 0]} rotation={[0, -into * 0.6, 0]}>
+                <mesh position={[w / 2, h / 2, 0]} castShadow><boxGeometry args={[w - 0.01, h - 0.01, 0.035]} /><meshStandardMaterial color="#8A5E3B" roughness={0.6} /></mesh>
+                <mesh position={[w - 0.08, h * 0.48, 0.03 * into]}><sphereGeometry args={[0.02, 10, 8]} /><meshStandardMaterial color="#C9A46A" metalness={0.8} roughness={0.3} /></mesh>
+              </group>
+              <mesh position={[0, h + 0.02, 0]}><boxGeometry args={[w + 0.08, 0.04, s.thick * S + 0.02]} /><meshStandardMaterial color="#7A5232" /></mesh>
+            </group>
+          );
+        }
+        return null;
+      })}
+    </group>
+  );
+}
+
+function FurnitureItem({ f, hl, selected, onPick }: { f: Furniture; hl: boolean; selected: boolean; onPick: (id: string) => void }) {
+  const c = FURNITURE_CATALOG[f.kind];
+  const turned = f.rot === 90 || f.rot === 270;
+  const width = turned ? f.h : f.w, depth = turned ? f.w : f.h;
+  const params = React.useMemo(() => ({ ...(f.params ?? {}), width, depth }), [f.params, width, depth]);
+  return (
+    <group position={[(f.x + f.w / 2) * S, 0, (f.y + f.h / 2) * S]} rotation={[0, (f.rot * Math.PI) / 180, 0]} onClick={(e) => { e.stopPropagation(); onPick(f.id); }}>
+      <FurnitureMesh kind={f.kind} params={params} width={width} depth={depth} height={Number(f.params?.height ?? c.height)} color={c.color} rug={f.rug?.patternId} opts={{ pulse: hl, castShadow: true }} />
+      {selected && <mesh position={[0, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}><planeGeometry args={[width * S + 0.06, depth * S + 0.06]} /><meshBasicMaterial color="#8b7cf6" transparent opacity={0.35} /></mesh>}
+    </group>
+  );
+}
+
+function Env() {
+  const { gl, scene } = useThree();
+  React.useEffect(() => {
+    const pm = new THREE.PMREMGenerator(gl);
+    const env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = env;
+    return () => { env.dispose(); pm.dispose(); scene.environment = null; };
+  }, [gl, scene]);
+  return null;
+}
+
+/** Renders (4 angles, 2048/4096) and fly-through recording, triggered from the studio by window events. */
+function Exporter({ center, radius, plan }: { center: THREE.Vector3; radius: number; plan: Plan }) {
+  const { gl, scene, camera, size } = useThree();
+  const fly = React.useRef<{ t0: number; path: THREE.Vector3[]; look: THREE.Vector3[]; dur: number; done: () => void } | null>(null);
+  React.useEffect(() => {
+    const onRender = (ev: Event) => {
+      const { px, resolve } = (ev as CustomEvent<{ px: number; resolve: (urls: string[]) => void }>).detail;
+      const prev = { w: size.width, h: size.height, pos: camera.position.clone(), q: camera.quaternion.clone(), ratio: gl.getPixelRatio() };
+      const W = px, H = Math.round(px * 0.625);
+      gl.setPixelRatio(1); gl.setSize(W, H, false);
+      if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) { (camera as THREE.PerspectiveCamera).aspect = W / H; (camera as THREE.PerspectiveCamera).updateProjectionMatrix(); }
+      const urls: string[] = [];
+      for (const az of [45, 135, 225, 315]) {
+        const a = (az * Math.PI) / 180, el = (35 * Math.PI) / 180;
+        camera.position.set(center.x + radius * Math.cos(el) * Math.sin(a), center.y + radius * Math.sin(el), center.z + radius * Math.cos(el) * Math.cos(a));
+        camera.lookAt(center);
+        gl.render(scene, camera);
+        urls.push(gl.domElement.toDataURL("image/png"));
+      }
+      gl.setPixelRatio(prev.ratio); gl.setSize(prev.w, prev.h, false);
+      camera.position.copy(prev.pos); camera.quaternion.copy(prev.q);
+      if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) { (camera as THREE.PerspectiveCamera).aspect = prev.w / prev.h; (camera as THREE.PerspectiveCamera).updateProjectionMatrix(); }
+      resolve(urls);
+    };
+    const onFly = (ev: Event) => {
+      const { resolve } = (ev as CustomEvent<{ resolve: (b: Blob | null) => void }>).detail;
+      const rooms = plan.rooms.filter((r) => !isOutdoor(r) && r.kind !== "passage" && r.kind !== "store");
+      if (!rooms.length || typeof MediaRecorder === "undefined") { resolve(null); return; }
+      const eye = 1.6;
+      const path = rooms.map((r) => new THREE.Vector3((r.x + r.w * 0.2) * S, eye, (r.y + r.h * 0.8) * S));
+      const look = rooms.map((r) => new THREE.Vector3((r.x + r.w * 0.8) * S, 1.1, (r.y + r.h * 0.2) * S));
+      const stream = gl.domElement.captureStream(30);
+      const mime = MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : "video/webm";
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = () => resolve(new Blob(chunks, { type: mime }));
+      rec.start();
+      fly.current = { t0: performance.now(), path, look, dur: rooms.length * 3000, done: () => rec.stop() };
+    };
+    window.addEventListener("ng:render", onRender);
+    window.addEventListener("ng:flythrough", onFly);
+    return () => { window.removeEventListener("ng:render", onRender); window.removeEventListener("ng:flythrough", onFly); };
+  }, [gl, scene, camera, size, center, radius, plan]);
+  useFrame(() => {
+    const f = fly.current; if (!f) return;
+    const t = Math.min(1, (performance.now() - f.t0) / f.dur);
+    const k = t * (f.path.length - 1), i = Math.min(f.path.length - 2, Math.floor(k)), u = k - i;
+    if (f.path.length === 1) { camera.position.copy(f.path[0]); camera.lookAt(f.look[0]); }
+    else { camera.position.lerpVectors(f.path[i], f.path[i + 1], u); camera.lookAt(new THREE.Vector3().lerpVectors(f.look[i], f.look[i + 1], u)); }
+    if (t >= 1) { const done = f.done; fly.current = null; done(); }
+  });
+  return null;
+}
+
+/** The building itself (floors, walls, furniture, lights, ceilings) in metres. Shared by the 3D view and AR. */
+export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => {}, height, wallsCut = false }: {
+  plan: Plan; highlightIds?: string[]; selectedId?: string | null; onPick?: (id: string) => void; height: number; wallsCut?: boolean;
+}) {
+  const walls = React.useMemo(() => wallSegments(plan), [plan]);
+  const roomsById = React.useMemo(() => new Map(plan.rooms.map((r) => [r.id, r])), [plan.rooms]);
+  const ceiling = (r: Room) => CEILINGS.find((c) => c.id === r.ceiling);
+  const pick = onPick;
+  return (
+    <group>
+      {plan.rooms.map((r) => <Floor key={r.id} plan={plan} r={r} hl={highlightIds.includes(r.id)} onPick={pick} />)}
+      {walls.map((s, i) => <Wall key={i} plan={plan} s={s} height={height} roomsById={roomsById} />)}
+      {plan.furniture.map((f) => <FurnitureItem key={f.id} f={f} hl={highlightIds.includes(f.id)} selected={f.id === selectedId} onPick={pick} />)}
+      {plan.lights.map((l) => (
+        <mesh key={l.id} position={[l.x * S, (Math.min(l.mountH, height) - (l.kind === "pendant" ? 0 : 30)) * S, l.y * S]}>
+          {l.kind === "pendant" ? <coneGeometry args={[0.18, 0.2, 18, 1, true]} /> : <cylinderGeometry args={[0.09, 0.09, 0.03, 16]} />}
+          <meshStandardMaterial color="#fff6e0" emissive="#ffe3a8" emissiveIntensity={1.4} side={THREE.DoubleSide} />
+        </mesh>
+      ))}
+      {/* false ceilings: a cove band so the ceiling choice is visible in a cut-away */}
+      {!wallsCut && plan.rooms.filter((r) => ceiling(r) && !isOutdoor(r)).map((r) => (
+        <mesh key={`c-${r.id}`} position={[(r.x + r.w / 2) * S, (plan.wallHeight - 150) * S, (r.y + r.h / 2) * S]}>
+          <boxGeometry args={[r.w * S - 0.12, 0.02, r.h * S - 0.12]} />
+          <meshStandardMaterial color={ceiling(r)!.hex} transparent opacity={0.35} />
         </mesh>
       ))}
     </group>
   );
 }
 
-function CadWalls({ plan, view }: { plan: Plan; view?: { minX: number; maxX: number } | null }) {
-  const ref = React.useRef<THREE.InstancedMesh>(null);
-  const items = React.useMemo(() => {
-    const cad = plan.cad!; const out: number[][] = [];
-    for (let i = 0; i < cad.segs.length; i += 5) {
-      const L = cad.layers[cad.segs[i + 4]];
-      if (!L?.isWall || !L.visible) continue;
-      const [x1, y1, x2, y2] = [cad.segs[i], cad.segs[i + 1], cad.segs[i + 2], cad.segs[i + 3]];
-      if (view && ((x1 + x2) / 2 < view.minX || (x1 + x2) / 2 > view.maxX)) continue;
-      const len = Math.hypot(x2 - x1, y2 - y1); if (len < 20) continue;
-      out.push([(x1 + x2) / 2, (y1 + y2) / 2, len, Math.atan2(y2 - y1, x2 - x1)]);
-    }
-    return out;
-  }, [plan.cad, view]);
-  React.useLayoutEffect(() => {
-    const m = new THREE.Object3D();
-    items.forEach(([x, z, len, a], i) => {
-      m.position.set(x * S, (plan.wallHeight * S) / 2, z * S); m.rotation.set(0, -a, 0); m.scale.set(len * S, plan.wallHeight * S, 0.06);
-      m.updateMatrix(); ref.current!.setMatrixAt(i, m.matrix);
-    });
-    ref.current!.instanceMatrix.needsUpdate = true;
-  }, [items, plan.wallHeight]);
-  return (
-    <instancedMesh ref={ref} args={[undefined, undefined, items.length]} castShadow receiveShadow>
-      <boxGeometry args={[1, 1, 1]} />
-      <meshStandardMaterial color="#e9e4da" roughness={0.9} />
-    </instancedMesh>
-  );
-}
-
-// r3f: mutating the camera from useThree is the intended API.
-/* eslint-disable react-hooks/immutability */
-function Fit({ bounds }: { bounds: { minX: number; maxX: number; minY: number; maxY: number } }) {
-  const { camera, controls } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null };
+/** First-person walk: eye height 1.6 m, drag to look, WASD / arrow keys to move, walls stop you. */
+function WalkControls({ plan, start }: { plan: Plan; start: THREE.Vector3 }) {
+  const { camera, gl } = useThree();
+  const yaw = React.useRef(0), pitch = React.useRef(0), keys = React.useRef(new Set<string>());
   React.useEffect(() => {
-    const cx = ((bounds.minX + bounds.maxX) / 2) * S, cz = ((bounds.minY + bounds.maxY) / 2) * S;
-    const size = Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) * S;
-    camera.position.set(cx + size * 0.55, size * 0.85, cz + size * 0.95);
-    camera.near = 0.05; camera.far = size * 20; camera.updateProjectionMatrix();
-    if (controls) { controls.target.set(cx, 0, cz); controls.update(); } else camera.lookAt(cx, 0, cz);
-  }, [bounds.minX, bounds.maxX, bounds.minY, bounds.maxY, camera, controls]);
+    camera.position.copy(start); camera.rotation.order = "YXZ";
+    const el = gl.domElement; let drag: { x: number; y: number } | null = null;
+    const down = (e: PointerEvent) => { drag = { x: e.clientX, y: e.clientY }; };
+    const move = (e: PointerEvent) => {
+      if (!drag) return;
+      yaw.current -= (e.clientX - drag.x) * 0.005; pitch.current = Math.max(-1.2, Math.min(1.2, pitch.current - (e.clientY - drag.y) * 0.005));
+      drag = { x: e.clientX, y: e.clientY };
+    };
+    const up = () => { drag = null; };
+    const kd = (e: KeyboardEvent) => { if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) keys.current.add(e.key.toLowerCase()); };
+    const ku = (e: KeyboardEvent) => keys.current.delete(e.key.toLowerCase());
+    el.addEventListener("pointerdown", down); window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+    window.addEventListener("keydown", kd); window.addEventListener("keyup", ku);
+    return () => { el.removeEventListener("pointerdown", down); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("keydown", kd); window.removeEventListener("keyup", ku); };
+  }, [camera, gl, start]);
+  useFrame((_, dt) => {
+    const k = keys.current, v = 1.4 * Math.min(dt, 0.05);
+    const f = (k.has("w") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0);
+    const r = (k.has("d") || k.has("arrowright") ? 1 : 0) - (k.has("a") || k.has("arrowleft") ? 1 : 0);
+    if (k.has("q")) yaw.current += 1.5 * Math.min(dt, 0.05);
+    if (k.has("e")) yaw.current -= 1.5 * Math.min(dt, 0.05);
+    if (f || r) {
+      const nx = camera.position.x + (-Math.sin(yaw.current) * f + Math.cos(yaw.current) * r) * v;
+      const nz = camera.position.z + (-Math.cos(yaw.current) * f - Math.sin(yaw.current) * r) * v;
+      if (canStand(plan, nx / S, nz / S)) { camera.position.x = nx; camera.position.z = nz; }
+    }
+    camera.rotation.set(pitch.current, yaw.current, 0);
+  });
   return null;
 }
 
-export default function Plan3D({ plan, highlightIds = [], cadView }: { plan: Plan; highlightIds?: string[]; cadView?: { minX: number; maxX: number; minY: number; maxY: number } | null }) {
-  const bounds = cadView ?? (plan.rooms.length
-    ? { minX: Math.min(...plan.rooms.map((r) => r.x)), maxX: Math.max(...plan.rooms.map((r) => r.x + r.w)), minY: Math.min(...plan.rooms.map((r) => r.y)), maxY: Math.max(...plan.rooms.map((r) => r.y + r.h)) }
-    : { minX: 0, maxX: plan.width, minY: 0, maxY: plan.height });
+/** Inside some room and at least 150 mm from its walls, unless crossing through a doorway. */
+export function canStand(plan: Plan, x: number, y: number) {
+  const m = 150;
+  const inside = plan.rooms.filter((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h);
+  if (!inside.length) return false;
+  return inside.some((r) => x > r.x + m && x < r.x + r.w - m && y > r.y + m && y < r.y + r.h - m)
+    || plan.openings.some((o) => o.kind === "door" && Math.hypot(x - doorCentre(plan, o).x, y - doorCentre(plan, o).y) < Math.max(o.width / 2, 450));
+}
+function doorCentre(plan: Plan, o: Plan["openings"][number]) {
+  const r = plan.rooms.find((q) => q.id === o.roomId);
+  if (!r) return { x: -1e9, y: -1e9 };
+  if (o.side === "n") return { x: r.x + o.offset + o.width / 2, y: r.y };
+  if (o.side === "s") return { x: r.x + o.offset + o.width / 2, y: r.y + r.h };
+  if (o.side === "w") return { x: r.x, y: r.y + o.offset + o.width / 2 };
+  return { x: r.x + r.w, y: r.y + o.offset + o.width / 2 };
+}
+
+export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedId, onSelect, wallsCut = false, className }: {
+  plan: Plan; mode?: Mode3D; highlightIds?: string[]; selectedId?: string | null; onSelect?: (id: string | null) => void; wallsCut?: boolean; className?: string;
+}) {
+  const fp = plan.rooms.length ? footprintOf(plan) : { x: 0, y: 0, w: plan.width, h: plan.height };
+  const center = React.useMemo(() => new THREE.Vector3((fp.x + fp.w / 2) * S, 0.8, (fp.y + fp.h / 2) * S), [fp.x, fp.y, fp.w, fp.h]);
+  const radius = Math.max(fp.w, fp.h) * S * 1.25 + 4;
+  const height = wallsCut ? 1200 : plan.wallHeight;
+  const pick = (id: string) => onSelect?.(id);
+  const iso = mode === "iso";
+  const az = Math.PI / 4, el = (35 * Math.PI) / 180;
+  const camPos: [number, number, number] = [center.x + radius * Math.cos(el) * Math.sin(az), radius * Math.sin(el), center.z + radius * Math.cos(el) * Math.cos(az)];
+  const lights = plan.lights.slice(0, 14);
+  const walk = mode === "walk";
+  const start = React.useMemo(() => {
+    const inside = plan.rooms.filter((r) => !isOutdoor(r));
+    const big = (inside.length ? inside : plan.rooms).slice().sort((a, b) => b.w * b.h - a.w * a.h)[0];
+    return big ? new THREE.Vector3((big.x + big.w / 2) * S, 1.6, (big.y + big.h / 2) * S) : new THREE.Vector3(center.x, 1.6, center.z);
+  }, [plan.rooms, center]);
+
   return (
-    <Canvas data-testid="plan-3d" shadows dpr={[1, 2]} camera={{ fov: 40 }} gl={{ preserveDrawingBuffer: true, antialias: true }}>
-      <color attach="background" args={["#0d0d12"]} />
-      <hemisphereLight args={["#fff8ee", "#2a2a35", 0.9]} />
-      <directionalLight position={[20, 30, 12]} intensity={1.6} castShadow shadow-mapSize={[2048, 2048]} shadow-camera-left={-30} shadow-camera-right={30} shadow-camera-top={30} shadow-camera-bottom={-30} />
-      <ambientLight intensity={0.25} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[((bounds.minX + bounds.maxX) / 2) * S, -0.002, ((bounds.minY + bounds.maxY) / 2) * S]} receiveShadow>
-        <planeGeometry args={[200, 200]} />
-        <meshStandardMaterial color="#14141b" />
-      </mesh>
-      {plan.rooms.map((r) => <RoomMesh key={r.id} r={r} wallH={plan.wallHeight} highlighted={highlightIds.includes(r.id)} />)}
-      {plan.furniture.map((f) => {
-        const c = FURNITURE_CATALOG[f.kind];
-        const hl = highlightIds.includes(f.id);
-        return (
-          <mesh key={f.id} position={[(f.x + f.w / 2) * S, (c.height / 2) * S, (f.y + f.h / 2) * S]} castShadow receiveShadow>
-            <boxGeometry args={[f.w * S, c.height * S, f.h * S]} />
-            <meshStandardMaterial color={c.color} roughness={0.7} emissive={hl ? "#ff3d9a" : "#000"} emissiveIntensity={hl ? 0.35 : 0} />
-          </mesh>
-        );
-      })}
-      {plan.cad && <CadWalls plan={plan} view={cadView} />}
-      <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} />
-      <Fit bounds={bounds} />
-    </Canvas>
+    <div className={`relative ${className ?? "h-full w-full"}`} data-testid="plan-3d">
+      <Canvas shadows gl={{ preserveDrawingBuffer: true, antialias: true, toneMapping: THREE.ACESFilmicToneMapping }} dpr={[1, 2]} onPointerMissed={() => onSelect?.(null)}>
+        <color attach="background" args={["#14141a"]} />
+        {iso
+          ? <OrthographicCamera makeDefault position={camPos} zoom={Math.min(1400 / (Math.max(fp.w, fp.h) * S * 1.4), 120)} near={-200} far={500} />
+          : <PerspectiveCamera makeDefault position={walk ? [start.x, start.y, start.z] : camPos} fov={walk ? 70 : 42} near={0.05} far={500} />}
+        {walk ? <WalkControls plan={plan} start={start} /> : <OrbitControls target={center} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} />}
+        <Env />
+        <hemisphereLight args={["#ffffff", "#5a5048", 0.5]} />
+        <directionalLight position={[center.x + 12, 22, center.z + 8]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004}
+          shadow-camera-left={-radius} shadow-camera-right={radius} shadow-camera-top={radius} shadow-camera-bottom={-radius} shadow-camera-near={1} shadow-camera-far={80} />
+        {!iso && lights.map((l) => <pointLight key={l.id} position={[l.x * S, Math.min(l.mountH, plan.wallHeight - 100) * S, l.y * S]} intensity={l.lumens / 900} distance={7} decay={2} color={l.cct < 3500 ? "#ffd9a8" : "#f4f1ff"} />)}
+
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[center.x, -0.03, center.z]} receiveShadow>
+          <planeGeometry args={[fp.w * S + 20, fp.h * S + 20]} />
+          <meshStandardMaterial color="#25252c" roughness={1} />
+        </mesh>
+        <PlanModel plan={plan} highlightIds={highlightIds} selectedId={selectedId} onPick={pick} height={height} wallsCut={wallsCut} />
+        {plan.rooms.filter((r) => r.w > 1500 && r.h > 1500).map((r) => (
+          <Html key={`lbl-${r.id}`} position={[(r.x + r.w / 2) * S, 0.05, (r.y + r.h / 2) * S]} center zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
+            <span className="whitespace-nowrap rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">{r.name}</span>
+          </Html>
+        ))}
+        <Exporter center={center} radius={radius} plan={plan} />
+      </Canvas>
+      {walk && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] text-white" data-testid="walk-help">Drag to look · W A S D or arrows to walk · Q / E to turn</p>}
+    </div>
   );
+}
+
+/** Ask the mounted 3D view for 4-angle renders at 2048 or 4096 px. */
+export function requestRenders(px: 2048 | 4096): Promise<string[]> {
+  return new Promise((resolve) => window.dispatchEvent(new CustomEvent("ng:render", { detail: { px, resolve } })));
+}
+export function requestFlythrough(): Promise<Blob | null> {
+  return new Promise((resolve) => window.dispatchEvent(new CustomEvent("ng:flythrough", { detail: { resolve } })));
 }

@@ -4,7 +4,7 @@ import { FileImage, FileCode2, Home, Square } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { FileDropzone } from "@/components/ui/file-dropzone";
 import { Button } from "@/components/ui/button";
-import { blankPlan, sampleImagePlan, type Plan } from "@/lib/plan";
+import { blankPlan, sampleImagePlan, migrate, type Plan } from "@/lib/plan";
 import { readCadFile } from "@/lib/cad";
 
 function Card({ icon: Icon, title, body, onClick, testId }: { icon: React.ElementType; title: string; body: string; onClick: () => void; testId: string }) {
@@ -40,9 +40,9 @@ export function ImportDialog({ open, onClose, onPlan, onImageLoaded }: {
               const src = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result as string); r.onerror = rej; r.readAsDataURL(f); });
               const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("Could not open this image.")); i.src = src; });
               const mmPerPx = 10; // temporary until calibrated
-              const p: Plan = { version: 1, name: f.name.replace(/\.[^.]+$/, ""), width: img.naturalWidth * mmPerPx, height: img.naturalHeight * mmPerPx, wallHeight: 2700, rooms: [], furniture: [],
+              const p: Plan = migrate({ version: 1, name: f.name.replace(/\.[^.]+$/, ""), width: img.naturalWidth * mmPerPx, height: img.naturalHeight * mmPerPx, wallHeight: 2700, rooms: [], furniture: [],
                 underlay: { src, x: 0, y: 0, w: img.naturalWidth * mmPerPx, h: img.naturalHeight * mmPerPx, opacity: 0.8 },
-                notes: ["Image imported. Set the scale: click two points of a known length (for example the 50'-0\" plot edge), then enter that length."] };
+                notes: ["Image imported. Set the scale: click two points of a known length (for example the 50'-0\" plot edge), then enter that length."] });
               onImageLoaded(p); setTab("start"); onClose();
             }} />
           <Button variant="ghost" size="sm" onClick={() => setTab("start")}>← Back</Button>
@@ -53,8 +53,8 @@ export function ImportDialog({ open, onClose, onPlan, onImageLoaded }: {
           <FileDropzone testId="cad-input" accept=".dwg,.dxf" maxSizeMB={30} title="Drop a DWG or DXF file" hint="AutoCAD R14 to 2018+ DWG, or DXF. Up to 30 MB."
             onFile={async (f) => {
               const cad = await readCadFile(f);
-              const p: Plan = { version: 1, name: f.name.replace(/\.[^.]+$/, ""), width: cad.bounds.maxX, height: cad.bounds.maxY, wallHeight: 3000, rooms: [], furniture: [], cad,
-                notes: [`Read ${cad.segs.length / 5} line segments and ${cad.texts.length} labels from ${f.name}. Units: ${cad.units}. Wall layer: ${cad.layers.filter((l) => l.isWall).map((l) => l.name).join(", ") || "none detected"}.`] };
+              const p: Plan = migrate({ version: 1, name: f.name.replace(/\.[^.]+$/, ""), width: cad.bounds.maxX, height: cad.bounds.maxY, wallHeight: 3000, rooms: [], furniture: [], cad,
+                notes: [`Read ${cad.segs.length / 5} line segments and ${cad.texts.length} labels from ${f.name}. Units: ${cad.units}. Wall layer: ${cad.layers.filter((l) => l.isWall).map((l) => l.name).join(", ") || "none detected"}.`] });
               onPlan(p); setTab("start"); onClose();
             }} />
           <Button variant="ghost" size="sm" onClick={() => setTab("start")}>← Back</Button>

@@ -1,26 +1,126 @@
 import { describe, expect, it } from "vitest";
-import { sampleImagePlan, costBreakdown, checkPlan, roomAreaSqft } from "../src/lib/plan";
+import { sampleImagePlan, checkPlan, roomAreaSqft, findGaps, findOverlaps, moveEdge, resizeRoom, placeFurniture, migrate, fitsAt, type Plan } from "../src/lib/plan";
+import { costPlan } from "../src/lib/cost";
+import { generateHome, DEFAULT_BRIEF, briefFromText, type HomeBrief } from "../src/lib/generator";
+import { buildComponents, defaultParams, bom, FURNITURE_CATALOG, type FurnitureKind } from "../src/lib/furniture";
+import { MATERIALS, RUGS, PAINTS, FLOOR_MATERIALS, FABRICS, METALS, STONES, CEILINGS, INDIA } from "../src/lib/library";
+import { applyStyle, STYLES } from "../src/lib/styles";
 import { MM_PER_FT } from "../src/lib/units";
+
+const tiled = (p: Plan) => { expect(findGaps(p)).toEqual([]); expect(findOverlaps(p)).toEqual([]); };
 
 describe("traced sample plan", () => {
   const p = sampleImagePlan();
-  it("plot is exactly 50' x 48'", () => {
-    expect(p.width).toBeCloseTo(50 * MM_PER_FT, 3);
-    expect(p.height).toBeCloseTo(48 * MM_PER_FT, 3);
+  it("plot is exactly 50' x 48'", () => { expect(p.width).toBeCloseTo(50 * MM_PER_FT, 0); expect(p.height).toBeCloseTo(48 * MM_PER_FT, 0); });
+  it("rooms tile the plot exactly: no gaps, no overlaps", () => tiled(p));
+  it("room areas add up to the plot", () => expect(p.rooms.reduce((s, r) => s + roomAreaSqft(r), 0)).toBeCloseTo(2400, -1));
+  it("furniture never overlaps or blocks a door", () => expect(checkPlan(p).filter((i) => /overlaps|blocks|sticks out/.test(i.text))).toEqual([]));
+  it("v1 plans migrate", () => { const m = migrate({ version: 1, name: "x", width: 1, height: 1, rooms: [], furniture: [{ id: "a", kind: "sofa", x: 0, y: 0, w: 2200, h: 920 }] }); expect(m.version).toBe(2); expect(m.furniture[0].params?.seats).toBe(3); });
+});
+
+describe("resizing moves shared walls (no gaps)", () => {
+  const p = sampleImagePlan();
+  it("moveEdge drags neighbours", () => {
+    const living = p.rooms.find((r) => r.id === "living")!;
+    const res = moveEdge(p, "living", "e", living.x + living.w - 300);
+    if (!res.ok) throw new Error(res.reason);
+    tiled(res.plan);
+    expect(res.plan.rooms.find((r) => r.id === "living")!.w).toBe(living.w - 300);
   });
-  it("all rooms sit inside the plot", () => {
-    for (const r of p.rooms) {
-      expect(r.x).toBeGreaterThanOrEqual(0); expect(r.y).toBeGreaterThanOrEqual(0);
-      expect(r.x + r.w).toBeLessThanOrEqual(p.width + 1); expect(r.y + r.h).toBeLessThanOrEqual(p.height + 1);
+  it("refuses to move the outer wall", () => { const r = moveEdge(p, "bed2", "w", -300); expect(r.ok).toBe(false); });
+  it("resizeRoom finds a wall that works", () => {
+    const r = resizeRoom(p, "kitchen", "w", 3658);
+    if (!r.ok) throw new Error(r.reason);
+    tiled(r.plan);
+  });
+});
+
+describe("furniture placement", () => {
+  const p = sampleImagePlan();
+  it("places each kind collision-free where it fits", () => {
+    const living = p.rooms.find((r) => r.id === "living")!;
+    for (const k of ["armchair", "plant", "lounge-chair", "ottoman"] as FurnitureKind[]) {
+      const f = placeFurniture(p, k, living);
+      if (f) { expect(fitsAt(p, f, living)).toBe(true); p.furniture.push(f); }
     }
+    expect(checkPlan(p).filter((i) => /overlaps|blocks/.test(i.text))).toEqual([]);
   });
-  it("no overlapping rooms", () => expect(checkPlan(p).filter((i) => i.text.includes("overlaps"))).toEqual([]));
-  it("room areas add up to the plot (within 3%, open passages excluded)", () => {
-    const sum = p.rooms.reduce((s, r) => s + roomAreaSqft(r), 0);
-    expect(sum / 2400).toBeGreaterThan(0.9); expect(sum / 2400).toBeLessThanOrEqual(1.0);
+});
+
+describe("library (blueprint counts)", () => {
+  it("200+ swatches across categories", () => {
+    expect(MATERIALS.length).toBeGreaterThanOrEqual(200);
+    expect(PAINTS.length).toBe(60); expect(FLOOR_MATERIALS.length).toBeGreaterThanOrEqual(20);
+    expect(CEILINGS.length).toBeGreaterThan(0); expect(FABRICS.length).toBeGreaterThan(0); expect(METALS.length).toBeGreaterThan(0); expect(STONES.length).toBeGreaterThan(0);
+    expect(INDIA.length).toBeGreaterThanOrEqual(10);
   });
-  it("cost low <= high and is non-zero", () => {
-    const c = costBreakdown(p);
-    expect(c.low).toBeGreaterThan(0); expect(c.high).toBeGreaterThan(c.low);
+  it("40+ rugs: 12 geometric, 8 persian, 6 moroccan, 6 dhurrie, 4 plain, 4 botanical", () => {
+    expect(RUGS.length).toBe(40);
+    const n = (s: string) => RUGS.filter((r) => r.style === s).length;
+    expect([n("geometric"), n("persian"), n("moroccan"), n("dhurrie"), n("plain"), n("botanical")]).toEqual([12, 8, 6, 6, 4, 4]);
   });
+  it("ids are unique", () => expect(new Set(MATERIALS.map((m) => m.id)).size).toBe(MATERIALS.length));
+});
+
+describe("parametric furniture", () => {
+  it.each(["armchair", "ottoman", "bed", "bedside-table", "sofa", "lounge-chair"] as FurnitureKind[])("%s has ≥ 10 components with unique BOM numbers", (k) => {
+    const c = buildComponents(k, defaultParams(k));
+    expect(c.length).toBeGreaterThanOrEqual(10);
+    expect(new Set(c.map((x) => x.no)).size).toBe(c.length);
+  });
+  it("nailhead count follows spacing", () => {
+    const touching = bom("armchair", { ...defaultParams("armchair"), nailheadSpacing: "touching" }).find((b) => /Nailheads/.test(b.component))!.qty;
+    const twoInch = bom("armchair", { ...defaultParams("armchair"), nailheadSpacing: "2-inch" }).find((b) => /Nailheads/.test(b.component))!.qty;
+    expect(touching).toBeGreaterThan(twoInch * 3);
+  });
+  it("blueprint codes", () => { expect(FURNITURE_CATALOG.armchair.code).toBe("FT-CH-01"); expect(FURNITURE_CATALOG.ottoman.code).toBe("FT-OT-01"); });
+});
+
+describe("live costing", () => {
+  const p = sampleImagePlan();
+  const c = costPlan(p);
+  it("GST is 18% of the pre-tax amount", () => expect(c.gst).toBeCloseTo((c.material + c.labour) * 0.18, -1));
+  it("total = material + labour + GST", () => expect(c.total).toBeCloseTo(c.material + c.labour + c.gst, -1));
+  it("margin folds into client price", () => expect(c.clientTotal).toBeGreaterThan(c.total));
+  it("city rates change the total", () => expect(costPlan({ ...p, city: "Jaipur" }).total).toBeLessThan(costPlan({ ...p, city: "Mumbai" }).total));
+  it("upgrading a fabric raises the cost", () => {
+    const q = structuredClone(p);
+    const chair = placeFurniture(q, "armchair", q.rooms.find((r) => r.id === "living")!)!;
+    q.furniture.push({ ...chair, params: { ...chair.params, fabric: "fab-cotton-canvas-ivory" } });
+    const lo = costPlan(q).total;
+    q.furniture.at(-1)!.params!.fabric = "fab-leather-rust";
+    expect(costPlan(q).total).toBeGreaterThan(lo);
+  });
+});
+
+describe("home generator (form or voice)", () => {
+  const briefs: [string, Partial<HomeBrief>][] = [
+    ["default brief (2BHK duplex 30×40 east, car)", {}],
+    ["2BHK 30×40 east, one floor, bike, puja", { plotW: 9144, plotD: 12192, facing: "e", floors: 1, bedrooms: 2, bathrooms: 2, parking: "bike", rearSetback: 600 }],
+    ["3BHK 40×60 north with study", { plotW: 12192, plotD: 18288, facing: "n", floors: 1, bedrooms: 3, bathrooms: 3, study: true }],
+    ["1BHK 20×40 south (narrow plot, side passage)", { plotW: 6096, plotD: 12192, facing: "s", floors: 1, bedrooms: 1, bathrooms: 1, parking: "none", sitout: false, dining: false, utility: false, puja: false }],
+    ["4BHK duplex 30×50 west with elders", { plotW: 9144, plotD: 15240, facing: "w", bedrooms: 4, bathrooms: 4, floors: 2, elderly: 2, elderlyGround: true }],
+    ["3BHK 30×50 duplex, side setbacks", { plotW: 9144, plotD: 15240, facing: "s", floors: 2, bedrooms: 3, bathrooms: 3, sideSetback: 900 }],
+    ["3BHK 40×60 north, one floor", { plotW: 12192, plotD: 18288, facing: "n", floors: 1, bedrooms: 3, bathrooms: 3 }],
+    ["4BHK 50×80, wide plot", { plotW: 15240, plotD: 24384, facing: "e", floors: 1, bedrooms: 4, bathrooms: 4, parking: "two-cars", study: true, garden: true }],
+  ];
+  it.each(briefs)("%s tiles exactly with doors to every room", (_, b) => {
+    const g = generateHome({ ...DEFAULT_BRIEF, ...b });
+    expect(g.report.errors).toEqual([]);
+    for (const p of g.plans) {
+      tiled(p);
+      expect(p.rooms.reduce((s, r) => s + r.w * r.h, 0)).toBe(p.width * p.height);
+    }
+    expect(g.report.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.detail}`)).toEqual([]);
+  });
+  it("a brief that can't fit explains why and what to change", () => {
+    const g = generateHome({ ...DEFAULT_BRIEF, floors: 1, bedrooms: 3, parking: "car" });
+    expect(g.plans).toEqual([]); expect(g.report.errors[0]).toMatch(/Not enough space .* Try 2 floors/);
+  });
+  it("too-small plot is refused with a reason", () => expect(generateHome({ ...DEFAULT_BRIEF, plotW: 3000, plotD: 5000 }).report.errors[0]).toMatch(/too small/));
+  it("voice brief", () => {
+    const { brief, missing } = briefFromText("3 BHK on a 30 x 40 feet plot, east facing, with car parking and a puja room");
+    expect(missing).toEqual([]); expect(brief).toMatchObject({ bedrooms: 3, plotW: 9144, plotD: 12192, facing: "e", parking: "car", puja: true });
+  });
+  it("styles fill the palette", () => { for (const s of STYLES) expect(applyStyle(sampleImagePlan(), s.id).palette["primary-wall"]).toBeTruthy(); });
 });

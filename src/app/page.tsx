@@ -1,3 +1,4 @@
+import type React from "react";
 import Link from "next/link";
 import { Box, FileCode2, MessageCircle, Mic, Play, Ruler } from "lucide-react";
 import { SiteHeader } from "@/components/landing/site-header";
@@ -7,55 +8,56 @@ import Stats from "@/components/landing/stats";
 import HowItWorks from "@/components/landing/how-it-works";
 import Pricing from "@/components/landing/pricing";
 import CTA from "@/components/landing/cta";
+import { ReferralCapture } from "@/components/landing/referral-capture";
 import Footer from "@/components/landing/footer";
 import { HeroPreview } from "@/components/landing/hero-preview";
-import { WALL_COLORS, FLOORS } from "@/lib/materials";
 
+const card = "md:col-span-2 border-b md:border-r border-border";
+const Chip = ({ children, tone = "pink" }: { children: React.ReactNode; tone?: "pink" | "green" | "amber" }) => (
+  <span className={tone === "pink" ? "rounded border border-pink-500/30 bg-pink-500/10 px-1.5 py-0.5 font-mono text-[11px] text-pink-200" : tone === "green" ? "text-emerald-300" : "text-amber-200"}>{children}</span>
+);
 const features: BentoFeature[] = [
   {
-    id: "voice", title: "Edit by voice, in English or Hindi",
-    description: "Every command is matched to real rooms, colours and materials. Unclear requests get a question, not a guess.",
-    className: "md:col-span-4 border-b md:border-r border-border",
+    id: "voice", title: "Talk to your plan", description: "English, Hindi and Hinglish. Several edits in one sentence; unclear requests get a question, never a guess.", className: card,
     content: (
-      <div className="mt-4 space-y-2 rounded-xl border border-border bg-background/60 p-4 font-mono text-xs">
-        <p className="flex items-center gap-2 font-sans text-sm text-foreground"><Mic className="size-4 text-pink-400" /> “Master bedroom ka farsh walnut kar do”</p>
-        <p><span className="rounded border border-border px-1.5 py-0.5 text-accent">Master Bedroom.floor = Walnut Wood</span></p>
-        <p className="text-emerald-300">✓ Master Bedroom floor is now Walnut Wood. · Undo</p>
-        <p className="pt-2 font-sans text-sm text-foreground">“Paint the bedroom blue”</p>
-        <p className="text-amber-200">? Which bedroom? Bedroom 2, Master Bedroom, Bedroom 3.</p>
+      <div className="mt-4 space-y-1.5 rounded-xl border border-border bg-background/60 p-3 text-xs">
+        <p className="flex items-center gap-2"><Mic className="size-3.5 text-pink-400" />“Living room 2 feet smaller, sofa to the north wall”</p>
+        <p className="flex flex-wrap gap-1"><Chip>Living.w −610 mm</Chip><Chip>Dining.w +610 mm</Chip><Chip>Sofa → N wall</Chip></p>
+        <p><Chip tone="green">✓ Dining grew to fill the gap · cost −₹4,180</Chip></p>
       </div>
     ),
   },
   {
-    id: "dwg", title: "Opens AutoCAD files", description: "DWG and DXF are read in your browser at true millimetre scale. Wall layers become 3D walls.",
-    className: "md:col-span-2 border-b border-border",
-    content: (
-      <ul className="mt-4 space-y-1.5 text-xs">
-        {["wall", "Door-Window", "FURNITURE", "STAIRCASE"].map((l, i) => (
-          <li key={l} className="flex items-center justify-between rounded-md border border-border bg-background/60 px-2.5 py-1.5 font-mono"><span className="flex items-center gap-2"><FileCode2 className="size-3.5 text-primary" />{l}</span><span className="text-muted-foreground">{[612, 288, 1032, 140][i]} lines</span></li>
-        ))}
-      </ul>
-    ),
+    id: "generate", title: "Plan a home from a brief", description: "Answer a form or just say “3BHK on 30×40, east facing, parents live with us”. Rooms tile the plot exactly, with NBC and Vastu checks.", className: card,
+    content: <div className="mt-4 grid grid-cols-4 gap-0.5 overflow-hidden rounded-xl border border-border text-[10px]">{["Parking", "Living", "Living", "Puja", "Bed 1", "Passage", "Dining", "Kitchen", "Toilet", "Passage", "Bed 2", "Utility"].map((r, i) => <span key={i} className="bg-secondary/60 px-1 py-2 text-center text-muted-foreground">{r}</span>)}</div>,
   },
   {
-    id: "materials", title: "Real materials, real costs", description: "Walls, floors and furniture update the cost estimate instantly, line by line with area × rate.",
-    className: "md:col-span-2 md:border-r border-b md:border-b-0 border-border",
-    content: (
-      <div className="mt-4 space-y-3">
-        <div className="flex flex-wrap gap-1.5">{WALL_COLORS.slice(0, 12).map((c) => <span key={c.id} title={c.name} className="size-6 rounded-md border border-black/20" style={{ background: c.hex }} />)}</div>
-        <div className="flex flex-wrap gap-1.5">{FLOORS.slice(0, 6).map((f) => <span key={f.id} className="rounded-md border border-border px-2 py-0.5 text-[11px]">{f.name}</span>)}</div>
-      </div>
-    ),
-  },
-  {
-    id: "3d", title: "2D ↔ 3D in one click", description: "The same plan drives both views, so the 3D always matches the drawing.",
-    className: "md:col-span-2 md:border-r border-b md:border-b-0 border-border",
+    id: "3d", title: "Real 3D: ISO, perspective, walk", description: "Walls with door and window cut-outs, textured floors, shadows and lights. 4K renders and a fly-through video.", className: "md:col-span-2 border-b border-border",
     content: <div className="mt-4 grid h-24 place-items-center rounded-xl border border-border bg-[radial-gradient(circle_at_50%_30%,hsl(var(--primary)/0.25),transparent_70%)]"><Box className="size-10 text-primary" /></div>,
   },
   {
-    id: "share", title: "Share on WhatsApp", description: "One link shows 2D, 3D and cost. Clients comment without an account.",
-    className: "md:col-span-2 border-border",
-    content: <div className="mt-4 flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200"><MessageCircle className="size-5" /> “Here&apos;s the design for 3BHK…”</div>,
+    id: "furniture", title: "Parametric furniture you can build", description: "Six templates, 10+ components each. Change “arms up 20 mm” or “nailheads antique brass” and the BOM, 3D and cost follow.", className: card,
+    content: <ul className="mt-4 space-y-1 text-xs">{[["Seat height", "450 mm"], ["Leg style", "Cabriole"], ["Nailheads", "Antique brass · 2 in"], ["Foam", "40 kg/m³ · 50 mm"]].map(([k, v]) => <li key={k} className="flex justify-between rounded-md border border-border bg-background/60 px-2 py-1"><span className="text-muted-foreground">{k}</span><span>{v}</span></li>)}</ul>,
+  },
+  {
+    id: "inspect", title: "Inspect and shop drawings", description: "Solid, X-ray, exploded and section views with BOM balloons. Workshop drawings in PDF and DXF, A1 to A3.", className: card,
+    content: <div className="mt-4 flex gap-1 text-[11px]">{["Solid", "X-ray 15%", "Exploded", "Section"].map((m) => <span key={m} className="flex-1 rounded-md border border-border bg-background/60 py-2 text-center">{m}</span>)}</div>,
+  },
+  {
+    id: "dwg", title: "Opens and writes AutoCAD", description: "DWG and DXF read in your browser at true scale; walls become rooms. Export DXF with WALLS, DOORS, WINDOWS, FURNITURE, DIMENSIONS layers.", className: "md:col-span-2 border-b border-border",
+    content: <ul className="mt-4 space-y-1 text-xs">{["WALLS", "DOORS", "DIMENSIONS"].map((l) => <li key={l} className="flex items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1 font-mono"><FileCode2 className="size-3.5 text-primary" />{l}</li>)}</ul>,
+  },
+  {
+    id: "materials", title: "200+ materials, 40 rugs, India library", description: "Search and filter swatches, detect colours from a photo, get three palette ideas, and order samples.", className: "md:col-span-2 border-b md:border-b-0 md:border-r border-border",
+    content: <div className="mt-4 flex flex-wrap gap-1">{["#A8B89A", "#C46A4A", "#E2C9A2", "#6B4A33", "#2F7F86", "#D9A93E", "#EFE6D6", "#3C3E42", "#8E2F2F", "#F1E5C6", "#5C3D2A", "#B3B4B2"].map((c) => <span key={c} className="size-6 rounded-md border border-black/20" style={{ background: c }} />)}</div>,
+  },
+  {
+    id: "cost", title: "Live costing and BOQ", description: "City rate cards, 18% GST and your margin. Every change shows what it added or saved. BOQ in Excel and PDF.", className: "md:col-span-2 border-b md:border-b-0 md:border-r border-border",
+    content: <div className="mt-4 space-y-1 rounded-xl border border-border bg-background/60 p-3 font-mono text-xs"><p className="flex justify-between"><span className="text-muted-foreground">Materials</span>₹4,12,300</p><p className="flex justify-between"><span className="text-muted-foreground">Labour</span>₹1,36,900</p><p className="flex justify-between"><span className="text-muted-foreground">GST 18%</span>₹98,856</p><p className="flex justify-between font-semibold">Total<span>₹6,48,056</span></p></div>,
+  },
+  {
+    id: "share", title: "Share, comment, approve", description: "WhatsApp links per role: client, contractor, carpenter. Comments pinned to rooms and furniture. Approval stamped with name, IST time and SHA-256.", className: "md:col-span-2 border-border",
+    content: <div className="mt-4 flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200"><MessageCircle className="size-5" /> Approved by Priya · 4 Dec, 6:12 pm IST</div>,
   },
 ];
 
@@ -63,12 +65,13 @@ export default function Home() {
   return (
     <div className="relative">
       <SiteHeader />
+      <ReferralCapture />
       <Hero
-        badgeText="New: voice commands in Hindi & English"
+        badgeText="New: plan a whole home by voice, then walk through it in 3D"
         title={<>Design your home <span className="bg-gradient-to-r from-primary via-violet-300 to-accent bg-clip-text text-transparent">by talking to it</span></>}
-        subtitle="Upload a floor-plan image or an AutoCAD DWG. Change walls, floors and furniture by voice, see it in 3D with a live cost, and share it on WhatsApp."
-        primaryAction={{ label: "Open the Studio", href: "/studio" }}
-        secondaryAction={{ label: "See how it works", href: "#how", icon: <Play className="size-3.5" /> }}
+        subtitle="Describe the home or answer a few questions and get an exact floor plan. Change rooms, walls and furniture by voice, see it in real 3D with a live cost, export DXF and BOQ, and get client approval on WhatsApp."
+        primaryAction={{ label: "Plan my home", href: "/studio?new=1" }}
+        secondaryAction={{ label: "Open the Studio", href: "/studio", icon: <Play className="size-3.5" /> }}
         footerNote="Free to try · No sign-up · Works in Chrome, Edge and Safari"
         previewContent={<HeroPreview />}
       />
