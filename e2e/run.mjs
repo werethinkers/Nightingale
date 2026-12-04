@@ -108,6 +108,24 @@ r = await voice("paint the bedroom blue");
 check("Voice: ambiguous room → clarify", await page.getByTestId("voice-clarify").isVisible());
 await page.getByTestId("downstream-toggle").click().catch(() => {});
 await shot("09-voice-clarify");
+// half commands: a fragment gets options, and a short spoken answer finishes it
+r = await voice("move the");
+check("Voice: half command offers choices, not glued to the last question", (await page.getByTestId("voice-clarify").getByRole("button").count()) >= 2 && !/bedroom blue/.test(r), r.slice(0, 80));
+r = await voice("sofa");
+check("Voice: short answer completes the half command", await page.getByTestId("voice-clarify").isVisible() && /sofa/i.test(r), r.slice(0, 80));
+
+// 4b. Furniture details card with real products
+await page.keyboard.press("Escape");
+await page.locator('[data-furniture="sofa"]').first().click(); await page.waitForTimeout(500);
+check("Furniture card opens on click", await page.getByTestId("furniture-card").isVisible());
+const nProducts = await page.getByTestId("furniture-card").getByTestId("real-product").count();
+check("Furniture card: real products listed", nProducts >= 3, `${nProducts} products`);
+await page.getByTestId("furniture-card").getByTestId("use-product").first().click(); await page.waitForTimeout(700);
+const sofaNow = (await stored()).furniture.find((f) => f.kind === "sofa");
+check("Furniture card: picking a product updates the plan", !!sofaNow?.sku?.brand, sofaNow?.sku ? `${sofaNow.sku.brand} ${sofaNow.sku.price}` : "no sku");
+await shot("09b-furniture-card");
+await page.keyboard.press("Escape"); await page.waitForTimeout(300);
+check("Shopping list in project panel", await page.getByTestId("shopping-list").isVisible().catch(() => false));
 
 // 5. Drag a room edge keeps tiling (2D)
 await page.getByTestId("view-2d").click();

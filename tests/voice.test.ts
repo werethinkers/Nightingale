@@ -216,3 +216,24 @@ describe("voice: split and resize keep the plan tiled", () => {
     expect(issues).toEqual([]);
   });
 });
+
+describe("half commands never dead-end", () => {
+  const sofa = base.furniture.find((f) => f.kind === "sofa")!.id;
+  const bed2 = base.rooms.find((r) => r.name === "Bedroom 2")!.id;
+  it("'corner' is never heard as 'counter'", () => {
+    const r = clarify("move it to the corner", { lastFurnitureIds: [sofa] });
+    expect(r.clarify).toMatch(/corner/i);
+    expect(r.options!.every((o) => /sofa/.test(o.command))).toBe(true);
+  });
+  it("a place without a verb means move", () => { expect(clarify("sofa to corner").clarify).toMatch(/Which corner/); });
+  it("a bare colour paints the selected room", () => { expect(ok("green", { selectedId: bed2 }).chips[0]).toMatch(/Bedroom 2\.walls/); });
+  it("a bare colour with nothing selected asks which room", () => { const r = clarify("sage green"); expect(r.clarify).toMatch(/which room/i); expect(r.options!.length).toBeGreaterThan(2); });
+  it("remove it / delete use the selection", () => {
+    expect(ok("remove it", { lastFurnitureIds: [sofa] }).chips[0]).toMatch(/remove sofa/);
+    expect(ok("delete", { selectedId: sofa }).chips[0]).toMatch(/remove sofa/);
+  });
+  it("filler words are ignored", () => { expect(clarify("uh move the sofa to the um corner").clarify).toMatch(/Which corner/); });
+  it.each(["move the", "add a", "make it", "paint", "colour"])("'%s' offers options", (t) => {
+    const r = clarify(t, { selectedId: bed2 }); expect(r.options?.length ?? 0).toBeGreaterThan(0);
+  });
+});

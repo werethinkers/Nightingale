@@ -11,6 +11,7 @@ import CTA from "@/components/landing/cta";
 import { ReferralCapture } from "@/components/landing/referral-capture";
 import Footer from "@/components/landing/footer";
 import { HeroPreview } from "@/components/landing/hero-preview";
+import { BRANDS, PRODUCTS } from "@/lib/products";
 
 const card = "md:col-span-2 border-b md:border-r border-border";
 const Chip = ({ children, tone = "pink" }: { children: React.ReactNode; tone?: "pink" | "green" | "amber" }) => (
@@ -83,6 +84,15 @@ export default function Home() {
         </div>
         <BentoGridWithFeatures features={features} className="bg-card/40" />
         <p className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground"><Ruler className="size-3.5" /> Sizes are shown in feet-inches and millimetres everywhere.</p>
+      </section>
+      <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6" data-testid="brands">
+        <div className="rounded-2xl border border-border bg-card/40 p-6 text-center sm:p-8">
+          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Real products, real prices</h2>
+          <p className="mx-auto mt-2 max-w-2xl text-sm text-muted-foreground">Click any sofa, bed, wardrobe or table to compare {PRODUCTS.length} products you can actually buy, checked to fit your room. Every room also suggests fans and lights, with a link to the seller.</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            {BRANDS.map((b) => <span key={b} className="rounded-full border border-border bg-background/60 px-3.5 py-1.5 text-sm text-foreground/90">{b}</span>)}
+          </div>
+        </div>
       </section>
       <HowItWorks />
       <Pricing />

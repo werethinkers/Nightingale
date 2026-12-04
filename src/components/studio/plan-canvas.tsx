@@ -160,6 +160,7 @@ export function PlanCanvas({
     });
   };
 
+  const [dragging, setDragging] = React.useState(false);
   const down = (e: React.PointerEvent, target?: { furnId?: string; roomId?: string }) => {
     const p = toPlan(e);
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
@@ -177,12 +178,12 @@ export function PlanCanvas({
     if (tool === "light") { if (r) onLight?.(r.id, snap(p.x), snap(p.y)); return; }
     // select tool: edges of the selected room first (resize), then furniture, then rooms
     const ed = selectedId ? edgeAt(plan, p, px * 8, selectedId) : null;
-    if (ed) { drag.current = { kind: "edge", roomId: ed.room.id, side: ed.side }; onDragStart?.(); return; }
+    if (ed) { drag.current = { kind: "edge", roomId: ed.room.id, side: ed.side }; setDragging(true); onDragStart?.(); return; }
     if (target?.furnId) {
       const f = plan.furniture.find((x) => x.id === target.furnId)!;
       if (f.locked) { onSelect?.(f.id); return; }
       drag.current = { kind: "furn", id: f.id, ox: p.x - f.x, oy: p.y - f.y, x0: f.x, y0: f.y };
-      onSelect?.(f.id); onDragStart?.();
+      onSelect?.(f.id); setDragging(true); onDragStart?.();
       return;
     }
     if (target?.roomId) onSelect?.(target.roomId); else onSelect?.(null);
@@ -223,7 +224,7 @@ export function PlanCanvas({
   };
 
   const up = () => {
-    const d = drag.current; drag.current = null;
+    const d = drag.current; drag.current = null; setDragging(false);
     if (d?.kind === "furn") { setBlocked(null); onDragEnd?.("Moved furniture"); }
     if (d?.kind === "edge") { setEdgeMsg(null); onDragEnd?.("Moved a wall"); }
     if (d?.kind === "draw" && draft) {
@@ -248,7 +249,7 @@ export function PlanCanvas({
       ref={svgRef}
       data-testid="plan-canvas"
       viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
-      className={cn("h-full w-full touch-none select-none", tool !== "select" ? "cursor-crosshair" : hoverEdge ? (hoverEdge.side === "e" || hoverEdge.side === "w" ? "cursor-ew-resize" : "cursor-ns-resize") : "cursor-grab active:cursor-grabbing", className)}
+      className={cn("h-full w-full touch-none select-none", tool !== "select" ? "cursor-crosshair" : hoverEdge ? (hoverEdge.side === "e" || hoverEdge.side === "w" ? "cursor-ew-resize" : "cursor-ns-resize") : "cursor-grab active:cursor-grabbing", dragging && "is-dragging", className)}
       onWheel={onWheel} onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up} onPointerLeave={up}
       preserveAspectRatio="xMidYMid meet"
     >
@@ -321,7 +322,7 @@ export function PlanCanvas({
         const c = FURNITURE_CATALOG[f.kind];
         return (
           <g key={f.id} data-furniture={f.kind} data-fid={f.id} onPointerDown={(e) => down(e, { furnId: f.id })} className={readOnly ? undefined : f.locked ? "cursor-not-allowed" : "cursor-move"}>
-            <g transform={`translate(${f.x + f.w / 2} ${f.y + f.h / 2}) rotate(${-f.rot})`} opacity={f.kind === "rug" ? 1 : 0.92}><FurnitureSymbol f={f} W={W} D={D} /></g>
+            <g style={{ transform: `translate(${f.x + f.w / 2}px, ${f.y + f.h / 2}px) rotate(${-f.rot}deg)`, transition: dragging ? "none" : "transform 180ms cubic-bezier(0.2,0.8,0.2,1)" }} opacity={f.kind === "rug" ? 1 : 0.92}><FurnitureSymbol f={f} W={W} D={D} /></g>
             {(isSel || hl || iss || bl || commentIds.includes(f.id)) && (
               <rect x={f.x - 20} y={f.y - 20} width={f.w + 40} height={f.h + 40} rx={60} fill="none" pointerEvents="none"
                 stroke={bl ? "hsl(0 85% 60%)" : hl ? "hsl(330 90% 65%)" : iss === "error" ? "hsl(0 85% 60%)" : iss === "warn" ? "hsl(45 95% 55%)" : commentIds.includes(f.id) ? "hsl(186 78% 60%)" : "hsl(254 89% 72%)"}

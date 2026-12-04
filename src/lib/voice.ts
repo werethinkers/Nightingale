@@ -75,6 +75,7 @@ const HINGLISH: Record<string, string> = {
   bada: "bigger", badi: "bigger", kona: "corner", kone: "corner", khiskao: "move", sarkao: "move", hilao: "move", ghumao: "rotate",
   upar: "up", neeche: "down", baayen: "left", baaye: "left", daayen: "right", daaye: "right", uttar: "north", dakshin: "south", purab: "east", poorab: "east", paschim: "west",
   aur: "and", phir: "then", mein: "in", me: "in", main: "in", ka: "", ki: "", ke: "", ko: "", kar: "", karo: "", kardo: "", do: "", dijiye: "", please: "",
+  uh: "", uhh: "", um: "", umm: "", hmm: "", er: "", erm: "", okay: "", ok: "", just: "", actually: "", basically: "",
   the: "", a: "", an: "", its: "it", isko: "it", usko: "it", ise: "it", use: "it",
 };
 
@@ -88,6 +89,9 @@ export function normalize(text: string): string {
   return t.split(/\s+/).filter(Boolean).map((w) => (w in HINGLISH ? HINGLISH[w] : w)).filter(Boolean).join(" ");
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** Words that are commands or places, never furniture names (stops "corner" matching "counter"). */
+const COMMAND_WORDS = new Set(["corner", "corners", "centre", "center", "middle", "wall", "walls", "north", "south", "east", "west", "left", "right", "up", "down",
+  "floor", "ceiling", "colour", "color", "paint", "move", "rotate", "turn", "remove", "delete", "bigger", "smaller", "wider", "longer", "add", "make", "show"]);
 
 // ------------------------------------------------------------------ vocab
 type Hit = { id: string; start: number; end: number; dist: number; len: number };
@@ -354,7 +358,7 @@ function parseClause(raw: string, ctx: Ctx): ClauseOut {
   }
 
   // ---- furniture reference ("the wardrobe", "it", "the sofa in the living room")
-  const furnHit = matchVocab(words, furnitureEntries());
+  const furnHit = matchVocab(words.filter((w) => !COMMAND_WORDS.has(w)), furnitureEntries());
   const furnKind = furnHit?.id as FurnitureKind | undefined;
   const pronoun = /\b(it|this|that|them|these)\b/.test(text);
   type FRef = { items: Furniture[] } | ClauseOut;
@@ -460,7 +464,10 @@ function parseClause(raw: string, ctx: Ctx): ClauseOut {
   }
 
   // ---- 10. move / rotate furniture
-  if (/\b(move|shift|slide|push|put|place|relocate|rotate|turn)\b/.test(text) && (furnKind || pronoun || selectedFurniture) && !/\bwall between\b/.test(text)) {
+  // half command: a place with no verb means "move" ("sofa to the corner", "to the north wall")
+  if ((furnKind || selectedFurniture || ctx.lastFurnitureIds?.length) && !/\b(move|shift|slide|push|put|place|relocate|rotate|turn|add|remove|delete|paint|make|set|change)\b/.test(text)
+    && /\b(?:to|into|towards?) (?:corner|centre|center|middle|north|south|east|west)\b/.test(text)) return parseClause(`move ${raw}`, ctx);
+  if (/\b(move|shift|slide|push|put|place|relocate|rotate|turn)\b/.test(text) && (furnKind || pronoun || selectedFurniture || (ref.kind !== "rooms" && ctx.lastFurnitureIds?.length)) && !/\bwall between\b/.test(text)) {
     const fr = furnitureRef(); if (!("items" in fr)) return fr;
     const f = fr.items[0];
     let room = roomOf(plan, f);
@@ -513,7 +520,7 @@ function parseClause(raw: string, ctx: Ctx): ClauseOut {
   }
 
   // ---- 11. remove furniture
-  if (furnKind && /\b(remove|delete|take out|get rid)\b/.test(text)) {
+  if ((furnKind || selectedFurniture || ((pronoun || words.length <= 2) && ctx.lastFurnitureIds?.length)) && /\b(remove|delete|take out|get rid)\b/.test(text) && !/\b(door|window|wall|light)s?\b/.test(text)) {
     const fr = furnitureRef(); if (!("items" in fr)) return fr;
     const ids = fr.items.map((f) => f.id);
     return { edits: [{ kind: "plan", chip: fr.items.map((f) => `remove ${fname(f)} · ${where(plan, f)}`).join(", "), say: `Removed the ${fname(fr.items[0])}${fr.items.length > 1 ? "s" : ""}.`, highlight: [], apply: (p) => ({ ...p, furniture: p.furniture.filter((f) => !ids.includes(f.id)) }) }] };
@@ -698,7 +705,7 @@ function parseClause(raw: string, ctx: Ctx): ClauseOut {
   }
   if (/\b(darker|lighter|brighter|warmer|cooler)\b/.test(text) && !wall)
     return ask("Which exact colour? For example “sand beige”, “sage green” or “navy”.", ["Sand Beige", "Sage Green", "Navy", "Terracotta", "Charcoal"].map((c) => opt(c, `${ctx.heard} ${c.toLowerCase()}`)));
-  if (wall && (/\b(wall|walls|paint|colour|color|make|change|set)\b/.test(text) || ref.kind === "rooms")) {
+  if (wall && (/\b(wall|walls|paint|colour|color|make|change|set)\b/.test(text) || ref.kind === "rooms" || (!selectedFurniture && !furnKind && words.length <= 3 && (selectedRoom || ctx.lastRoomIds?.length)))) {
     const ids = targetRooms(); if (!Array.isArray(ids)) return ids;
     const m = MATERIAL_BY_ID.get(wall.id)!;
     return { edits: [{ kind: "plan", chip: ids.map((id) => `${rName(id)}.walls = ${m.name}`).join(", "), say: `${ids.map(rName).join(", ")} wall${ids.length > 1 ? "s are" : "s are"} now ${m.name}.`, highlight: ids, apply: (p) => { for (const r of p.rooms) if (ids.includes(r.id)) r.wallColor = m.id; return p; } }], rooms: ids };
@@ -720,7 +727,18 @@ function parseClause(raw: string, ctx: Ctx): ClauseOut {
     ? ask("What unit, and width or length? For example “make the kitchen 12 feet wide” or “kitchen length 3.6 metres”.")
     : ask("Width or length? For example “make the kitchen 12 feet wide”.");
   if (furnKind) return ask(`What should I do with the ${FURNITURE_CATALOG[furnKind].name.toLowerCase()}?`, [opt("Move to a corner", `move the ${FURNITURE_CATALOG[furnKind].aliases[0]} to the corner`), opt("Rotate", `rotate the ${FURNITURE_CATALOG[furnKind].aliases[0]}`), opt("Inspect", `inspect the ${FURNITURE_CATALOG[furnKind].aliases[0]}`), opt("Remove", `remove the ${FURNITURE_CATALOG[furnKind].aliases[0]}`)]);
-  return ask("I didn't understand that. Try “paint the kitchen sage green”, “move the wardrobe to the corner”, “make the living room 2 feet smaller” or “show 3D”.");
+  // Half a command: never a dead end. Offer the likely endings for what's selected or was just used.
+  const verb = text.match(/\b(move|add|rotate|remove|delete|paint|make|change|set)\b/)?.[1];
+  const piece = selectedFurniture ?? plan.furniture.find((f) => ctx.lastFurnitureIds?.includes(f.id));
+  const place = selectedRoom ?? plan.rooms.find((r) => ctx.lastRoomIds?.includes(r.id));
+  const alias = (f: Furniture) => FURNITURE_CATALOG[f.kind].aliases[0];
+  const kinds = [...new Map(plan.furniture.filter((f) => f.kind !== "rug").map((f) => [f.kind, f])).values()].slice(0, 6);
+  if (verb === "add") return ask("Add what?", ["sofa", "bed", "wardrobe", "dining table", "study table"].map((k) => opt(cap(k), `add a ${k}${place ? ` to ${place.name}` : ""}`)).concat(place ? [opt("Downlights", `add downlights to ${place.name}`)] : []));
+  if (verb && /move|rotate|remove|delete/.test(verb) && !piece) return kinds.length ? ask(`${cap(verb)} which piece?`, kinds.map((f) => opt(cap(fname(f)), `${verb} the ${alias(f)}`))) : ask("There's no furniture in the plan yet. Try “add a sofa to the living room”.");
+  if (piece) return ask(`What should I do with the ${fname(piece)}?`, [opt("Move to a corner", `move the ${alias(piece)} to the corner`), opt("Centre it", `move the ${alias(piece)} to the centre`), opt("Rotate", `rotate the ${alias(piece)}`), opt("Remove", `remove the ${alias(piece)}`)]);
+  if (place) return ask(`What should change in ${place.name}?`, [opt("Walls sage green", `paint ${place.name} sage green`), opt("Walnut floor", `${place.name} floor walnut`), opt("1 ft bigger", `make ${place.name} 1 foot bigger`), opt("Add downlights", `add downlights to ${place.name}`)]);
+  if (wall || floor) { const m = MATERIAL_BY_ID.get((wall ?? floor)!.id)!; return ask(`${m.name} for which room?`, plan.rooms.filter((r) => !isOutdoor(r)).slice(0, 8).map((r) => opt(r.name, wall ? `paint ${r.name} ${m.name.toLowerCase()}` : `${r.name} floor ${m.name.toLowerCase()}`))); }
+  return ask("I didn't catch the whole command. Tap one, or say it again:", EXAMPLES.slice(0, 4).map((e) => opt(e, e)));
 }
 
 function maxFootprint(plan: Plan, f: Furniture, room: Room, key: "width" | "depth") {

@@ -12,6 +12,7 @@ import { Logo } from "@/components/logo";
 import { PlanCanvas, type Tool } from "@/components/studio/plan-canvas";
 import { PropertiesPanel } from "@/components/studio/properties-panel";
 import { VoiceBar } from "@/components/studio/voice-bar";
+import { FurnitureCard } from "@/components/studio/furniture-card";
 import { ImportDialog } from "@/components/studio/import-dialog";
 import { ShareDialog } from "@/components/studio/share-dialog";
 import { NewProjectDialog } from "@/components/studio/new-project-dialog";
@@ -155,9 +156,9 @@ export default function StudioPage() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
+      <header className="flex h-14 shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-3 [scrollbar-width:none]">
         <Link href="/" className="flex items-center gap-2 pr-1"><Logo className="size-7" /><span className="hidden font-semibold xl:inline">Nightingale</span></Link>
-        <Input value={plan.name} onChange={(e) => s.update((p) => ({ ...p, name: e.target.value }), "Renamed")} className="h-8 max-w-52 border-transparent bg-transparent font-medium hover:border-border" aria-label="Project name" />
+        <Input value={plan.name} onChange={(e) => s.update((p) => ({ ...p, name: e.target.value }), "Renamed")} className="hidden h-8 max-w-52 border-transparent bg-transparent font-medium hover:border-border sm:block" aria-label="Project name" />
         <span className="hidden rounded-md border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground md:inline" title="Revision">Rev {plan.revision}</span>
         <div className="mx-auto flex items-center rounded-lg border border-border p-0.5" role="tablist">
           {VIEWS.map(({ v, label }) => (
@@ -217,6 +218,7 @@ export default function StudioPage() {
           ) : (
             <Plan3D plan={plan} mode={view === "inspect" ? "3d" : view} highlightIds={highlightIds} selectedId={selectedId} onSelect={s.select} />
           )}
+          {!s.inspect && <FurnitureCard onInspect={(id) => s.setInspect({ id, mode: "solid" })} />}
           {s.inspect && inspectF && <Inspect3D f={inspectF} mode={s.inspect.mode} onMode={(m) => s.setInspect({ id: inspectF.id, mode: m })} onClose={() => s.setInspect(null)} />}
 
           <div className="pointer-events-none absolute inset-x-0 top-3 flex flex-col items-center gap-2 px-4">

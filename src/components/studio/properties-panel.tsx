@@ -19,6 +19,61 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { MaterialPicker, RugPicker, ColourDetect, Swatch } from "@/components/studio/material-picker";
 import { cn } from "@/lib/utils";
+import { RealProducts } from "@/components/studio/real-products";
+import { fansFor, productsFor, type Product } from "@/lib/products";
+import { ProductRow, checkedLabel } from "@/components/studio/real-products";
+import { isOutdoor, isWet, type Room } from "@/lib/plan";
+
+/** What to buy for the whole home: chosen products, plus fans and lights sized from the plan. */
+function ShoppingList({ plan }: { plan: Plan }) {
+  const { select } = useStudio();
+  const fans = plan.rooms.filter((r) => !isOutdoor(r) && !isWet(r)).reduce((n, r) => n + fansFor(roomAreaSqm(r)), 0);
+  const lights = plan.lights.length;
+  const chosen = plan.furniture.filter((f) => f.sku);
+  const unpicked = [...new Set(plan.furniture.filter((f) => !f.sku && productsFor(f.kind).length).map((f) => f.kind))];
+  const cheapest = (c: "fan" | "light") => productsFor(c).find((p) => p.price != null) as Product | undefined;
+  const bldc = productsFor("fan").find((p) => /BLDC/.test(p.name));
+  const fan = cheapest("fan"), light = cheapest("light");
+  const total = chosen.reduce((s, f) => s + (f.sku?.price ?? 0), 0) + (fan?.price ?? 0) * fans + (light?.price ?? 0) * lights;
+  return (
+    <div className="space-y-2 text-xs" data-testid="shopping-list">
+      {chosen.map((f) => (
+        <button key={f.id} onClick={() => select(f.id)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5 text-left hover:bg-muted">
+          <span className="min-w-0 truncate">{f.sku!.name ?? f.sku!.code} <span className="text-muted-foreground">· {f.sku!.brand}</span></span>
+          <span className="shrink-0 font-mono">{formatINR(f.sku!.price)}</span>
+        </button>
+      ))}
+      {fan && fans > 0 && <div><p className="mb-1 text-muted-foreground">{fans} ceiling fans, cheapest shown{bldc ? ` (BLDC from ${formatINR(bldc.price ?? 0)} saves power)` : ""}:</p><ProductRow p={fan} /></div>}
+      {light && lights > 0 && <div><p className="mb-1 text-muted-foreground">{lights} downlights, cheapest shown:</p><ProductRow p={light} /></div>}
+      {!!unpicked.length && <p className="text-muted-foreground">Real products are available for: {unpicked.map((k) => FURNITURE_CATALOG[k].name.toLowerCase()).join(", ")}. Click a piece to compare and pick one.</p>}
+      <div className="flex items-center justify-between rounded-lg border border-border bg-background/50 px-2.5 py-2 font-mono">
+        <span className="text-muted-foreground">Buy-list total</span><span className="font-semibold" data-testid="shopping-total">{formatINR(total)}</span>
+      </div>
+      <p className="text-[10px] text-muted-foreground">Retail prices as listed on {checkedLabel}; confirm with the seller.</p>
+    </div>
+  );
+}
+
+function FanLightPicks({ room, lights, luxOk }: { room: Room; lights: number; luxOk?: boolean }) {
+  const [tab, setTab] = React.useState<"fan" | "light">(isOutdoor(room) || isWet(room) ? "light" : "fan");
+  const fans = isOutdoor(room) || isWet(room) ? 0 : fansFor(roomAreaSqm(room));
+  return (
+    <div className="space-y-2" data-testid="fan-light-picks">
+      <p className="text-xs text-muted-foreground">
+        {fans ? <>Needs <b className="text-foreground">{fans} × 1200 mm fan{fans > 1 ? "s" : ""}</b> for {roomAreaSqft(room).toFixed(0)} sqft. </> : null}
+        {lights ? <>{lights} light{lights > 1 ? "s" : ""} placed{luxOk === false ? ", below the target light level: add more" : ""}.</> : <>No lights placed yet. Use the bulb tool.</>}
+      </p>
+      <div className="flex gap-1">
+        {(["fan", "light"] as const).map((t) => (
+          <button key={t} onClick={() => setTab(t)} aria-pressed={tab === t} className={cn("rounded-full border px-2.5 py-0.5 text-[11px]", tab === t ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
+            {t === "fan" ? "Ceiling fans" : "Downlights & panels"}
+          </button>
+        ))}
+      </div>
+      <RealProducts category={tab} limit={4} />
+    </div>
+  );
+}
 
 const Section = ({ title, children, right }: { title: string; children: React.ReactNode; right?: React.ReactNode }) => (
   <section className="space-y-2.5">
@@ -150,7 +205,7 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
           </Section>
         ) : (
           <><Section title="Configure"><Configurator fid={furn.id} /></Section>
-          <Section title="Catalogue products that fit"><CatalogueFits fid={furn.id} /></Section></>
+          <Section title="Partner catalogue"><CatalogueFits fid={furn.id} /></Section></>
         )}
         <IssueList issues={issues.filter((i) => i.ids.includes(furn.id))} />
       </div>
@@ -207,6 +262,9 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
         <Section title="Floor">
           <PaletteRef plan={plan} value={room.floor} kind="floor" onPick={(v) => update((p) => { p.rooms.find((r) => r.id === room.id)!.floor = v; return p; }, `${room.name} floor`)} />
           <MaterialPicker compact value={floorMat(plan, room).id} categories={["floor", "stone", "india"]} onPick={(m) => update((p) => { p.rooms.find((r) => r.id === room.id)!.floor = m.id; return p; }, `${room.name} floor ${m.name}`)} />
+        </Section>
+        <Section title="Fans & lights to buy">
+          <FanLightPicks room={room} lights={plan.lights.filter((l) => l.roomId === room.id).length} luxOk={lux?.ok} />
         </Section>
         <Section title="Ceiling">
           <MaterialPicker compact value={room.ceiling} categories={["ceiling"]} onPick={(m) => update((p) => { p.rooms.find((r) => r.id === room.id)!.ceiling = m.id; return p; }, `${room.name} ceiling ${m.name}`)} />
@@ -275,6 +333,8 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
       </Section>
 
       <IssueList issues={issues} />
+
+      <Section title="Shopping list"><ShoppingList plan={plan} /></Section>
 
       <Section title="Style">
         <div className="grid grid-cols-2 gap-1.5" data-testid="styles">

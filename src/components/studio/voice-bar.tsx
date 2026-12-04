@@ -66,6 +66,8 @@ export function VoiceBar() {
   const [thinking, setThinking] = React.useState(false);
   const recRef = React.useRef<SR>(null);
   const holdRef = React.useRef(false);
+  const commitRef = React.useRef<(() => void) | null>(null);
+  const [heardNow, setHeardNow] = React.useState<string | null>(null);
 
   React.useEffect(() => setSupported(!!getSR()), []);
 
@@ -76,62 +78,108 @@ export function VoiceBar() {
     window.speechSynthesis.speak(u);
   }, [speak, lang]);
 
-  const run = React.useCallback(async (command: string) => {
+  // The last question we asked, so a short spoken answer ("north wall", "the sofa") finishes it.
+  const pendingRef = React.useRef<{ heard: string; options: { label: string; command: string }[] } | null>(null);
+
+  const run = React.useCallback(async (command: string, alts: string[][] = []) => {
     setText("");
-    let r = parseCommand(command, ctxOf());
-    let fromAi = false;
-    // Optional AI fallback: only rewrites the sentence into the command grammar; the same
-    // deterministic parser still does every edit, so nothing is guessed silently.
-    if (!r.ok && !r.options?.length) {
+    const ctx = ctxOf();
+    let r = parseCommand(command, ctx);
+    // 1. an answer to the question we just asked: match an option by its label, or finish the sentence
+    const pend = pendingRef.current;
+    if (!r.ok && pend) {
+      const said = command.toLowerCase().replace(/[^a-z0-9 ]/g, " ").trim();
+      const hit = pend.options.find((o) => { const l = o.label.toLowerCase(); return said === l || said.includes(l) || (said.length > 2 && l.includes(said)); });
+      if (hit) r = { ...parseCommand(hit.command, ctx), heard: `${pend.heard} → ${command}` };
+      // a fresh command ("move the…") is never glued onto an older question
+      else if (said.split(" ").length <= 5 && !/^(please )?(move|add|paint|make|rotate|turn|remove|delete|set|change|show|split|put|place|undo|redo|open|select)\b/.test(said)) {
+        const joined = parseCommand(`${pend.heard} ${command}`, ctx);
+        if (joined.ok || (joined.options?.length ?? 0) > 0) r = joined;
+      }
+    }
+    // 2. other things the recogniser thought it heard (only now, once, never on every partial result)
+    if (!r.ok && alts.length) {
+      for (let i = 0; i < alts.length && !r.ok; i++) for (const a of alts[i].slice(1)) {
+        const tryText = alts.map((seg, j) => (j === i ? a : seg[0])).join(" ");
+        const r2 = parseCommand(tryText, ctx); if (r2.ok) { r = r2; break; }
+      }
+    }
+    if (r.ok) {
+      pendingRef.current = null;
+      const spoken = useStudio.getState().runVoice(r);
+      setResult({ ...r, reply: spoken });
+      say(spoken);
+      return;
+    }
+    pendingRef.current = r.options?.length ? { heard: r.heard ?? command, options: r.options } : null;
+    setResult(r);
+    say(r.clarify);
+    // 3. Nothing understood at all: ask the optional AI helper in the background to reword it into
+    // the command grammar. It never blocks and never edits by itself: its reading is offered first.
+    if (!r.options?.length || /didn't catch the whole/.test(r.clarify)) {
+      const asked = command;
       setThinking(true);
       try {
         const st = useStudio.getState();
         const res = await fetch("/api/voice", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: command, rooms: st.plan.rooms.map((x) => x.name), furniture: [...new Set(st.plan.furniture.map((f) => f.kind))] }) });
-        if (res.ok) {
-          const j = await res.json();
-          if (j.command) { const r2 = parseCommand(j.command, ctxOf()); if (r2.ok || r2.options?.length) { r = { ...r2, heard: `${command} → ${j.command}` }; fromAi = true; } }
+        const j = res.ok ? await res.json() : null;
+        if (j?.command && j.command !== asked) {
+          const r2 = parseCommand(j.command, ctxOf());
+          if (r2.ok || r2.options?.length) {
+            const options = [{ label: `“${j.command}”`, command: j.command }, ...(r.options ?? [])];
+            setResult((cur) => (cur && !cur.ok && cur.heard === r.heard ? { ...cur, clarify: "Did you mean:", options, fromAi: true } : cur));
+            pendingRef.current = { heard: asked, options };
+          }
         }
-      } catch { /* offline or no key: keep the clarification */ }
+      } catch { /* offline or no key: keep the options we showed */ }
       setThinking(false);
-    }
-    if (r.ok) {
-      const spoken = useStudio.getState().runVoice(r);
-      setResult({ ...r, reply: spoken, fromAi });
-      say(spoken);
-    } else {
-      setResult(r);
-      say(r.clarify);
     }
   }, [say]);
 
   const start = React.useCallback(() => {
     const SRc = getSR();
     if (!SRc || recRef.current) return;
+    window.speechSynthesis?.cancel(); // don't talk over the person
     const rec = new SRc();
-    rec.lang = lang; rec.interimResults = true; rec.maxAlternatives = 3; rec.continuous = holdRef.current;
-    let finalText = "";
+    // Always continuous: a pause mid-sentence ("move the sofa… to the corner") must not cut it off.
+    // We commit after a short silence instead, or when Space is released.
+    rec.lang = lang; rec.interimResults = true; rec.maxAlternatives = 3; rec.continuous = true;
+    const finals: string[][] = [];
+    let interimText = "", timer: ReturnType<typeof setTimeout> | undefined, done = false;
+    const commit = () => {
+      if (done) return; done = true; clearTimeout(timer);
+      const textNow = [...finals.map((a) => a[0]), interimText].join(" ").replace(/\s+/g, " ").trim();
+      try { rec.stop(); } catch { /* already stopped */ }
+      if (textNow) { setInterim(textNow); setHeardNow(textNow); setTimeout(() => run(textNow, interimText ? [] : finals), 0); }
+    };
+    commitRef.current = commit;
     rec.onresult = (e: any) => {
-      let inter = "";
+      interimText = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
-        if (res.isFinal) {
-          const alts: string[] = Array.from({ length: res.length }, (_, k) => res[k].transcript);
-          finalText += " " + (alts.find((a) => parseCommand(a, ctxOf()).ok) ?? alts[0]);
-        } else inter += res[0].transcript;
+        if (res.isFinal) finals.push(Array.from({ length: res.length }, (_, k) => String(res[k].transcript).trim()));
+        else interimText += res[0].transcript;
       }
-      setInterim((finalText + " " + inter).trim());
+      setInterim([...finals.map((a) => a[0]), interimText].join(" ").trim());
+      clearTimeout(timer);
+      if (!holdRef.current) timer = setTimeout(commit, interimText ? 1600 : 1100); // silence = done
     };
-    rec.onerror = (e: any) => { setResult({ ok: false, clarify: e.error === "not-allowed" ? "Microphone permission was blocked. Allow it in the browser bar, or type the command." : e.error === "no-speech" ? "I didn't hear anything. Hold Space and speak." : `Mic error: ${e.error}`, heard: "" }); };
+    rec.onerror = (e: any) => {
+      if (e.error === "no-speech" || e.error === "aborted") return;
+      setResult({ ok: false, clarify: e.error === "not-allowed" ? "Microphone permission was blocked. Allow it in the browser bar, or type the command." : `Microphone error: ${e.error}. You can type the command instead.` } as Shown);
+    };
     rec.onend = () => {
-      recRef.current = null; setListening(false); setInterim("");
-      setStream((s) => { s?.getTracks().forEach((t) => t.stop()); return null; });
-      if (finalText.trim()) run(finalText.trim());
+      recRef.current = null; commitRef.current = null; setListening(false);
+      setStream((st) => { st?.getTracks().forEach((t) => t.stop()); return null; });
+      if (!done) commit();
+      setTimeout(() => setInterim(""), 0);
     };
     recRef.current = rec;
+    setHeardNow(null);
     rec.start(); setListening(true);
     navigator.mediaDevices?.getUserMedia?.({ audio: true }).then(setStream).catch(() => {});
   }, [lang, run]);
-  const stop = React.useCallback(() => recRef.current?.stop(), []);
+  const stop = React.useCallback(() => { if (commitRef.current) commitRef.current(); else recRef.current?.stop(); }, []);
 
   // Space = push-to-talk (hold), M = toggle
   React.useEffect(() => {
@@ -165,26 +213,26 @@ export function VoiceBar() {
         {listening ? (
           <div className="flex h-11 flex-1 items-center gap-3 rounded-full border border-pink-500/40 bg-background px-4">
             <Waveform stream={stream} />
-            <span className="truncate text-sm text-muted-foreground">{interim || (lang === "hi-IN" ? "सुन रहा हूँ…" : "Listening…")}</span>
+            <span className={cn("truncate text-sm", interim ? "text-foreground" : "text-muted-foreground")} data-testid="voice-interim">{interim || (lang === "hi-IN" ? "सुन रहा हूँ… रुकें तो मैं समझ लूँगा" : "Listening… pause when you're done")}</span>
           </div>
         ) : (
           <form className="flex flex-1 items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) run(text); }}>
             <Input data-testid="voice-input" value={text} onChange={(e) => setText(e.target.value)}
-              placeholder="Hold Space and speak, or type: “move the wardrobe to the corner”" className="h-11 rounded-full px-4" />
+              placeholder="Speak or type: “sofa to the corner”" className="h-11 rounded-full px-4" />
             <Button type="submit" size="icon" variant="secondary" className="size-11 shrink-0 rounded-full" aria-label="Run command" disabled={thinking}><Send /></Button>
           </form>
         )}
-        <select value={lang} onChange={(e) => setLang(e.target.value as "en-IN" | "hi-IN")} className="h-11 rounded-full border border-border bg-background px-3 text-xs" aria-label="Voice language">
+        <select value={lang} onChange={(e) => setLang(e.target.value as "en-IN" | "hi-IN")} className="hidden h-11 rounded-full border border-border bg-background px-3 text-xs sm:block" aria-label="Voice language">
           <option value="en-IN">English</option>
           <option value="hi-IN">हिंदी / Hinglish</option>
         </select>
-        <Button size="icon" variant="ghost" onClick={() => setSpeak((s) => !s)} aria-label={speak ? "Mute replies" : "Speak replies"} className="shrink-0">{speak ? <Volume2 /> : <VolumeX />}</Button>
+        <Button size="icon" variant="ghost" onClick={() => setSpeak((s) => !s)} aria-label={speak ? "Mute replies" : "Speak replies"} className="hidden shrink-0 sm:inline-flex">{speak ? <Volume2 /> : <VolumeX />}</Button>
       </div>
 
-      {thinking && <p className="mt-2 px-1 text-xs text-muted-foreground"><Sparkles className="mr-1 inline size-3" />Rewording the command…</p>}
+      {thinking && <p className="mt-2 px-1 text-xs text-muted-foreground ng-fade"><Sparkles className="mr-1 inline size-3 animate-pulse" />Working out “{heardNow ?? "that"}”…</p>}
 
       {result && (
-        <div className="mt-3 space-y-2 px-1 text-sm" data-testid="voice-result" aria-live="polite">
+        <div key={result.heard ?? (result.ok ? "" : result.clarify)} className="mt-3 space-y-2 px-1 text-sm ng-rise" data-testid="voice-result" aria-live="polite">
           {result.heard && <p className="text-muted-foreground">Heard: <span className="text-foreground">“{result.heard}”</span>{"fromAi" in result && result.fromAi && <span className="ml-1 text-[10px] uppercase text-pink-300">AI-reworded</span>}</p>}
           {result.ok ? (
             <>

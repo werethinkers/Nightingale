@@ -46,7 +46,7 @@ export type Furniture = {
   params?: Record<string, number | string>;
   rug?: { patternId: string };
   /** Catalogue product (manufacturer API) when placed from the live catalogue. */
-  sku?: { brand: string; code: string; price: number; leadDays: number };
+  sku?: { brand: string; code: string; price: number; leadDays: number; name?: string; url?: string };
   revision?: string;
   locked?: boolean;
 };
