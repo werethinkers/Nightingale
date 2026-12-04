@@ -15,7 +15,8 @@ process.on("unhandledRejection", (e) => { log.push("ABORTED: " + String(e?.messa
 
 const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, acceptDownloads: true });
-await ctx.addInitScript(() => { try { localStorage.setItem("nightingale:tier", "firm"); } catch {} });
+// The tier override only works in a build made with NEXT_PUBLIC_E2E=1. A free user is checked first.
+await ctx.addInitScript(() => { try { if (!sessionStorage.getItem("e2e:free")) localStorage.setItem("nightingale:tier", "firm"); else localStorage.removeItem("nightingale:tier"); } catch {} });
 ctx.setDefaultTimeout(30_000);
 const page = await ctx.newPage();
 const errors = [];
@@ -123,6 +124,13 @@ for (const [v, n] of [["iso", "11-iso"], ["3d", "12-3d"], ["walk", "13-walk"]]) 
   await shot(n);
 }
 await page.getByTestId("view-2d").click(); await page.waitForTimeout(600);
+
+// 7. Plan gate: a free user asking for DXF gets the upgrade dialog
+await page.evaluate(() => sessionStorage.setItem("e2e:free", "1")); await page.reload({ waitUntil: "networkidle" }); await page.waitForTimeout(1500);
+await page.getByTestId("open-export").click(); await page.getByTestId("export-dxf").click(); await page.waitForTimeout(800);
+check("Plan gate: free user → upgrade dialog for DXF", await page.getByTestId("upgrade-tiers").isVisible().catch(() => false));
+await shot("14a-upgrade-gate");
+await page.evaluate(() => sessionStorage.removeItem("e2e:free")); await page.reload({ waitUntil: "networkidle" }); await page.waitForTimeout(1500);
 
 // 7. Exports
 await page.getByTestId("open-export").click(); await page.waitForTimeout(400); await shot("14-export-menu");

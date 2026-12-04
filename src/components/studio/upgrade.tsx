@@ -24,7 +24,7 @@ export function useTier() {
         }
       } catch { /* offline */ }
       // local development and E2E tests only
-      if (process.env.NODE_ENV !== "production") { const o = localStorage.getItem("nightingale:tier"); if (o === "pro" || o === "firm") setTier(o); }
+      if (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_E2E === "1") { const o = localStorage.getItem("nightingale:tier"); if (o === "pro" || o === "firm") setTier(o); }
     };
     load();
     const { data: sub } = supabase().auth.onAuthStateChange(() => load());
