@@ -55,7 +55,8 @@ await shot("01-landing"); await shot("02-landing-full", true);
 
 // 2. Generator by form (usability questions)
 await page.goto(BASE + "/studio", { waitUntil: "networkidle" });
-await page.getByTestId("open-new").click();
+await page.getByTestId("plan-canvas").waitFor();
+for (let i = 0; i < 5 && !(await page.getByTestId("generate").isVisible()); i++) { await page.getByTestId("open-new").click(); await page.waitForTimeout(1000); }
 await page.getByTestId("generate").waitFor({ timeout: 20_000 });
 await shot("03-generator-form");
 await page.getByTestId("generate").click();
