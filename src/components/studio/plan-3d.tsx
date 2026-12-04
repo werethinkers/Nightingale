@@ -315,7 +315,7 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
         ))}
         <Exporter center={center} radius={radius} plan={plan} />
       </Canvas>
-      <div ref={labels} className="pointer-events-none absolute inset-0 overflow-hidden" />
+      <div ref={labels} className="pointer-events-none absolute inset-0 isolate overflow-hidden" />
       {walk && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] text-white" data-testid="walk-help">Drag to look · W A S D or arrows to walk · Q / E to turn</p>}
     </div>
   );

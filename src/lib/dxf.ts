@@ -216,15 +216,17 @@ export function roomsFromCad(cad: CadData, opts: { onlyBounds?: { minX: number; 
   const wallLayers = new Set(cad.layers.map((l, i) => (l.isWall ? i : -1)).filter((i) => i >= 0));
   const b = opts.onlyBounds;
   const segs: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  let slanted = 0;
   for (let i = 0; i < cad.segs.length; i += 5) {
     if (wallLayers.size && !wallLayers.has(cad.segs[i + 4])) continue;
     let [x1, y1, x2, y2] = cad.segs.slice(i, i + 4);
     if (b && (Math.min(x1, x2) < b.minX - 1 || Math.max(x1, x2) > b.maxX + 1 || Math.min(y1, y2) < b.minY - 1 || Math.max(y1, y2) > b.maxY + 1)) continue;
     const dx = Math.abs(x2 - x1), dy = Math.abs(y2 - y1);
     if (Math.hypot(dx, dy) < 200) continue;
-    if (dy < dx * 0.02) { y1 = y2 = (y1 + y2) / 2; } else if (dx < dy * 0.02) { x1 = x2 = (x1 + x2) / 2; } else continue; // orthogonal walls only
+    if (dy < dx * 0.02) { y1 = y2 = (y1 + y2) / 2; } else if (dx < dy * 0.02) { x1 = x2 = (x1 + x2) / 2; } else { if (Math.hypot(dx, dy) > 1500) slanted++; continue; } // orthogonal walls only
     segs.push({ x1: Math.min(x1, x2), y1: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2) });
   }
+  if (slanted >= 2) warnings.push(`${slanted} slanted walls were skipped: rooms are kept rectangular so the plan tiles exactly. Draw the rooms behind slanted walls with the Room tool over the drawing.`);
   if (!wallLayers.size) warnings.push("No layer is named like a wall layer, so every line was treated as a wall. Rename the wall layer to WALLS for a cleaner result.");
   if (segs.length < 4) return { rooms: [], doors: [], warnings: [...warnings, "Not enough straight wall lines to find rooms."] };
   const xs = cluster(segs.filter((s) => s.x1 === s.x2).map((s) => s.x1), 300);
@@ -247,12 +249,30 @@ export function roomsFromCad(cad: CadData, opts: { onlyBounds?: { minX: number; 
     return out.filter(([p, q]) => q - p >= 600).sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
   };
   const vl = V.map((s) => ({ k: s.x, a: s.a, b: s.b })), hl = Hs.map((s) => ({ k: s.y, a: s.a, b: s.b }));
+  // For finding enclosed space, doorways and windows count as closed: on each wall line, a gap of
+  // up to DOORWAY between two wall pieces is bridged. Without this, rooms flood into each other
+  // through their doors and out of the front door, and get dropped as "open". The raw lines (vl/hl)
+  // are still used to place the doors themselves.
+  const DOORWAY = 1800;
+  const close = (list: { k: number; a: number; b: number }[]) => {
+    const by = new Map<number, [number, number][]>();
+    for (const s of list) { const k = Math.round(s.k); (by.get(k) ?? by.set(k, []).get(k)!).push([s.a, s.b]); }
+    const out: { k: number; a: number; b: number }[] = [];
+    for (const [k, iv] of by) {
+      iv.sort((p, q) => p[0] - q[0]);
+      let [a, b] = iv[0];
+      for (const [p, q] of iv.slice(1)) { if (p - b <= DOORWAY) b = Math.max(b, q); else { out.push({ k, a, b }); [a, b] = [p, q]; } }
+      out.push({ k, a, b });
+    }
+    return out;
+  };
+  const vc = close(vl), hc = close(hl);
   const nx = X.length - 1, ny = Yv.length - 1;
   if (nx < 1 || ny < 1) return { rooms: [], doors: [], warnings: [...warnings, "Walls don't enclose any space."] };
-  const wallE = (i: number, j: number) => coverage(vl, X[i + 1], Yv[j], Yv[j + 1]); // between cell (i,j) and (i+1,j)
-  const wallS = (i: number, j: number) => coverage(hl, Yv[j + 1], X[i], X[i + 1]);
-  const wallW0 = (j: number) => coverage(vl, X[0], Yv[j], Yv[j + 1]);
-  const wallN0 = (i: number) => coverage(hl, Yv[0], X[i], X[i + 1]);
+  const wallE = (i: number, j: number) => coverage(vc, X[i + 1], Yv[j], Yv[j + 1]); // between cell (i,j) and (i+1,j)
+  const wallS = (i: number, j: number) => coverage(hc, Yv[j + 1], X[i], X[i + 1]);
+  const wallW0 = (j: number) => coverage(vc, X[0], Yv[j], Yv[j + 1]);
+  const wallN0 = (i: number) => coverage(hc, Yv[0], X[i], X[i + 1]);
   const region = Array.from({ length: nx }, () => new Array(ny).fill(-1));
   let nr = 0;
   const open: boolean[] = [];
@@ -262,9 +282,9 @@ export function roomsFromCad(cad: CadData, opts: { onlyBounds?: { minX: number; 
     while (stack.length) {
       const [a, c] = stack.pop()!;
       const nb: [number, number, number][] = [
-        [a + 1, c, a + 1 < nx ? wallE(a, c) : coverage(vl, X[nx], Yv[c], Yv[c + 1])],
+        [a + 1, c, a + 1 < nx ? wallE(a, c) : coverage(vc, X[nx], Yv[c], Yv[c + 1])],
         [a - 1, c, a - 1 >= 0 ? wallE(a - 1, c) : wallW0(c)],
-        [a, c + 1, c + 1 < ny ? wallS(a, c) : coverage(hl, Yv[ny], X[a], X[a + 1])],
+        [a, c + 1, c + 1 < ny ? wallS(a, c) : coverage(hc, Yv[ny], X[a], X[a + 1])],
         [a, c - 1, c - 1 >= 0 ? wallS(a, c - 1) : wallN0(a)],
       ];
       for (const [p, q, cov] of nb) {
@@ -292,6 +312,12 @@ export function roomsFromCad(cad: CadData, opts: { onlyBounds?: { minX: number; 
         let i = i0;
         while (i <= i1) { if (region[i][j] !== rId) { i++; continue; } const s = i; while (i <= i1 && region[i][j] === rId) i++; rects.push({ x: X[s], y: Yv[j], w: X[i] - X[s], h: Yv[j + 1] - Yv[j] }); }
       }
+    }
+    // Rows of the grid cut irregular rooms into strips; stack strips that share the same span back together.
+    rects.sort((p, q) => p.x - q.x || p.y - q.y);
+    for (let k = 0; k < rects.length; k++) for (let m = k + 1; m < rects.length; m++) {
+      const p = rects[k], q = rects[m];
+      if (Math.abs(p.x - q.x) < 1 && Math.abs(p.w - q.w) < 1 && Math.abs(p.y + p.h - q.y) < 1) { p.h += q.h; rects.splice(m, 1); m = k; }
     }
     for (const rc of rects) {
       if (rc.w < 600 || rc.h < 600) continue;

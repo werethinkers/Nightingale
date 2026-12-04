@@ -63,6 +63,28 @@ describe("CAD walls become rooms", () => {
   it("finds the doorway", () => expect(res.doors.length).toBeGreaterThanOrEqual(1));
 });
 
+describe("CAD rooms with wide doorways and irregular shapes", () => {
+  // three 2 m rooms in a row; the middle one has a 1.5 m front door in the outer wall (75% of that wall open)
+  const segs: number[] = [];
+  const L = (x1: number, y1: number, x2: number, y2: number) => segs.push(x1, y1, x2, y2, 0);
+  L(0, 0, 6000, 0); L(0, 0, 0, 3000); L(6000, 0, 6000, 3000); L(2000, 0, 2000, 3000); L(4000, 0, 4000, 3000);
+  L(0, 3000, 2000, 3000); L(2000, 3000, 2250, 3000); L(3750, 3000, 6000, 3000);
+  const cad: CadData = { layers: [{ name: "WALLS", visible: true, isWall: true }], segs, texts: [], bounds: { minX: 0, minY: 0, maxX: 6000, maxY: 3000 }, units: "mm", source: "t" };
+  it("keeps a room whose front door is wide (no leak to outside)", () => {
+    const r = roomsFromCad(cad);
+    expect(r.rooms.length).toBe(3);
+    expect(r.rooms.reduce((a, x) => a + x.w * x.h, 0)).toBe(6000 * 3000);
+  });
+  it("an L-shaped room comes back as two rectangles, not grid strips", () => {
+    const s2: number[] = []; const M = (x1: number, y1: number, x2: number, y2: number) => s2.push(x1, y1, x2, y2, 0);
+    // L: 6000 wide top half, 3000 wide bottom half; extra grid lines from a far-away wall stub at y=700,1400
+    M(0, 0, 6000, 0); M(6000, 0, 6000, 3000); M(6000, 3000, 3000, 3000); M(3000, 3000, 3000, 6000); M(3000, 6000, 0, 6000); M(0, 6000, 0, 0);
+    M(9000, 700, 9600, 700); M(9000, 1400, 9600, 1400);
+    const r = roomsFromCad({ ...cad, segs: s2, bounds: { minX: 0, minY: 0, maxX: 9600, maxY: 6000 } });
+    expect(r.rooms.length).toBe(2);
+  });
+});
+
 describe("revisions", () => {
   it("letters run A..Z then AA", () => { expect(nextRev("A")).toBe("B"); expect(nextRev("Z")).toBe("AA"); expect(nextRev("AZ")).toBe("BA"); });
   it("diff lists a moved piece and the cost change", () => {

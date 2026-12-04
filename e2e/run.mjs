@@ -171,7 +171,7 @@ if (DWG) {
   if (await page.getByTestId("cad-to-rooms").isVisible().catch(() => false)) {
     await page.getByTestId("cad-to-rooms").click(); await page.waitForTimeout(2500);
     const after = await stored();
-    check("DWG: walls turned into rooms", after.rooms.length >= 1, `${after.rooms.length} rooms`);
+    check("DWG: walls turned into rooms", after.rooms.length >= 10, `${after.rooms.length} rooms, ${Math.round(after.rooms.reduce((a, r) => a + r.w * r.h, 0) / 1e6)} m²`);
     await shot("18-dwg-rooms");
     await page.getByTestId("view-3d").click(); await page.waitForTimeout(3500); await shot("19-dwg-3d");
   } else check("DWG: walls → rooms button", false);
