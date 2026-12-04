@@ -10,8 +10,8 @@ const DL = "/tmp/claude-0/s/674863508079/scratchpad/downloads"; mkdirSync(DL, { 
 const log = []; let fails = 0;
 const check = (name, ok, detail = "") => { const l = `${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  · " + detail : ""}`; log.push(l); console.error(l); if (!ok) fails++; };
 const done = (code) => { console.log(log.join("\n")); console.log(`\n${log.length - fails}/${log.length} passed`); process.exit(code); };
-process.on("uncaughtException", (e) => { log.push("ABORTED: " + e.message.split("\n").slice(0, 4).join(" ")); done(2); });
-process.on("unhandledRejection", (e) => { log.push("ABORTED: " + String(e?.message ?? e).split("\n").slice(0, 4).join(" ")); done(2); });
+process.on("uncaughtException", (e) => { log.push("ABORTED: " + e.message.split("\n").slice(0, 14).join(" ")); done(2); });
+process.on("unhandledRejection", (e) => { log.push("ABORTED: " + String(e?.message ?? e).split("\n").slice(0, 14).join(" ")); done(2); });
 
 const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, acceptDownloads: true });
@@ -75,6 +75,7 @@ t = await tiling();
 check("Voice generator: plan drawn, tiles exactly", t.ok && t.rooms >= 6, `${t.rooms} rooms · ${t.why}`);
 
 // 4. Sample plan + voice edits
+await page.getByTestId("view-2d").click(); await page.waitForTimeout(500);
 await page.getByTestId("open-import").click(); await page.getByTestId("import-sample").click(); await page.waitForTimeout(800);
 const roomBy = async (n) => (await stored()).rooms.find((r) => r.name === n);
 const living0 = await roomBy("Living");
