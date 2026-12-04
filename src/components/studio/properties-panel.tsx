@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { RealProducts } from "@/components/studio/real-products";
 import { fansFor, productsFor, type Product } from "@/lib/products";
 import { ProductRow, checkedLabel } from "@/components/studio/real-products";
+import { estimate } from "@/lib/options";
 import { isOutdoor, isWet, type Room } from "@/lib/plan";
 
 /** What to buy for the whole home: chosen products, plus fans and lights sized from the plan. */
@@ -34,7 +35,10 @@ function ShoppingList({ plan }: { plan: Plan }) {
   const cheapest = (c: "fan" | "light") => productsFor(c).find((p) => p.price != null) as Product | undefined;
   const bldc = productsFor("fan").find((p) => /BLDC/.test(p.name));
   const fan = cheapest("fan"), light = cheapest("light");
-  const total = chosen.reduce((s, f) => s + (f.sku?.price ?? 0), 0) + (fan?.price ?? 0) * fans + (light?.price ?? 0) * lights;
+  const picked = estimate(plan);
+  const pickedCats = new Set(picked.lines.map((l) => l.cat.id));
+  const total = chosen.filter((f) => !picked.lines.some((l) => l.product.id === f.sku?.code)).reduce((s, f) => s + (f.sku?.price ?? 0), 0)
+    + (pickedCats.has("fan") ? 0 : (fan?.price ?? 0) * fans) + (pickedCats.has("light") ? 0 : (light?.price ?? 0) * lights) + picked.total;
   return (
     <div className="space-y-2 text-xs" data-testid="shopping-list">
       {chosen.map((f) => (
@@ -46,10 +50,12 @@ function ShoppingList({ plan }: { plan: Plan }) {
       {fan && fans > 0 && <div><p className="mb-1 text-muted-foreground">{fans} ceiling fans, cheapest shown{bldc ? ` (BLDC from ${formatINR(bldc.price ?? 0)} saves power)` : ""}:</p><ProductRow p={fan} /></div>}
       {light && lights > 0 && <div><p className="mb-1 text-muted-foreground">{lights} downlights, cheapest shown:</p><ProductRow p={light} /></div>}
       {!!unpicked.length && <p className="text-muted-foreground">Real products are available for: {unpicked.map((k) => FURNITURE_CATALOG[k].name.toLowerCase()).join(", ")}. Click a piece to compare and pick one.</p>}
+      {picked.lines.length > 0 && <div className="flex items-center justify-between px-1 font-mono"><span className="text-muted-foreground">Picked in Options ({picked.lines.length})</span><span>{formatINR(picked.total)}</span></div>}
       <div className="flex items-center justify-between rounded-lg border border-border bg-background/50 px-2.5 py-2 font-mono">
         <span className="text-muted-foreground">Buy-list total</span><span className="font-semibold" data-testid="shopping-total">{formatINR(total)}</span>
       </div>
       <p className="text-[10px] text-muted-foreground">Retail prices as listed on {checkedLabel}; confirm with the seller.</p>
+      <button onClick={() => useStudio.getState().setOptions({ tab: "estimate" })} data-testid="open-estimate" className="w-full rounded-lg bg-primary py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90">Choose everything room by room & see the estimate →</button>
     </div>
   );
 }
@@ -71,6 +77,8 @@ function FanLightPicks({ room, lights, luxOk }: { room: Room; lights: number; lu
         ))}
       </div>
       <RealProducts category={tab} limit={4} />
+      <button onClick={() => useStudio.getState().setOptions({ roomId: room.id, tab: "browse" })} data-testid="room-all-options"
+        className="w-full rounded-lg border border-primary/40 py-1.5 text-xs font-medium text-primary hover:bg-primary/10">Everything {room.name} needs: AC, paint, tiles, lights… →</button>
     </div>
   );
 }

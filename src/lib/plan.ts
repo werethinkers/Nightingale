@@ -92,6 +92,8 @@ export type Plan = {
   underlay?: Underlay;
   cad?: CadData;
   notes?: string[];
+  /** Products picked in the Options page: room × category → product (qty from the plan unless set). */
+  picks?: { roomId: string; category: import("./products").ProductCategory; productId: string; qty?: number }[];
 };
 
 let idSeq = 0;

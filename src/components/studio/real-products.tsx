@@ -3,7 +3,7 @@
 // Havells, Atomberg, Philips, Wipro). Prices are as listed when checked; every row links out.
 import * as React from "react";
 import { Check, ExternalLink } from "lucide-react";
-import { productsFor, fitOf, formatSize, CHECKED_ON, type Product, type ProductCategory } from "@/lib/products";
+import { productsFor, fitOf, formatSize, unitLabel, CHECKED_ON, type Product, type ProductCategory } from "@/lib/products";
 import { formatINR } from "@/lib/cost";
 import { cn } from "@/lib/utils";
 
@@ -36,10 +36,10 @@ export function ProductRow({ p, fit, chosen, onUse }: { p: Product; fit?: "fits"
             {fit === "too-big" && <span className="text-[10px] text-amber-300">too big for this room</span>}
           </div>
           <p className="font-medium leading-snug text-foreground">{p.name}</p>
-          <p className="mt-0.5 text-muted-foreground">{formatSize(p)}{p.note ? ` · ${p.note}` : ""}</p>
+          {(formatSize(p) || p.note) && <p className="mt-0.5 text-muted-foreground">{[formatSize(p), p.note].filter(Boolean).join(" · ")}</p>}
         </div>
         <div className="shrink-0 text-right">
-          {p.price != null ? <p className="font-mono text-sm font-semibold">{formatINR(p.price)}</p> : <p className="text-muted-foreground">Price on site</p>}
+          {p.price != null ? <p className="font-mono text-sm font-semibold">{formatINR(p.price)}<span className="text-[10px] font-normal text-muted-foreground">{unitLabel(p)}</span></p> : <p className="text-muted-foreground">Price on site</p>}
           {p.mrp && p.price != null && p.mrp > p.price && <p className="font-mono text-[10px] text-muted-foreground line-through">{formatINR(p.mrp)}</p>}
         </div>
       </div>

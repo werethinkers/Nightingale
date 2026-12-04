@@ -108,7 +108,11 @@ export function FurnitureCard({ onInspect }: { onInspect: (id: string) => void }
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {curTab === "products" ? (
+<>
           <RealProducts category={f.kind} space={{ w: f.w, h: f.h }} room={room ? { w: room.w, h: room.h } : undefined} chosenId={chosenId} onUse={use} />
+          <button onClick={() => useStudio.getState().setOptions({ roomId: room?.id, category: f.kind, tab: "browse" })} data-testid="card-all-options"
+            className="mt-2 w-full rounded-lg border border-primary/40 py-1.5 text-xs font-medium text-primary hover:bg-primary/10">Open full options page{room ? ` for ${room.name}` : ""} →</button>
+          </>
         ) : (
           <div className="space-y-3 text-xs" data-testid="furniture-specs">
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">

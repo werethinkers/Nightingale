@@ -127,6 +127,24 @@ await shot("09b-furniture-card");
 await page.keyboard.press("Escape"); await page.waitForTimeout(300);
 check("Shopping list in project panel", await page.getByTestId("shopping-list").isVisible().catch(() => false));
 
+// 4c. Options page: room → category → product → estimate, by voice and by clicking
+r = await voice("show AC options for master bedroom");
+check("Options: voice opens the page at room + category", await page.getByTestId("options-page").isVisible() && /Air conditioner for Master Bedroom/.test(await page.getByTestId("options-products").innerText()), r.slice(0, 80));
+check("Options: URL can reopen it", /options=browse/.test(page.url()) && /cat=ac/.test(page.url()), page.url());
+await page.getByTestId("option-choose").first().click(); await page.waitForTimeout(400);
+await page.getByTestId("options-cat-paint").click(); await page.waitForTimeout(300);
+check("Options: paint quantity from wall area", /L/.test(await page.getByTestId("options-need").innerText()), await page.getByTestId("options-need").innerText());
+await page.getByTestId("option-choose").first().click(); await page.waitForTimeout(1200); // autosave is debounced 600 ms
+const picks = (await stored()).picks ?? [];
+check("Options: picks saved in the plan", picks.length === 2, picks.map((x) => `${x.category}:${x.productId}`).join(", "));
+await shot("09c-options");
+await page.getByTestId("options-tab-estimate").click(); await page.waitForTimeout(400);
+const picked = await page.getByTestId("estimate-picked").innerText();
+check("Options: estimate totals the picks", /₹[1-9]/.test(picked) && (await page.getByTestId("estimate-room").count()) > 5, `picked ${picked} · full ${await page.getByTestId("estimate-full").innerText()}`);
+await shot("09d-estimate");
+await page.getByTestId("options-close").click(); await page.waitForTimeout(300);
+check("Options: closes back to the studio", !(await page.getByTestId("options-page").isVisible().catch(() => false)));
+
 // 5. Drag a room edge keeps tiling (2D)
 await page.getByTestId("view-2d").click();
 t = await tiling(); check("2D: tiled before drag", t.ok, t.why);

@@ -29,6 +29,7 @@ export type Edit =
   | { kind: "cost"; chip: string; say: string; roomId?: string }
   | { kind: "costDelta"; chip: string; say: string }
   | { kind: "select"; id: string; chip: string; say: string }
+  | { kind: "options"; roomId?: string; category?: string; tab?: "browse" | "estimate"; chip: string; say: string }
   | { kind: "generate"; brief: HomeBrief; chip: string; say: string };
 
 export type ParseResult =
@@ -316,7 +317,8 @@ function parseClause(raw: string, ctx: Ctx): ClauseOut {
 
   // ---- 4. cost
   if (/\b(how much (did|does) (that|it|this) (add|cost|change)|what did that (add|cost)|difference|delta)\b/.test(text)) return { edits: [{ kind: "costDelta", chip: "read cost change", say: "" }] };
-  if (/\b(cost|budget|estimate|price|how much|total|boq)\b/.test(text) && !/\b(paint|make|set|change|move|add)\b/.test(text)) {
+  if (/\b(cost|budget|estimate|price|how much|total|boq)\b/.test(text) && !/\b(paint|make|set|change|move|add)\b/.test(text)
+    && !/\b(open|show|see|view)\b.*\b(estimate|estimation|budget|quotation|quote)\b|\b(options?|products?|shopping list|buy list|quotation)\b/.test(text)) {
     const ref = resolveRooms(text, plan);
     return { edits: [{ kind: "cost", chip: ref.kind === "rooms" && ref.ids.length === 1 ? `read cost · ${rName(ref.ids[0])}` : "read cost estimate", say: "", roomId: ref.kind === "rooms" && ref.ids.length === 1 ? ref.ids[0] : undefined }] };
   }
@@ -383,6 +385,25 @@ function parseClause(raw: string, ctx: Ctx): ClauseOut {
     }
     return ask("Which piece? Say its name, for example “the wardrobe” or “the sofa”, or tap it on the plan.");
   };
+
+  // ---- options page: "show AC options for the master bedroom", "tiles for kitchen", "open the estimate"
+  const wantsOptions = /\b(options?|choices|catalogue|catalog|shop|shopping|browse|brands?|products?|models?|which (ac|fan|tile|paint|geyser|chimney)|what (ac|fan|tiles?|paint|lights?))\b/.test(text);
+  const wantsEstimate = /\b(estimate|estimation|budget|quotation|quote|buy list|shopping list)\b/.test(text);
+  if (wantsOptions || wantsEstimate) {
+    const OPT_CAT: [RegExp, string][] = [
+      [/\bexhaust\b/, "exhaust"], [/\b(ac|a c|acs|air ?con\w*|aircon)\b/, "ac"], [/\b(ceiling )?fans?\b|\bpankha\b/, "fan"], [/\b(lights?|lamps?|down ?lights?|panels?)\b/, "light"],
+      [/\b(paints?|colou?rs?|walls?)\b/, "paint"], [/\b(tiles?|tiling|flooring|floors?)\b/, "tile"], [/\b(geysers?|water heaters?)\b/, "geyser"], [/\bchimneys?\b/, "chimney"],
+      [/\b(switch(es)?|sockets?)\b/, "switch"], [/\b(curtains?|blinds|drapes)\b/, "curtain"], [/\bmattress(es)?\b/, "mattress"],
+    ];
+    const category = furnKind && furnKind !== "rug" ? furnKind : OPT_CAT.find(([re]) => re.test(text))?.[1];
+    const roomId = ref.kind === "rooms" && ref.ids.length === 1 ? ref.ids[0] : undefined;
+    if (ref.kind === "ambiguous" && !wantsEstimate) return ask(`Which ${ref.word}?`, ref.options.map((o) => opt(o.name, `${ctx.heard} in ${o.name}`)));
+    const rn = roomId ? rName(roomId) : null;
+    if (wantsEstimate && !wantsOptions) return { edits: [{ kind: "options", tab: "estimate", roomId, chip: `options → estimate${rn ? ` · ${rn}` : ""}`, say: `Here's the estimate${rn ? ` for ${rn}` : ""} from what you've picked.` }] };
+    const label = category ? (FURNITURE_CATALOG[category as FurnitureKind]?.name.toLowerCase() ?? ({ ac: "AC", fan: "fan", light: "light", paint: "paint", tile: "tile", geyser: "water heater", chimney: "chimney", switch: "switch", curtain: "curtain", mattress: "mattress", exhaust: "exhaust fan" } as Record<string, string>)[category]) : null;
+    return { edits: [{ kind: "options", tab: "browse", roomId, category, chip: `options → ${rn ?? "pick a room"}${label ? ` · ${label}` : ""}`,
+      say: label ? `Showing ${label} options${rn ? ` for ${rn}` : ""}.${rn ? "" : " Pick a room to see how many you need."}` : rn ? `Here's everything ${rn} needs. Pick a category.` : "Pick a room, then what you want to choose." }], rooms: roomId ? [roomId] : undefined };
+  }
 
   // ---- 8. furniture parameters (trade vocabulary)
   const paramKeys = PARAM_WORDS.filter(([re]) => re.test(text)).flatMap(([, keys]) => keys);

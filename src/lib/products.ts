@@ -3,11 +3,13 @@
 // showed when we checked (CHECKED_ON); retailers change them often, so the UI always says
 // "price when checked" and links out. Sizes are only given where the listing published them:
 // a product without a size can't be fit-checked, and the UI says so instead of guessing.
-import type { FurnitureKind } from "@/lib/furniture";
+import type { FurnitureKind } from "./furniture";
 
 export const CHECKED_ON = "2026-12-04";
 
-export type ProductCategory = FurnitureKind | "fan" | "light";
+export type ProductCategory = FurnitureKind | "fan" | "light" | "ac" | "paint" | "tile" | "geyser" | "exhaust" | "chimney" | "switch" | "curtain" | "mattress";
+/** How the price is quoted: per piece (default), per litre, per sq ft or per pair. */
+export type PriceUnit = "piece" | "litre" | "sqft" | "pair";
 
 export type Product = {
   id: string;
@@ -23,6 +25,9 @@ export type Product = {
   seller: string;
   url: string;
   note?: string;
+  unit?: PriceUnit;
+  /** AC capacity in tons, so a room gets the right size */
+  tons?: number;
 };
 
 const IN = 25.4;
@@ -82,6 +87,59 @@ export const PRODUCTS: Product[] = [
   { id: "ph-slim-surface", brand: "Philips", name: "Slim surface LED downlight", category: "light", w: null, d: null, h: null, price: 615, mrp: 1200, seller: "Philips India shop", url: "https://in.shop.lighting.philips.com/products/philips-slim-surface-led-downlight" },
   { id: "wp-garnet-wave-15", brand: "Wipro", name: "Garnet 15 W Wave panel, 3 colour", category: "light", w: null, d: null, h: null, price: 840, seller: "Moglix", url: "https://www.moglix.com/wipro-garnet-wave-15w-warm-white-natural-light-cool-white-round-wave-colour-changing-panel-light-dg31500/mp/msn153vdzj0jk3" },
   { id: "ph-twin-glow-wifi", brand: "Philips", name: "Twin Glow smart Wi-Fi downlight", category: "light", w: null, d: null, h: null, price: 1676, mrp: 2199, seller: "Philips India shop", url: "https://in.shop.lighting.philips.com/products/philips-twin-glow-smart-wi-fi-led-downlights" },
+  // ── Air conditioners (inverter split; installation extra, about ₹1,400) ───
+  { id: "lloyd-1t-3s", brand: "Lloyd", name: "1 ton 3-star inverter split AC (GLS12I3FWSEA)", category: "ac", tons: 1, w: null, d: null, h: null, price: 28990, seller: "MySmartPrice (Amazon)", url: "https://www.mysmartprice.com/appliance/lloyd-gls12i3fwsea-1-ton-3-star-inverter-split-air-conditioner-msf617578" },
+  { id: "voltas-1t-123v", brand: "Voltas", name: "1 ton 3-star inverter split AC (123V Vectra Elite)", category: "ac", tons: 1, w: null, d: null, h: null, price: 29400, seller: "Smartprix", url: "https://smartprix.com/air_conditioners/best-1-ton-ac-price-list" },
+  { id: "lg-1t-5s", brand: "LG", name: "1 ton 5-star inverter split AC (US-Q14KNZE)", category: "ac", tons: 1, w: null, d: null, h: null, price: 35990, seller: "Smartprix", url: "https://www.smartprix.com/air_conditioners/lg-1-ton-ac-list" },
+  { id: "lg-15t-3s", brand: "LG", name: "1.5 ton 3-star inverter split AC (US-Q18JNXE)", category: "ac", tons: 1.5, w: null, d: null, h: null, price: 29690, seller: "Digit", url: "https://www.digit.in/features/general/top-1-5-ton-3-star-split-acs-india-2026.html" },
+  { id: "voltas-15t-183v", brand: "Voltas", name: "1.5 ton 3-star inverter split AC (183V Vectra Zen Gold)", category: "ac", tons: 1.5, w: null, d: null, h: null, price: 31000, seller: "Digit", url: "https://www.digit.in/features/general/top-1-5-ton-3-star-split-acs-india-2026.html" },
+  { id: "bluestar-15t-ia318", brand: "Blue Star", name: "1.5 ton 3-star inverter split AC (IA318DXU)", category: "ac", tons: 1.5, w: null, d: null, h: null, price: 35790, seller: "Digit", url: "https://www.digit.in/features/general/top-1-5-ton-3-star-split-acs-india-2026.html" },
+  { id: "daikin-15t-ftkl50", brand: "Daikin", name: "1.5 ton 3-star inverter split AC (FTKL50UV16VAF)", category: "ac", tons: 1.5, w: null, d: null, h: null, price: 35990, seller: "Digit", url: "https://www.digit.in/features/general/top-1-5-ton-3-star-split-acs-india-2026.html" },
+  { id: "lg-15t-5s", brand: "LG", name: "1.5 ton 5-star inverter split AC (AS-Q19YWZE1)", category: "ac", tons: 1.5, w: null, d: null, h: null, price: 50690, seller: "Smartprix", url: "https://www.smartprix.com/air_conditioners/1-5-ton-5-star-split-ac-list" },
+
+  // ── Wall paint (price per litre; 2 coats) ────────────────────────────────
+  { id: "ap-apcolite", brand: "Asian Paints", name: "Apcolite Premium Emulsion", category: "paint", unit: "litre", w: null, d: null, h: null, price: 325, seller: "Asian Paints", url: "https://www.asianpaints.com/blogs/royale-vs-apcolite-price-finish-features-comparison.html", note: "Asian Paints puts it at ₹300–350/L; shade changes the price" },
+  { id: "ap-royale", brand: "Asian Paints", name: "Royale Luxury Emulsion", category: "paint", unit: "litre", w: null, d: null, h: null, price: 798, seller: "AapkaPainter price list", url: "https://aapkapainter.com/products/paints/asian-paints-price/royale-luxury-emulsion/11", note: "4 L pack about ₹3,190" },
+
+  // ── Floor tiles (price per sq ft, 600×600 vitrified) ─────────────────────
+  { id: "johnson-vit-600", brand: "Johnson", name: "Vitrified floor tile 600×600, 9 mm", category: "tile", unit: "sqft", w: 600, d: 600, h: null, price: 26, seller: "IndiaMART dealer", url: "https://m.indiamart.com/impcat/johnson-floor-tiles.html", note: "Dealer price; varies by city" },
+  { id: "somany-nano-600", brand: "Somany", name: "Nano vitrified tile 600×600", category: "tile", unit: "sqft", w: 600, d: 600, h: null, price: 29, seller: "IndiaMART dealer", url: "https://m.indiamart.com/impcat/somany-ceramic-tiles.html", note: "Bulk price, large minimum order" },
+  { id: "kajaria-matt-600", brand: "Kajaria", name: "Matt vitrified floor tile 600×600", category: "tile", unit: "sqft", w: 600, d: 600, h: null, price: 50, seller: "IndiaMART dealer", url: "https://dir.indiamart.com/pune/kajaria-floor-tiles.html", note: "Dealer listings ₹50–63/sq ft" },
+  { id: "somany-durban-600", brand: "Somany", name: "Diano Durban glossy vitrified 600×600", category: "tile", unit: "sqft", w: 600, d: 600, h: null, price: 83, seller: "IndiaMART dealer", url: "https://m.indiamart.com/impcat/somany-ceramic-tiles.html" },
+
+  // ── Water heaters (15 L, one per bathroom) ───────────────────────────────
+  { id: "crompton-classic-15", brand: "Crompton", name: "Classic DLX 15 L storage water heater", category: "geyser", w: null, d: null, h: null, price: 6462, seller: "Smartprix", url: "https://smartprix.com/geysers/electric-type" },
+  { id: "havells-monza-15", brand: "Havells", name: "Monza 15 L wall-mount water heater", category: "geyser", w: null, d: null, h: null, price: 6999, seller: "Bajaj Mall", url: "https://www.bajajfinserv.in/havells-geyser-15-ltr-price" },
+  { id: "havells-instanio-prime-15", brand: "Havells", name: "Instanio Prime 15 L water heater", category: "geyser", w: null, d: null, h: null, price: 7799, seller: "Bajaj Mall", url: "https://www.bajajfinserv.in/havells-geyser-15-ltr-price" },
+  { id: "crompton-solarium-15", brand: "Crompton", name: "Solarium Care 15 L 5-star water heater", category: "geyser", w: null, d: null, h: null, price: 8590, seller: "BigBasket", url: "https://www.bigbasket.com/pc/electronics/home-appliances/water-heaters/" },
+  { id: "aosmith-15-h", brand: "A. O. Smith", name: "15 L 3-star horizontal water heater", category: "geyser", w: null, d: null, h: null, price: 12700, seller: "BigBasket", url: "https://www.bigbasket.com/pc/electronics/home-appliances/water-heaters/" },
+
+  // ── Exhaust fans (150 mm, bathrooms and kitchen) ─────────────────────────
+  { id: "havells-dx-neo-150", brand: "Havells", name: "Ventilair DX Neo 150 mm exhaust fan", category: "exhaust", w: 150, d: 150, h: null, price: 1340, mrp: 2050, seller: "Havells", url: "https://havells.com/crabtree/150-mm-fan-ventilair-dx-neo-off-white.html" },
+  { id: "havells-hush-150", brand: "Havells", name: "Ventil Air Hush 150 mm exhaust fan", category: "exhaust", w: 150, d: 150, h: null, price: 1490, mrp: 2590, seller: "Havells", url: "https://havells.com/fans/domestic-exhaust-fans/ventil-air-hush-plastic-domestic-exhaust-fan-fhvvehuwht06.html", note: "Quiet" },
+  { id: "havells-ds-metal-150", brand: "Havells", name: "Ventilair DS metal 150 mm exhaust fan", category: "exhaust", w: 150, d: 150, h: null, price: 1549, mrp: 2630, seller: "Havells", url: "https://havells.com/ventilair-ds-metal-domestic-exhaust-fan-fhvvemtdsb06.html", note: "Metal body, good for kitchens" },
+
+  // ── Kitchen chimneys (60 cm) ─────────────────────────────────────────────
+  { id: "hindware-ripple-neo-60", brand: "Hindware", name: "Ripple Neo 60 cm auto-clean chimney", category: "chimney", w: 600, d: null, h: null, price: 9999, seller: "Smartprix", url: "https://www.smartprix.com/chimneys" },
+  { id: "glen-60-autoclean", brand: "Glen", name: "60 cm auto-clean chimney", category: "chimney", w: 600, d: null, h: null, price: 10137, mrp: 15595, seller: "Glen", url: "https://glenindia.com/collections/60cm-chimney", note: "Lifetime warranty" },
+  { id: "faber-cruise-60", brand: "Faber", name: "Cruise 60 cm auto-clean chimney", category: "chimney", w: 600, d: null, h: null, price: 10690, seller: "Smartprix", url: "https://www.smartprix.com/chimneys" },
+  { id: "elica-wd-tbf-60", brand: "Elica", name: "WD TBF HAC 60 cm auto-clean chimney", category: "chimney", w: 600, d: null, h: null, price: 13290, seller: "Flipkart", url: "https://www.flipkart.com/elica-wd-tbf-hac-60-ms-nero-auto-clean-wall-mounted-chimney/p/itm14f0ee6d020f1" },
+  { id: "faber-vento-60", brand: "Faber", name: "Vento 60 cm BLDC auto-clean chimney", category: "chimney", w: 600, d: null, h: null, price: 17490, seller: "Smartprix", url: "https://www.smartprix.com/chimneys" },
+
+  // ── Switches (6 A, 1-module; price per piece, dealer) ────────────────────
+  { id: "anchor-roma-6a", brand: "Anchor", name: "Roma 6 A one-way modular switch", category: "switch", w: null, d: null, h: null, price: 35, seller: "IndiaMART dealer", url: "https://m.indiamart.com/impcat/anchor-modular-switches.html" },
+  { id: "crabtree-verona-6a", brand: "Havells Crabtree", name: "Verona 6 A modular switch", category: "switch", w: null, d: null, h: null, price: 81, seller: "IndiaMART dealer", url: "https://m.indiamart.com/impcat/havells-modular-switches.html" },
+  { id: "legrand-arteor-6a", brand: "Legrand", name: "Arteor 6 A modular switch", category: "switch", w: null, d: null, h: null, price: 82, seller: "IndiaMART dealer", url: "https://m.indiamart.com/impcat/modular-switches.html" },
+  { id: "legrand-myrius-6a", brand: "Legrand", name: "Myrius 6 A modular switch", category: "switch", w: null, d: null, h: null, price: 230, seller: "IndiaMART dealer", url: "https://m.indiamart.com/impcat/modular-switches.html" },
+
+  // ── Curtains (one pair per window; rail extra) ───────────────────────────
+  { id: "ikea-bengta-blockout", brand: "IKEA", name: "BENGTA block-out curtain, 210×250, green (1 piece)", category: "curtain", unit: "pair", w: null, d: null, h: null, price: 1998, seller: "IKEA India", url: "https://www.ikea.com/in/en/p/bengta-block-out-curtain-1-piece-green-with-heading-tape-60602164/", note: "Sold singly at ₹999; priced here as two" },
+  { id: "ikea-majgull-blockout", brand: "IKEA", name: "MAJGULL block-out curtains, 1 pair, 145×250", category: "curtain", unit: "pair", w: null, d: null, h: null, price: 3192, mrp: 3990, seller: "IKEA India", url: "https://www.ikea.com/in/en/p/majgull-block-out-curtains-1-pair-dark-green-with-heading-tape-30586028/" },
+  { id: "ikea-majgull-darkening", brand: "IKEA", name: "MAJGULL room-darkening curtains, 1 pair, light grey", category: "curtain", unit: "pair", w: null, d: null, h: null, price: 3676, seller: "IKEA India", url: "https://www.ikea.com/in/en/p/majgull-room-darkening-curtains-1-pair-light-grey-10346751/" },
+
+  // ── Mattresses (queen, one per bed) ──────────────────────────────────────
+  { id: "sleepyhead-sense-q", brand: "Sleepyhead", name: "Sense orthopedic memory foam, queen 78×60×8 in", category: "mattress", w: inch(60), d: inch(78), h: inch(8), price: 12759, mrp: 21999, seller: "PharmEasy", url: "https://pharmeasy.in/health-care/products/sleepyhead-sense---3-zoned-bodyiq-orthopedic-memory-foam-mattress-78x60x8-inches-queen-size--4247918" },
+  { id: "wakefit-shapesense-q", brand: "Wakefit", name: "ShapeSense orthopedic memory foam, queen 78×60×8 in", category: "mattress", w: inch(60), d: inch(78), h: inch(8), price: 14825, mrp: 21655, seller: "PriceBefore", url: "https://www.pricebefore.com/wakefit-orthopedic-memory-foam-8-inch-queen-size-mattress-78x60x8-m14070.html" },
 ];
 
 export const BRANDS = [...new Set(PRODUCTS.map((p) => p.brand))];
@@ -104,6 +162,11 @@ export function fitOf(p: Product, space: { w: number; h: number }, room?: { w: n
 /** Fans a room needs: one 1200 mm fan per ~14 m² (≈150 sqft), none outdoors or in wet rooms. */
 export function fansFor(areaSqm: number) { return areaSqm < 4 ? 0 : Math.max(1, Math.ceil(areaSqm / 14)); }
 
+export const unitLabel = (p: Product) => ({ piece: "", litre: "/L", sqft: "/sq ft", pair: "/pair" })[p.unit ?? "piece"];
+
 export const formatSize = (p: Product) =>
   p.category === "fan" ? `${p.w ?? 1200} mm sweep` :
+  p.category === "ac" ? `${p.tons} ton` :
+  p.category === "tile" ? "600×600 mm" :
+  p.category === "paint" || p.category === "switch" || p.category === "curtain" || p.category === "geyser" ? "" :
   p.w == null || p.d == null ? "Size on site" : `${Math.round(p.w / 10)}×${Math.round(p.d / 10)}${p.h ? `×${Math.round(p.h / 10)}` : ""} cm`;

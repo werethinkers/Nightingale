@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Cloud, CloudOff, DoorOpen, Download, FilePlus2, FolderOpen, GitCompare, Layers, Lightbulb, MousePointer2, Redo2, Ruler, Scissors, Share2, SquareDashed, Undo2, AppWindow,
+  Cloud, CloudOff, ShoppingBag, DoorOpen, Download, FilePlus2, FolderOpen, GitCompare, Layers, Lightbulb, MousePointer2, Redo2, Ruler, Scissors, Share2, SquareDashed, Undo2, AppWindow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,7 @@ import { PlanCanvas, type Tool } from "@/components/studio/plan-canvas";
 import { PropertiesPanel } from "@/components/studio/properties-panel";
 import { VoiceBar } from "@/components/studio/voice-bar";
 import { FurnitureCard } from "@/components/studio/furniture-card";
+import { OptionsPage } from "@/components/studio/options-page";
 import { ImportDialog } from "@/components/studio/import-dialog";
 import { ShareDialog } from "@/components/studio/share-dialog";
 import { NewProjectDialog } from "@/components/studio/new-project-dialog";
@@ -79,6 +80,8 @@ export default function StudioPage() {
       if (local) s.setPlan(local, { resetHistory: true });
     }
     if (q.get("new")) setDlg("new");
+    const opt = q.get("options");
+    if (opt) s.setOptions({ tab: opt === "estimate" ? "estimate" : "browse", roomId: q.get("room") ?? undefined, category: q.get("cat") ?? undefined });
   }, [s]);
   React.useEffect(() => { if (user) supabase().from("ng_profiles").select("referral_code").eq("id", user.id).maybeSingle().then(({ data }) => setReferral(data?.referral_code)); }, [user]);
 
@@ -177,6 +180,7 @@ export default function StudioPage() {
         <Button variant="outline" size="sm" data-testid="open-revisions" onClick={() => setDlg("revisions")} className="hidden md:inline-flex"><GitCompare /> Revisions</Button>
         <Button variant="outline" size="sm" data-testid="open-export" onClick={() => setDlg("export")}><Download /> <span className="hidden sm:inline">Export</span></Button>
         <Button variant="outline" size="sm" onClick={() => saveCloud(true)} data-testid="save-cloud">{user ? "Save" : "Sign in to save"}</Button>
+        <Button variant="outline" size="sm" data-testid="open-options" onClick={() => s.setOptions({ roomId: s.plan.rooms.find((r) => r.id === s.selectedId)?.id, tab: "browse" })} className="border-primary/40"><ShoppingBag /> <span className="hidden sm:inline">Options</span></Button>
         <Button size="sm" data-testid="open-share" onClick={() => setDlg("share")}><Share2 /> Share</Button>
       </header>
 
@@ -294,6 +298,7 @@ export default function StudioPage() {
         </aside>
       </div>
 
+      <OptionsPage />
       <ImportDialog open={dlg === "import"} onClose={() => setDlg(null)}
         onPlan={(p) => { s.setPlan(p); s.setCloudId(null); setViewIdx(0); setTool("select"); }}
         onImageLoaded={(p) => { s.setPlan(p); s.setCloudId(null); setTool("calibrate"); }} />

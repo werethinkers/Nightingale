@@ -14,6 +14,8 @@ export type Change = {
   downstream: string[];
 };
 
+export type OptionsNav = { roomId?: string; category?: string; tab?: "browse" | "estimate" };
+
 type State = {
   plan: Plan;
   past: Plan[];
@@ -31,6 +33,9 @@ type State = {
   lastChange: Change | null;
   marginRate: number;
   overlays: { clearance: boolean; lux: boolean; dims: boolean };
+  /** Options page (room → category → product → estimate); null = closed */
+  options: OptionsNav | null;
+  setOptions: (o: OptionsNav | null) => void;
   setPlan: (p: Plan, opts?: { resetHistory?: boolean; label?: string }) => void;
   update: (fn: (p: Plan) => Plan, label?: string) => void;
   select: (id: string | null) => void;
@@ -83,6 +88,8 @@ export const useStudio = create<State>((set, get) => ({
   selectedId: null,
   view: "2d",
   inspect: null,
+  options: null,
+  setOptions: (o) => set({ options: o }),
   lastRoomIds: [],
   lastFurnitureIds: [],
   highlightIds: [],
@@ -132,6 +139,7 @@ export const useStudio = create<State>((set, get) => ({
         case "redo": get().redo(); spoken.push(e.say); break;
         case "view": if (e.inspect) set({ inspect: { id: e.inspect.id, mode: e.inspect.mode ?? "solid" }, view: "inspect", selectedId: e.inspect.id }); else set({ view: e.mode }); spoken.push(e.say); break;
         case "select": set({ selectedId: e.id }); spoken.push(e.say); break;
+        case "options": set({ options: { roomId: e.roomId, category: e.category, tab: e.tab ?? "browse" } }); spoken.push(e.say); break;
         case "cost": {
           const c = costPlan(get().plan, { marginRate: s.marginRate });
           if (e.roomId) {
