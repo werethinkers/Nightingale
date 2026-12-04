@@ -4,11 +4,16 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Dialog({ open, onClose, title, description, children, className }: { open: boolean; onClose: () => void; title: string; description?: string; children: React.ReactNode; className?: string }) {
+  // One listener per open dialog, reading the latest onClose from a ref. Re-registering on every
+  // render (onClose is usually an inline arrow) let other keydown handlers that re-render the page
+  // remove this listener mid-dispatch, so Escape never reached it.
+  const close = React.useRef(onClose);
+  React.useEffect(() => { close.current = onClose; });
   React.useEffect(() => {
     if (!open) return;
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onMouseDown={onClose}>
