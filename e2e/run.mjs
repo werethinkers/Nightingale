@@ -78,7 +78,7 @@ check("Voice generator: plan drawn, tiles exactly", t.ok && t.rooms >= 6, `${t.r
 // 4. Sample plan + voice edits
 await page.getByTestId("view-2d").click(); await page.waitForTimeout(500);
 await page.getByTestId("open-import").click(); await page.getByTestId("import-sample").click(); await page.waitForTimeout(800);
-const roomBy = async (n) => (await stored()).rooms.find((r) => r.name === n);
+const roomBy = async (n) => { await page.waitForTimeout(800); return (await stored()).rooms.find((r) => r.name === n); };
 const living0 = await roomBy("Living");
 let r = await voice("paint the living room sage green and make its floor walnut");
 check("Voice: two edits in one sentence", (await page.getByTestId("voice-chips").locator("> *").count()) >= 2, r.slice(0, 90));
