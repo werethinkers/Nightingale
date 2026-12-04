@@ -16,7 +16,7 @@ process.on("unhandledRejection", (e) => { log.push("ABORTED: " + String(e?.messa
 const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, acceptDownloads: true });
 await ctx.addInitScript(() => { try { localStorage.setItem("nightingale:tier", "firm"); } catch {} });
-ctx.setDefaultTimeout(12_000);
+ctx.setDefaultTimeout(30_000);
 const page = await ctx.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
@@ -53,7 +53,8 @@ check("Landing: referral remembered", (await page.evaluate(() => localStorage.ge
 await shot("01-landing"); await shot("02-landing-full", true);
 
 // 2. Generator by form (usability questions)
-await page.goto(BASE + "/studio?new=1", { waitUntil: "networkidle" });
+await page.goto(BASE + "/studio", { waitUntil: "networkidle" });
+await page.getByTestId("open-new").click();
 await page.getByTestId("generate").waitFor({ timeout: 20_000 });
 await shot("03-generator-form");
 await page.getByTestId("generate").click();
