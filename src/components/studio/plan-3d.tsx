@@ -272,6 +272,9 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
 }) {
   const fp = plan.rooms.length ? footprintOf(plan) : { x: 0, y: 0, w: plan.width, h: plan.height };
   const center = React.useMemo(() => new THREE.Vector3((fp.x + fp.w / 2) * S, 0.8, (fp.y + fp.h / 2) * S), [fp.x, fp.y, fp.w, fp.h]);
+  // Room labels render into a layer this component owns; by default drei mounts them inside the
+  // canvas container, which the canvas clears first on unmount, so leaving 3D threw removeChild.
+  const labels = React.useRef<HTMLDivElement>(null!);
   const radius = Math.max(fp.w, fp.h) * S * 1.25 + 4;
   const height = wallsCut ? 1200 : plan.wallHeight;
   const pick = (id: string) => onSelect?.(id);
@@ -306,12 +309,13 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
         </mesh>
         <PlanModel plan={plan} highlightIds={highlightIds} selectedId={selectedId} onPick={pick} height={height} wallsCut={wallsCut} />
         {plan.rooms.filter((r) => r.w > 1500 && r.h > 1500).map((r) => (
-          <Html key={`lbl-${r.id}`} position={[(r.x + r.w / 2) * S, 0.05, (r.y + r.h / 2) * S]} center zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
+          <Html key={`lbl-${r.id}`} portal={labels} position={[(r.x + r.w / 2) * S, 0.05, (r.y + r.h / 2) * S]} center zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
             <span className="whitespace-nowrap rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">{r.name}</span>
           </Html>
         ))}
         <Exporter center={center} radius={radius} plan={plan} />
       </Canvas>
+      <div ref={labels} className="pointer-events-none absolute inset-0 overflow-hidden" />
       {walk && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] text-white" data-testid="walk-help">Drag to look · W A S D or arrows to walk · Q / E to turn</p>}
     </div>
   );
