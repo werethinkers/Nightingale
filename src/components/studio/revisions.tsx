@@ -10,12 +10,13 @@ import { supabase } from "@/lib/supabase";
 import { migrate, type Plan } from "@/lib/plan";
 import { diffPlans, nextRev } from "@/lib/revisions";
 import { formatINR } from "@/lib/cost";
+import { can, type Feature, type Tier } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 
 type Rev = { rev: string; note: string; at: string; plan: Plan };
 const key = (name: string) => `nightingale:revisions:${name}`;
 
-export function RevisionsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function RevisionsDialog({ open, onClose, tier, onGate }: { open: boolean; onClose: () => void; tier: Tier; onGate: (f: Feature) => void }) {
   const { plan, cloudId, setPlan } = useStudio();
   const [revs, setRevs] = React.useState<Rev[]>([]);
   const [note, setNote] = React.useState("");
@@ -33,6 +34,7 @@ export function RevisionsDialog({ open, onClose }: { open: boolean; onClose: () 
   React.useEffect(() => { if (open) load(); }, [open, load]);
 
   const issue = async () => {
+    if (revs.length >= 1 && !can(tier, "revisions")) { onGate("revisions"); return; }
     const snap: Rev = { rev: plan.revision, note: note || `Issued Rev ${plan.revision}`, at: new Date().toISOString(), plan: structuredClone(plan) };
     const list = [...revs, snap];
     try { localStorage.setItem(key(plan.name), JSON.stringify(list.map((r) => ({ ...r, plan: { ...r.plan, underlay: undefined } })))); } catch { /* quota */ }

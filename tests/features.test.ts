@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { sampleImagePlan, splitRoom, findGaps, findOverlaps, type Plan, type CadData } from "../src/lib/plan";
 import { planToDxf, shopDrawingDxf, roomsFromCad, PLAN_LAYERS } from "../src/lib/dxf";
 import { nextRev, diffPlans } from "../src/lib/revisions";
+import { TIERS, can, needs, EXTRA_SEAT } from "../src/lib/tiers";
 import { RUGS, RUG_SIZES, MATERIALS, INDIA } from "../src/lib/library";
 import { buildComponents, defaultParams, FURNITURE_CATALOG } from "../src/lib/furniture";
 
@@ -91,6 +92,14 @@ describe("revisions", () => {
     b.furniture[0].x += 300; b.rooms[0].wallColor = b.rooms[0].wallColor === "navy" ? "teal" : "navy";
     const d = diffPlans(a, b);
     expect(d.items.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("plans and prices", () => {
+  it("matches the blueprint", () => {
+    expect([TIERS.pro.monthly, TIERS.pro.yearly, TIERS.firm.monthly, TIERS.firm.yearly]).toEqual([799, 7990, 3999, 39990]);
+    expect(TIERS.firm.seats).toBe(5); expect(EXTRA_SEAT).toBe(499);
+    expect(can("free", "dxf")).toBe(false); expect(can("pro", "dxf")).toBe(true); expect(needs("firm-portal")).toBe("firm");
   });
 });
 

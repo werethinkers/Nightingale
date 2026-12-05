@@ -1,4 +1,5 @@
 // Server-only helpers. The service-role key is optional and never shipped to the browser.
+// Payments run in the ng-razorpay Supabase function, not here.
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 

@@ -5,7 +5,7 @@ import { Separator } from "@/components/ui/separator";
 import { Logo } from "@/components/logo";
 
 const links = [
-  { label: "Studio", href: "/studio" }, { label: "My projects", href: "/projects" }, { label: "How it works", href: "/#how" },
+  { label: "Studio", href: "/studio" }, { label: "My projects", href: "/projects" }, { label: "Pricing", href: "/#pricing" }, { label: "How it works", href: "/#how" },
   { label: "Sign in", href: "/login" }, { label: "EzyYourLife", href: "https://ezyourlife.com" }, { label: "Features", href: "/#features" }, { label: "Contact", href: "https://ezyourlife.com" },
 ];
 
