@@ -19,13 +19,12 @@ import { ShareDialog } from "@/components/studio/share-dialog";
 import { NewProjectDialog } from "@/components/studio/new-project-dialog";
 import { ExportMenu } from "@/components/studio/export-menu";
 import { RevisionsDialog } from "@/components/studio/revisions";
-import { UpgradeDialog, useTier } from "@/components/studio/upgrade";
+import { useUser } from "@/components/studio/use-user";
 import { loadLocal, saveLocal, useStudio } from "@/lib/store";
 import { checkPlan, splitRoom, addOpening, resizeRoom, neighbours, uid, type Plan, type Side } from "@/lib/plan";
 import { splitViews } from "@/lib/cad";
 import { parseLength, formatFtIn } from "@/lib/units";
 import { supabase } from "@/lib/supabase";
-import type { Feature } from "@/lib/tiers";
 import type { ViewMode } from "@/lib/voice";
 import { cn } from "@/lib/utils";
 
@@ -47,11 +46,9 @@ export default function StudioPage() {
   const s = useStudio();
   const router = useRouter();
   const { plan, view, selectedId, highlightIds, overlays } = s;
-  const { tier, user, setTier } = useTier();
+  const { user } = useUser();
   const [tool, setTool] = React.useState<Tool>("select");
   const [dlg, setDlg] = React.useState<null | "import" | "share" | "new" | "export" | "revisions">(null);
-  const [gate, setGate] = React.useState<Feature | null>(null);
-  const [upgradeOpen, setUpgradeOpen] = React.useState(false);
   const [cal, setCal] = React.useState<{ a: { x: number; y: number }; b: { x: number; y: number } } | null>(null);
   const [calText, setCalText] = React.useState("");
   const [calErr, setCalErr] = React.useState<string | null>(null);
@@ -64,7 +61,6 @@ export default function StudioPage() {
   const issues = React.useMemo(() => checkPlan(plan), [plan]);
 
   const say = (m: string) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), 3500); };
-  const gateTo = (f: Feature) => { setGate(f); setUpgradeOpen(true); };
 
   // restore: ?project=<id> from cloud, ?new=1 opens the generator, else the last local plan
   React.useEffect(() => {
@@ -306,9 +302,8 @@ export default function StudioPage() {
         onLevels={(l, r) => { s.setLevels(l, r); s.setCloudId(null); s.setView("3d"); say(`Generated ${l.length > 1 ? `${l.length} floors` : "the plan"}: every room tiles the plot exactly.`); }}
         onPlan={(p) => { s.setPlan(p, { label: "New room" }); s.setCloudId(null); s.setView("3d"); }} />
       <ShareDialog open={dlg === "share"} onClose={() => setDlg(null)} plan={plan} marginRate={s.marginRate} projectId={s.cloudId} />
-      <ExportMenu open={dlg === "export"} onClose={() => setDlg(null)} tier={tier} onGate={gateTo} referralCode={referral} />
-      <RevisionsDialog open={dlg === "revisions"} onClose={() => setDlg(null)} tier={tier} onGate={gateTo} />
-      <UpgradeDialog open={upgradeOpen} onClose={() => setUpgradeOpen(false)} feature={gate} onUpgraded={setTier} />
+      <ExportMenu open={dlg === "export"} onClose={() => setDlg(null)} referralCode={referral} />
+      <RevisionsDialog open={dlg === "revisions"} onClose={() => setDlg(null)} />
     </div>
   );
 }

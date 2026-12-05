@@ -6,7 +6,6 @@ import { Component as Hero } from "@/components/landing/hero-section";
 import { BentoGridWithFeatures, type BentoFeature } from "@/components/landing/bento-grid";
 import Stats from "@/components/landing/stats";
 import HowItWorks from "@/components/landing/how-it-works";
-import Pricing from "@/components/landing/pricing";
 import CTA from "@/components/landing/cta";
 import { ReferralCapture } from "@/components/landing/referral-capture";
 import Footer from "@/components/landing/footer";
@@ -73,7 +72,7 @@ export default function Home() {
         subtitle="Describe the home or answer a few questions and get an exact floor plan. Change rooms, walls and furniture by voice, see it in real 3D with a live cost, export DXF and BOQ, and get client approval on WhatsApp."
         primaryAction={{ label: "Plan my home", href: "/studio?new=1" }}
         secondaryAction={{ label: "Open the Studio", href: "/studio", icon: <Play className="size-3.5" /> }}
-        footerNote="Free to try · No sign-up · Works in Chrome, Edge and Safari"
+        footerNote="Free · No sign-up · Works in Chrome, Edge and Safari"
         previewContent={<HeroPreview />}
       />
       <Stats />
@@ -95,7 +94,6 @@ export default function Home() {
         </div>
       </section>
       <HowItWorks />
-      <Pricing />
       <CTA />
       <Footer />
       <Link href="/studio" className="sr-only">Open Studio</Link>

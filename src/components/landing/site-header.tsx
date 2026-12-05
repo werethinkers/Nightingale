@@ -11,7 +11,6 @@ import { Logo } from "@/components/logo";
 const NAV_LINKS = [
   { label: "Features", href: "#features" },
   { label: "How it works", href: "#how" },
-  { label: "Pricing", href: "#pricing" },
   { label: "EzyYourLife", href: "https://ezyourlife.com" },
 ];
 

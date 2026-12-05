@@ -13,8 +13,7 @@ import { supabase } from "@/lib/supabase";
 import { loadLocal } from "@/lib/store";
 import { costPlan, formatINR } from "@/lib/cost";
 import { migrate, type Plan } from "@/lib/plan";
-import { EXTRA_SEAT, TIERS } from "@/lib/tiers";
-import { useTier, UpgradeDialog } from "@/components/studio/upgrade";
+import { useUser } from "@/components/studio/use-user";
 import { cn } from "@/lib/utils";
 
 type Row = { id: string; name: string; updated_at: string; plan: Plan; status: string | null; revision: string | null; client_name: string | null; firm_id: string | null; user_id: string };
@@ -25,7 +24,7 @@ const STATUS_LABEL: Record<string, string> = { "in-progress": "In progress", "cl
 
 export default function ProjectsPage() {
   const router = useRouter();
-  const { tier, user } = useTier();
+  const { user } = useUser();
   const [rows, setRows] = React.useState<Row[] | null>(null);
   const [local, setLocal] = React.useState<Plan | null>(null);
   const [firm, setFirm] = React.useState<Firm | null>(null);
@@ -34,7 +33,6 @@ export default function ProjectsPage() {
   const [invite, setInvite] = React.useState({ email: "", role: "designer" });
   const [firmName, setFirmName] = React.useState("");
   const [msg, setMsg] = React.useState<string | null>(null);
-  const [upgrade, setUpgrade] = React.useState(false);
 
   const load = React.useCallback(async () => {
     const sb = supabase();
@@ -59,7 +57,6 @@ export default function ProjectsPage() {
     setRows((x) => x?.map((y) => (y.id === r.id ? { ...y, status } : y)) ?? null);
   };
   const createFirm = async () => {
-    if (tier !== "firm") { setUpgrade(true); return; }
     const { data, error } = await supabase().from("ng_firms").insert({ name: firmName || "My studio", owner_id: user!.id, seats: 5, margin_rate: 0.25 }).select().single();
     if (error) { setMsg(error.message); return; }
     setFirm(data as Firm); setTab("firm");
@@ -69,7 +66,6 @@ export default function ProjectsPage() {
     const email = invite.email.trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/.test(email)) { setMsg("Enter a valid email."); return; }
     const used = members.filter((m) => m.status !== "removed").length + 1;
-    if (used >= firm.seats && !confirm(`All ${firm.seats} seats are used. Add a seat for ₹${EXTRA_SEAT}/month?`)) return;
     const { error } = await supabase().from("ng_firm_members").insert({ firm_id: firm.id, email, role: invite.role, status: "invited" });
     if (error) { setMsg(error.message); return; }
     if (used >= firm.seats) await supabase().from("ng_firms").update({ seats: firm.seats + 1 }).eq("id", firm.id);
@@ -87,7 +83,6 @@ export default function ProjectsPage() {
     <div className="min-h-dvh">
       <header className="flex h-14 items-center gap-3 border-b border-border px-4">
         <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Nightingale</Link>
-        <Badge variant="outline" className="capitalize">{TIERS[tier].name}</Badge>
         <div className="ml-auto flex items-center gap-2">
           {user ? <Button variant="ghost" size="sm" onClick={async () => { await supabase().auth.signOut(); router.replace("/"); }}><LogOut /> Sign out</Button>
             : <Button variant="outline" size="sm" asChild><Link href="/login?next=/projects">Sign in</Link></Button>}
@@ -146,7 +141,7 @@ export default function ProjectsPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <Input value={firmName} onChange={(e) => setFirmName(e.target.value)} placeholder="Studio name" className="h-9 max-w-xs" />
                 <Button onClick={createFirm}>Create firm</Button>
-                <span className="text-xs text-muted-foreground">Firm plan: 5 seats included, then ₹{EXTRA_SEAT}/seat/month.</span>
+                <span className="text-xs text-muted-foreground">Invite your team by email. Seats are free.</span>
               </div>
             ) : (
               <>
@@ -176,7 +171,6 @@ export default function ProjectsPage() {
           </section>
         )}
       </main>
-      <UpgradeDialog open={upgrade} onClose={() => setUpgrade(false)} feature="firm-portal" />
     </div>
   );
 }

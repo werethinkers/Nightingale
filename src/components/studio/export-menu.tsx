@@ -3,16 +3,15 @@
 // Outputs: plan PDF and DXF, BOQ (xlsx + PDF), shop drawings (PDF + DXF, blueprint/white, A1–A3),
 // UHD renders from 4 angles, fly-through video and the "Designed with Nightingale" image.
 import * as React from "react";
-import { Download, FileSpreadsheet, FileText, Film, Image as ImageIcon, Lock, PenTool, Share } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, Film, Image as ImageIcon, PenTool, Share } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useStudio } from "@/lib/store";
 import { FURNITURE_CATALOG } from "@/lib/furniture";
-import { can, type Feature, type Tier } from "@/lib/tiers";
 import type { SheetSize } from "@/lib/dxf";
 import { cn } from "@/lib/utils";
 
-export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open: boolean; onClose: () => void; tier: Tier; onGate: (f: Feature) => void; referralCode?: string }) {
+export function ExportMenu({ open, onClose, referralCode }: { open: boolean; onClose: () => void; referralCode?: string }) {
   const { plan, selectedId, marginRate, setView } = useStudio();
   const [busy, setBusy] = React.useState<string | null>(null);
   const [msg, setMsg] = React.useState<string | null>(null);
@@ -25,34 +24,32 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
   React.useEffect(() => { if (open) setFid(plan.furniture.some((f) => f.id === selectedId) ? selectedId! : furn[0]?.id ?? ""); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const f = plan.furniture.find((x) => x.id === fid);
 
-  const run = async (key: string, feature: Feature | null, fn: () => Promise<unknown> | unknown) => {
-    if (feature && !can(tier, feature)) { onGate(feature); return; }
+  const run = async (key: string, fn: () => Promise<unknown> | unknown) => {
     setBusy(key); setMsg(null);
     try { await fn(); } catch (e) { setMsg(e instanceof Error ? e.message : "Export failed."); } finally { setBusy(null); }
   };
   const ex = () => import("@/lib/exports");
   const need3d = async () => { if (!["iso", "3d", "walk"].includes(useStudio.getState().view)) { setView("3d"); await new Promise((r) => setTimeout(r, 1800)); } };
 
-  const Item = ({ k, icon: Icon, title, sub, feature, onClick }: { k: string; icon: React.ElementType; title: string; sub: string; feature: Feature | null; onClick: () => void }) => {
-    const locked = feature && !can(tier, feature);
+  const Item = ({ k, icon: Icon, title, sub, onClick }: { k: string; icon: React.ElementType; title: string; sub: string; onClick: () => void }) => {
     return (
       <button onClick={onClick} disabled={!!busy} data-testid={`export-${k}`} className="flex w-full items-start gap-3 rounded-lg border border-border p-3 text-left hover:border-pink-500/50 disabled:opacity-60">
         <Icon className="mt-0.5 size-4 shrink-0 text-pink-300" />
-        <span className="flex-1"><span className="flex items-center gap-1.5 text-sm font-medium">{title}{locked && <Lock className="size-3 text-muted-foreground" />}</span><span className="block text-xs text-muted-foreground">{busy === k ? "Working…" : sub}</span></span>
+        <span className="flex-1"><span className="flex items-center gap-1.5 text-sm font-medium">{title}</span><span className="block text-xs text-muted-foreground">{busy === k ? "Working…" : sub}</span></span>
       </button>
     );
   };
   return (
     <Dialog open={open} onClose={onClose} title="Export and share" description="Every file comes from the same plan, so drawings, quantities and cost always agree." className="max-w-3xl">
       <div className="grid gap-2 sm:grid-cols-2">
-        <Item k="pdf" icon={FileText} title="Plan PDF" sub="Scaled plan, room schedule, estimate, title block" feature={null} onClick={() => run("pdf", null, async () => (await ex()).exportPlanPdf(plan, { marginRate }))} />
-        <Item k="dxf" icon={PenTool} title="DXF for AutoCAD" sub="Layers WALLS, DOORS, WINDOWS, FURNITURE, DIMENSIONS, ANNOTATIONS · mm" feature="dxf" onClick={() => run("dxf", "dxf", async () => (await ex()).exportDxf(plan))} />
-        <Item k="boq-xlsx" icon={FileSpreadsheet} title="BOQ · Excel" sub="Summary, BOQ with formulas, furniture BOM, rooms" feature="boq" onClick={() => run("boq-xlsx", "boq", async () => (await ex()).exportBoqXlsx(plan, marginRate))} />
-        <Item k="boq-pdf" icon={FileText} title="BOQ · PDF" sub="Line items, rates, GST and total" feature="boq" onClick={() => run("boq-pdf", "boq", async () => (await ex()).exportBoqPdf(plan, marginRate))} />
-        <Item k="render-2k" icon={ImageIcon} title="Renders · 2048 px" sub="4 angles with shadows" feature={null} onClick={() => run("render-2k", null, async () => { await need3d(); const { requestRenders } = await import("@/components/studio/plan-3d"); setRenders(await requestRenders(2048)); })} />
-        <Item k="render-4k" icon={ImageIcon} title="Renders · 4096 px (UHD)" sub="4 angles for print and clients" feature="render-4k" onClick={() => run("render-4k", "render-4k", async () => { await need3d(); const { requestRenders } = await import("@/components/studio/plan-3d"); setRenders(await requestRenders(4096)); })} />
-        <Item k="video" icon={Film} title="Fly-through video" sub="Walk through every room, WebM" feature="flythrough" onClick={() => run("video", "flythrough", async () => { await need3d(); const { requestFlythrough } = await import("@/components/studio/plan-3d"); const b = await requestFlythrough(); if (!b) throw new Error("This browser can't record video. Use Chrome or Edge."); setVideo(URL.createObjectURL(b)); })} />
-        <Item k="referral" icon={Share} title="“Designed with Nightingale” image" sub="1200 × 630 PNG for Instagram, LinkedIn, WhatsApp" feature={null} onClick={() => run("referral", null, async () => { const e = await ex(); e.download(await e.referralPng(plan, referralCode ?? "guest", renders[0]), "designed-with-nightingale.png"); if (referralCode) (await import("@/lib/supabase")).supabase().rpc("ng_log_referral", { p_code: referralCode, p_kind: "share" }).then(() => {}, () => {}); })} />
+        <Item k="pdf" icon={FileText} title="Plan PDF" sub="Scaled plan, room schedule, estimate, title block" onClick={() => run("pdf", async () => (await ex()).exportPlanPdf(plan, { marginRate }))} />
+        <Item k="dxf" icon={PenTool} title="DXF for AutoCAD" sub="Layers WALLS, DOORS, WINDOWS, FURNITURE, DIMENSIONS, ANNOTATIONS · mm" onClick={() => run("dxf", async () => (await ex()).exportDxf(plan))} />
+        <Item k="boq-xlsx" icon={FileSpreadsheet} title="BOQ · Excel" sub="Summary, BOQ with formulas, furniture BOM, rooms" onClick={() => run("boq-xlsx", async () => (await ex()).exportBoqXlsx(plan, marginRate))} />
+        <Item k="boq-pdf" icon={FileText} title="BOQ · PDF" sub="Line items, rates, GST and total" onClick={() => run("boq-pdf", async () => (await ex()).exportBoqPdf(plan, marginRate))} />
+        <Item k="render-2k" icon={ImageIcon} title="Renders · 2048 px" sub="4 angles with shadows" onClick={() => run("render-2k", async () => { await need3d(); const { requestRenders } = await import("@/components/studio/plan-3d"); setRenders(await requestRenders(2048)); })} />
+        <Item k="render-4k" icon={ImageIcon} title="Renders · 4096 px (UHD)" sub="4 angles for print and clients" onClick={() => run("render-4k", async () => { await need3d(); const { requestRenders } = await import("@/components/studio/plan-3d"); setRenders(await requestRenders(4096)); })} />
+        <Item k="video" icon={Film} title="Fly-through video" sub="Walk through every room, WebM" onClick={() => run("video", async () => { await need3d(); const { requestFlythrough } = await import("@/components/studio/plan-3d"); const b = await requestFlythrough(); if (!b) throw new Error("This browser can't record video. Use Chrome or Edge."); setVideo(URL.createObjectURL(b)); })} />
+        <Item k="referral" icon={Share} title="“Designed with Nightingale” image" sub="1200 × 630 PNG for Instagram, LinkedIn, WhatsApp" onClick={() => run("referral", async () => { const e = await ex(); e.download(await e.referralPng(plan, referralCode ?? "guest", renders[0]), "designed-with-nightingale.png"); if (referralCode) (await import("@/lib/supabase")).supabase().rpc("ng_log_referral", { p_code: referralCode, p_kind: "share" }).then(() => {}, () => {}); })} />
       </div>
 
       <div className="mt-4 rounded-xl border border-border p-3" data-testid="shop-drawing">
@@ -64,8 +61,8 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
             </select>
             {(["A1", "A2", "A3"] as const).map((s) => <button key={s} onClick={() => setSheet(s)} className={cn("rounded-md border px-2 py-1", sheet === s ? "border-pink-500 bg-pink-500/10" : "border-border")}>{s}</button>)}
             {(["blueprint", "white"] as const).map((s) => <button key={s} onClick={() => setStyle(s)} className={cn("rounded-md border px-2 py-1 capitalize", style === s ? "border-pink-500 bg-pink-500/10" : "border-border")}>{s}</button>)}
-            <Button size="sm" variant="outline" disabled={!f || !!busy} data-testid="shop-pdf" onClick={() => f && run("shop-pdf", "shop-drawing", async () => (await ex()).exportShopPdf(plan, f, { sheet, style }))}><Download /> PDF</Button>
-            <Button size="sm" variant="outline" disabled={!f || !!busy} data-testid="shop-dxf" onClick={() => f && run("shop-dxf", "shop-drawing", async () => (await ex()).exportShopDxf(plan, f, sheet))}><Download /> DXF</Button>
+            <Button size="sm" variant="outline" disabled={!f || !!busy} data-testid="shop-pdf" onClick={() => f && run("shop-pdf", async () => (await ex()).exportShopPdf(plan, f, { sheet, style }))}><Download /> PDF</Button>
+            <Button size="sm" variant="outline" disabled={!f || !!busy} data-testid="shop-dxf" onClick={() => f && run("shop-dxf", async () => (await ex()).exportShopDxf(plan, f, sheet))}><Download /> DXF</Button>
           </div>
         ) : <p className="text-xs text-muted-foreground">Add a sofa, bed, chair, table or storage unit first.</p>}
         <p className="mt-2 text-[11px] text-muted-foreground">Front, side, plan and section views, balloons matching the BOM numbers, finish schedule and title block.</p>
