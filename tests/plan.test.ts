@@ -103,6 +103,11 @@ describe("home generator (form or voice)", () => {
     ["3BHK 30×50 duplex, side setbacks", { plotW: 9144, plotD: 15240, facing: "s", floors: 2, bedrooms: 3, bathrooms: 3, sideSetback: 900 }],
     ["3BHK 40×60 north, one floor", { plotW: 12192, plotD: 18288, facing: "n", floors: 1, bedrooms: 3, bathrooms: 3 }],
     ["4BHK 50×80, wide plot", { plotW: 15240, plotD: 24384, facing: "e", floors: 1, bedrooms: 4, bathrooms: 4, parking: "two-cars", study: true, garden: true }],
+    ["3BHK G+2 30×40", { floors: 3, bedrooms: 3, bathrooms: 3 }],
+    ["4BHK G+3 30×40 with a lift", { floors: 4, bedrooms: 4, bathrooms: 4, lift: true }],
+    ["2BHK G+4 30×40 (spare floors become halls)", { floors: 5, bedrooms: 2, bathrooms: 2 }],
+    ["G+3 a 2BHK flat on each floor, stilt parking", { floors: 4, floorUse: "flats", bedrooms: 2, bathrooms: 2 }],
+    ["G+4 a 3BHK flat on each floor, 40×60 with a lift", { plotW: 12192, plotD: 18288, floors: 5, floorUse: "flats", bedrooms: 3, bathrooms: 2, lift: true }],
   ];
   it.each(briefs)("%s tiles exactly with doors to every room", (_, b) => {
     const g = generateHome({ ...DEFAULT_BRIEF, ...b });
@@ -112,6 +117,18 @@ describe("home generator (form or voice)", () => {
       expect(p.rooms.reduce((s, r) => s + r.w * r.h, 0)).toBe(p.width * p.height);
     }
     expect(g.report.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.detail}`)).toEqual([]);
+  });
+  it.each([2, 3, 4, 5] as const)("%i floors: one plan per floor, stair at the same spot on each", (floors) => {
+    const g = generateHome({ ...DEFAULT_BRIEF, floors, bedrooms: Math.min(floors + 1, 4), bathrooms: Math.min(floors + 1, 4), lift: floors >= 4 });
+    expect(g.report.errors).toEqual([]);
+    expect(g.plans).toHaveLength(floors);
+    const cores = g.plans.map((p) => p.rooms.filter((r) => r.kind === "stair" || r.name === "Lift").map((r) => `${r.name} ${r.x},${r.y} ${r.w}×${r.h}`).sort().join(" | "));
+    expect(new Set(cores).size).toBe(1);
+    expect(g.plans.every((p) => p.width === g.plans[0].width && p.height === g.plans[0].height)).toBe(true);
+  });
+  it("G+n in words sets the floors", () => {
+    expect(briefFromText("4BHK G+3 with a lift on a 30 by 40 plot").brief).toMatchObject({ floors: 4, lift: true, bedrooms: 4 });
+    expect(briefFromText("a flat on each floor, three floors, 30 x 40 plot").brief).toMatchObject({ floors: 3, floorUse: "flats" });
   });
   it("a brief that can't fit explains why and what to change", () => {
     const g = generateHome({ ...DEFAULT_BRIEF, floors: 1, bedrooms: 3, parking: "car" });

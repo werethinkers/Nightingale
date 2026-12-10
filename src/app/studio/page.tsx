@@ -23,6 +23,7 @@ import { UpgradeDialog, useTier } from "@/components/studio/upgrade";
 import { loadLocal, saveLocal, useStudio } from "@/lib/store";
 import { checkPlan, splitRoom, addOpening, resizeRoom, neighbours, uid, type Plan, type Side } from "@/lib/plan";
 import { splitViews } from "@/lib/cad";
+import { floorLabel } from "@/lib/generator";
 import { parseLength, formatFtIn } from "@/lib/units";
 import { supabase } from "@/lib/supabase";
 import type { Feature } from "@/lib/tiers";
@@ -220,7 +221,7 @@ export default function StudioPage() {
               onCalibrate={(a, b) => { setCal({ a, b }); setTool("select"); }}
             />
           ) : (
-            <Plan3D plan={plan} mode={view === "inspect" ? "3d" : view} highlightIds={highlightIds} selectedId={selectedId} onSelect={s.select} />
+            <Plan3D plan={plan} below={levels && levels.length > 1 ? levels.slice(0, s.levelIndex) : undefined} mode={view === "inspect" ? "3d" : view} highlightIds={highlightIds} selectedId={selectedId} onSelect={s.select} />
           )}
           {!s.inspect && <FurnitureCard onInspect={(id) => s.setInspect({ id, mode: "solid" })} />}
           {s.inspect && inspectF && <Inspect3D f={inspectF} mode={s.inspect.mode} onMode={(m) => s.setInspect({ id: inspectF.id, mode: m })} onClose={() => s.setInspect(null)} />}
@@ -280,8 +281,9 @@ export default function StudioPage() {
             </div>
           )}
           {levels && levels.length > 1 && (
-            <div className="absolute left-3 top-3 flex gap-1 rounded-xl border border-border bg-card/90 p-1 backdrop-blur" data-testid="levels">
-              {levels.map((l, i) => <button key={i} onClick={() => s.switchLevel(i)} className={cn("rounded-lg px-3 py-1 text-xs", i === s.levelIndex ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{i === 0 ? "Ground" : `Floor ${i}`}</button>)}
+            <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-nowrap gap-1 overflow-x-auto rounded-xl border border-border bg-card/90 p-1 backdrop-blur [scrollbar-width:none]" data-testid="levels">
+              {levels.map((l, i) => <button key={i} onClick={() => s.switchLevel(i)} className={cn("shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs", i === s.levelIndex ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{i === 0 ? "Ground" : `Floor ${i}`}</button>)}
+              <span className="shrink-0 self-center whitespace-nowrap px-1.5 text-[10px] text-muted-foreground" data-testid="levels-label">{floorLabel(levels.length)}</span>
             </div>
           )}
           {s.genReport?.ok && s.genReport.vastu.length > 0 && view === "2d" && (
@@ -300,11 +302,11 @@ export default function StudioPage() {
 
       <OptionsPage />
       <ImportDialog open={dlg === "import"} onClose={() => setDlg(null)}
-        onPlan={(p) => { s.setPlan(p); s.setCloudId(null); setViewIdx(0); setTool("select"); }}
-        onImageLoaded={(p) => { s.setPlan(p); s.setCloudId(null); setTool("calibrate"); }} />
+        onPlan={(p) => { s.setPlan(p, { newDesign: true }); s.setCloudId(null); setViewIdx(0); setTool("select"); }}
+        onImageLoaded={(p) => { s.setPlan(p, { newDesign: true }); s.setCloudId(null); setTool("calibrate"); }} />
       <NewProjectDialog open={dlg === "new"} onClose={() => setDlg(null)}
         onLevels={(l, r) => { s.setLevels(l, r); s.setCloudId(null); s.setView("3d"); say(`Generated ${l.length > 1 ? `${l.length} floors` : "the plan"}: every room tiles the plot exactly.`); }}
-        onPlan={(p) => { s.setPlan(p, { label: "New room" }); s.setCloudId(null); s.setView("3d"); }} />
+        onPlan={(p) => { s.setPlan(p, { label: "New room", newDesign: true }); s.setCloudId(null); s.setView("3d"); }} />
       <ShareDialog open={dlg === "share"} onClose={() => setDlg(null)} plan={plan} marginRate={s.marginRate} projectId={s.cloudId} />
       <ExportMenu open={dlg === "export"} onClose={() => setDlg(null)} tier={tier} onGate={gateTo} referralCode={referral} />
       <RevisionsDialog open={dlg === "revisions"} onClose={() => setDlg(null)} tier={tier} onGate={gateTo} />

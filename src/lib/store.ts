@@ -36,7 +36,8 @@ type State = {
   /** Options page (room → category → product → estimate); null = closed */
   options: OptionsNav | null;
   setOptions: (o: OptionsNav | null) => void;
-  setPlan: (p: Plan, opts?: { resetHistory?: boolean; label?: string }) => void;
+  /** newDesign (or resetHistory, a fresh load) drops the floors of an earlier generated building. */
+  setPlan: (p: Plan, opts?: { resetHistory?: boolean; label?: string; newDesign?: boolean }) => void;
   update: (fn: (p: Plan) => Plan, label?: string) => void;
   select: (id: string | null) => void;
   setView: (v: ViewMode) => void;
@@ -109,7 +110,7 @@ export const useStudio = create<State>((set, get) => ({
   endDrag: (label = "Drag") => set((s) => (s.dragStart && s.dragStart !== s.plan
     ? { past: [...s.past, s.dragStart].slice(-100), future: [], dragStart: null, lastChange: changeOf(s.dragStart, s.plan, label) }
     : { dragStart: null })),
-  setPlan: (p, opts) => set((s) => ({ plan: migrate(p), past: opts?.resetHistory ? [] : [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: opts?.label ? changeOf(s.plan, p, opts.label) : s.lastChange })),
+  setPlan: (p, opts) => set((s) => ({ ...(opts?.resetHistory || opts?.newDesign ? { levels: null, levelIndex: 0, genReport: null } : {}), plan: migrate(p), past: opts?.resetHistory ? [] : [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: opts?.label ? changeOf(s.plan, p, opts.label) : s.lastChange })),
   update: (fn, label = "Edit") => set((s) => {
     const next = fn(clone(s.plan));
     return { past: [...s.past, s.plan].slice(-100), future: [], plan: next, lastChange: changeOf(s.plan, next, label) };

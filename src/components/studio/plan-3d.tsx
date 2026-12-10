@@ -267,15 +267,20 @@ function doorCentre(plan: Plan, o: Plan["openings"][number]) {
   return { x: r.x + r.w, y: r.y + o.offset + o.width / 2 };
 }
 
-export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedId, onSelect, wallsCut = false, className }: {
+const SLAB = 150; // mm of floor slab between storeys
+
+export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedId, onSelect, wallsCut = false, className, below = [] }: {
   plan: Plan; mode?: Mode3D; highlightIds?: string[]; selectedId?: string | null; onSelect?: (id: string | null) => void; wallsCut?: boolean; className?: string;
+  /** Floors under this one, ground first: drawn beneath it so the whole building shows. */
+  below?: Plan[];
 }) {
   const fp = plan.rooms.length ? footprintOf(plan) : { x: 0, y: 0, w: plan.width, h: plan.height };
-  const center = React.useMemo(() => new THREE.Vector3((fp.x + fp.w / 2) * S, 0.8, (fp.y + fp.h / 2) * S), [fp.x, fp.y, fp.w, fp.h]);
+  const stackH = mode === "walk" ? 0 : below.reduce((t, p) => t + p.wallHeight + SLAB, 0) * S;
+  const center = React.useMemo(() => new THREE.Vector3((fp.x + fp.w / 2) * S, 0.8 + stackH / 2, (fp.y + fp.h / 2) * S), [fp.x, fp.y, fp.w, fp.h, stackH]);
   // Room labels render into a layer this component owns; by default drei mounts them inside the
   // canvas container, which the canvas clears first on unmount, so leaving 3D threw removeChild.
   const labels = React.useRef<HTMLDivElement>(null!);
-  const radius = Math.max(fp.w, fp.h) * S * 1.25 + 4;
+  const radius = Math.max(fp.w, fp.h, stackH / S) * S * 1.25 + 4;
   const height = wallsCut ? 1200 : plan.wallHeight;
   const pick = (id: string) => onSelect?.(id);
   const iso = mode === "iso";
@@ -283,6 +288,10 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
   const camPos: [number, number, number] = [center.x + radius * Math.cos(el) * Math.sin(az), radius * Math.sin(el), center.z + radius * Math.cos(el) * Math.cos(az)];
   const lights = plan.lights.slice(0, 14);
   const walk = mode === "walk";
+  // stack the floors below under this one (not while walking through this floor)
+  const stack = walk ? [] : below;
+  const bases = stack.map((_, i) => stack.slice(0, i).reduce((t, p) => t + p.wallHeight + SLAB, 0));
+  const lift = stack.length ? (bases[bases.length - 1] + stack[stack.length - 1].wallHeight + SLAB) * S : 0;
   const start = React.useMemo(() => {
     const inside = plan.rooms.filter((r) => !isOutdoor(r));
     const big = (inside.length ? inside : plan.rooms).slice().sort((a, b) => b.w * b.h - a.w * a.h)[0];
@@ -301,15 +310,26 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
         <hemisphereLight args={["#ffffff", "#5a5048", 0.5]} />
         <directionalLight position={[center.x + 12, 22, center.z + 8]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004}
           shadow-camera-left={-radius} shadow-camera-right={radius} shadow-camera-top={radius} shadow-camera-bottom={-radius} shadow-camera-near={1} shadow-camera-far={80} />
-        {!iso && lights.map((l) => <pointLight key={l.id} position={[l.x * S, Math.min(l.mountH, plan.wallHeight - 100) * S, l.y * S]} intensity={l.lumens / 900} distance={7} decay={2} color={l.cct < 3500 ? "#ffd9a8" : "#f4f1ff"} />)}
+        {!iso && lights.map((l) => <pointLight key={l.id} position={[l.x * S, lift + Math.min(l.mountH, plan.wallHeight - 100) * S, l.y * S]} intensity={l.lumens / 900} distance={7} decay={2} color={l.cct < 3500 ? "#ffd9a8" : "#f4f1ff"} />)}
 
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[center.x, -0.03, center.z]} receiveShadow>
           <planeGeometry args={[fp.w * S + 20, fp.h * S + 20]} />
           <meshStandardMaterial color="#25252c" roughness={1} />
         </mesh>
-        <PlanModel plan={plan} highlightIds={highlightIds} selectedId={selectedId} onPick={pick} height={height} wallsCut={wallsCut} />
+        {stack.map((p, i) => (
+          <group key={`below-${i}`} position={[0, bases[i] * S, 0]}>
+            <PlanModel plan={p} height={p.wallHeight} />
+            <mesh position={[(fp.x + fp.w / 2) * S, (p.wallHeight + SLAB / 2) * S, (fp.y + fp.h / 2) * S]} receiveShadow castShadow>
+              <boxGeometry args={[fp.w * S, SLAB * S, fp.h * S]} />
+              <meshStandardMaterial color="#6b6660" roughness={0.9} transparent opacity={wallsCut ? 0 : 0.35} />
+            </mesh>
+          </group>
+        ))}
+        <group position={[0, lift, 0]}>
+          <PlanModel plan={plan} highlightIds={highlightIds} selectedId={selectedId} onPick={pick} height={height} wallsCut={wallsCut} />
+        </group>
         {plan.rooms.filter((r) => r.w > 1500 && r.h > 1500).map((r) => (
-          <Html key={`lbl-${r.id}`} portal={labels} position={[(r.x + r.w / 2) * S, 0.05, (r.y + r.h / 2) * S]} center zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
+          <Html key={`lbl-${r.id}`} portal={labels} position={[(r.x + r.w / 2) * S, lift + 0.05, (r.y + r.h / 2) * S]} center zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
             <span className="whitespace-nowrap rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">{r.name}</span>
           </Html>
         ))}

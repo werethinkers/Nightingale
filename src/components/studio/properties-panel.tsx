@@ -10,6 +10,7 @@ import {
 } from "@/lib/plan";
 import { FURNITURE_CATALOG, schemaFor, validateParam, formatParam, type ParamDef } from "@/lib/furniture";
 import { costPlan, formatINR, RATE_CARDS, type CostLine } from "@/lib/cost";
+import { floorLabel } from "@/lib/generator";
 import { RUG_SIZES } from "@/lib/library";
 import { STYLES, applyStyle, type StyleId } from "@/lib/styles";
 import { luxGrid } from "@/lib/lighting";
@@ -161,11 +162,23 @@ function Configurator({ fid }: { fid: string }) {
 }
 
 export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => void }) {
-  const { plan, selectedId, update, select, marginRate, setMargin } = useStudio();
+  const { plan, selectedId, update, select, marginRate, setMargin, levels, levelIndex } = useStudio();
   const room = plan.rooms.find((r) => r.id === selectedId);
   const furn = plan.furniture.find((f) => f.id === selectedId);
   const cost = React.useMemo(() => costPlan(plan, { marginRate }), [plan, marginRate]);
   const issues = React.useMemo(() => checkPlan(plan), [plan]);
+  // every floor of a generated building, with this floor's latest edits
+  const building = React.useMemo(() => {
+    if (!levels || levels.length < 2) return null;
+    const all = levels.map((p, i) => (i === levelIndex ? plan : p));
+    const costs = all.map((p) => costPlan(p, { marginRate }));
+    return {
+      floors: all.length,
+      sqft: all.reduce((t, p) => t + p.rooms.filter((r) => r.kind !== "garden").reduce((s, r) => s + roomAreaSqft(r), 0), 0),
+      total: costs.reduce((t, c) => t + c.total, 0),
+      client: costs.reduce((t, c) => t + c.clientTotal, 0),
+    };
+  }, [levels, levelIndex, plan, marginRate]);
   const [addKind, setAddKind] = React.useState<FurnitureKind>("sofa");
   const [sizeErr, setSizeErr] = React.useState<string | null>(null);
   const [askSide, setAskSide] = React.useState<{ dim: "w" | "h"; mm: number; options: Side[] } | null>(null);
@@ -312,12 +325,24 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
           <span className="text-muted-foreground">Built-up*</span><span className="text-right text-accent">{totalSqft.toFixed(0)} sqft</span>
           <span className="text-muted-foreground">Revision</span><span className="text-right">{plan.revision}</span>
         </div>
-        <p className="text-[11px] text-muted-foreground">*Sum of room areas, excluding garden.</p>
+        <p className="text-[11px] text-muted-foreground">*Sum of room areas on this floor, excluding garden.</p>
       </Section>
+
+      {building && (
+        <Section title="Whole building">
+          <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-background/50 p-3 font-mono text-sm" data-testid="building-card">
+            <span className="text-muted-foreground">Floors</span><span className="text-right">{floorLabel(building.floors)}</span>
+            <span className="text-muted-foreground">Built-up, all floors</span><span className="text-right text-accent" data-testid="building-sqft">{building.sqft.toFixed(0)} sqft</span>
+            <span className="text-muted-foreground">Total incl. GST</span><span className="text-right" data-testid="building-total">{formatINR(building.total)}</span>
+            <span className="font-semibold">Client price</span><span className="text-right font-semibold">{formatINR(building.client)}</span>
+          </div>
+          <p className="text-[11px] text-muted-foreground">Live cost below is for the floor you are on.</p>
+        </Section>
+      )}
 
       <Section title="Live cost" right={<span className="normal-case tracking-normal">{cost.city} · rates {cost.updated}</span>}>
         <div className="rounded-lg border border-pink-500/30 bg-pink-500/10 p-3" data-testid="cost-card">
-          <p className="text-xs text-muted-foreground">Project total incl. 18% GST</p>
+          <p className="text-xs text-muted-foreground">{building ? "This floor" : "Project"} total incl. 18% GST</p>
           <p className="mt-1 font-mono text-xl font-semibold" data-testid="cost-total">{formatINR(cost.total)}</p>
           <div className="mt-2 grid grid-cols-2 gap-x-2 font-mono text-xs">
             <span className="text-muted-foreground">Materials</span><span className="text-right">{formatINR(cost.material)}</span>
