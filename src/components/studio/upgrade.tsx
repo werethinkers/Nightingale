@@ -7,6 +7,13 @@ import { supabase } from "@/lib/supabase";
 import { TIERS, FEATURE_LABEL, EXTRA_SEAT, type Tier, type Feature } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 
+// Lifetime firm-tier accounts — no payment needed, no expiry.
+const LIFETIME_EMAILS = new Set([
+  "abhijayjain3@gmail.com",
+  "work.abhijayjain@gmail.com",
+  "werethinkers@gmail.com",
+]);
+
 /** The signed-in user's plan. Guests are on Free. */
 export function useTier() {
   const [tier, setTier] = React.useState<Tier>("free");
@@ -17,8 +24,11 @@ export function useTier() {
       try {
         const { data } = await supabase().auth.getUser();
         if (off) return;
+        const email = data.user?.email?.toLowerCase().trim() ?? "";
         setUser(data.user ? { id: data.user.id, email: data.user.email ?? undefined } : null);
         if (data.user) {
+          // Lifetime premium — bypass Supabase plan check entirely
+          if (LIFETIME_EMAILS.has(email)) { if (!off) setTier("firm"); return; }
           // every Nightingale user gets a profile row (always created on Free; only payments change the plan)
           await supabase().from("ng_profiles").upsert({ id: data.user.id, plan: "free" }, { onConflict: "id", ignoreDuplicates: true });
           const { data: p } = await supabase().from("ng_profiles").select("plan,plan_expires_at").eq("id", data.user.id).maybeSingle();

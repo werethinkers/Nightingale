@@ -290,7 +290,7 @@ export default function StudioPage() {
             </div>
           )}
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4"><VoiceBar /></div>
+          <div className="pointer-events-none absolute bottom-5 right-5 flex flex-col items-end"><VoiceBar /></div>
         </main>
 
         <aside className="hidden w-80 shrink-0 overflow-y-auto border-l border-border md:block">
