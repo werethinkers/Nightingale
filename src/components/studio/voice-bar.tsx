@@ -91,7 +91,7 @@ export function VoiceBar() {
       const said = command.toLowerCase().replace(/[^a-z0-9 ]/g, " ").trim();
       const hit = pend.options.find((o) => { const l = o.label.toLowerCase(); return said === l || said.includes(l) || (said.length > 2 && l.includes(said)); });
       if (hit) r = { ...parseCommand(hit.command, ctx), heard: `${pend.heard} → ${command}` };
-      // a fresh command ("move the…") is never glued onto an older question
+      // a fresh command ("move the...") is never glued onto an older question
       else if (said.split(" ").length <= 5 && !/^(please )?(move|add|paint|make|rotate|turn|remove|delete|set|change|show|split|put|place|undo|redo|open|select)\b/.test(said)) {
         const joined = parseCommand(`${pend.heard} ${command}`, ctx);
         if (joined.ok || (joined.options?.length ?? 0) > 0) r = joined;
@@ -126,7 +126,7 @@ export function VoiceBar() {
         if (j?.command && j.command !== asked) {
           const r2 = parseCommand(j.command, ctxOf());
           if (r2.ok || r2.options?.length) {
-            const options = [{ label: `“${j.command}”`, command: j.command }, ...(r.options ?? [])];
+            const options = [{ label: `"${j.command}"`, command: j.command }, ...(r.options ?? [])];
             setResult((cur) => (cur && !cur.ok && cur.heard === r.heard ? { ...cur, clarify: "Did you mean:", options, fromAi: true } : cur));
             pendingRef.current = { heard: asked, options };
           }
@@ -141,7 +141,7 @@ export function VoiceBar() {
     if (!SRc || recRef.current) return;
     window.speechSynthesis?.cancel(); // don't talk over the person
     const rec = new SRc();
-    // Always continuous: a pause mid-sentence ("move the sofa… to the corner") must not cut it off.
+    // Always continuous: a pause mid-sentence ("move the sofa... to the corner") must not cut it off.
     // We commit after a short silence instead, or when Space is released.
     rec.lang = lang; rec.interimResults = true; rec.maxAlternatives = 3; rec.continuous = true;
     const finals: string[][] = [];
@@ -195,94 +195,116 @@ export function VoiceBar() {
   }, [start, stop]);
 
   const delta = lastChange ? lastChange.costAfter - lastChange.costBefore : 0;
+  // Panel expands when: actively listening, user typed something, there's a result, or they explicitly opened it.
+  const [open, setOpen] = React.useState(false);
+  const expanded = open || listening || !!text || !!result || thinking;
+  // Auto-hide panel 4 s after a successful command and no further interaction.
+  const autoHideRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => {
+    if (result?.ok && !listening) {
+      autoHideRef.current = setTimeout(() => { setResult(null); setOpen(false); }, 4000);
+    }
+    return () => { if (autoHideRef.current) clearTimeout(autoHideRef.current); };
+  }, [result, listening]);
 
   return (
-    <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border border-border bg-card/90 p-3 shadow-2xl backdrop-blur-xl" data-testid="voice-bar">
-      <div className="flex items-center gap-2">
-        <button
-          onPointerDown={(e) => { e.preventDefault(); if (listening) stop(); else start(); }}
-          disabled={!supported}
-          aria-label={listening ? "Stop listening" : "Start voice command"}
-          title={supported ? "Click, press M, or hold Space to talk" : "This browser has no speech recognition. Use Chrome or Edge, or type."}
-          className={cn("relative grid size-12 shrink-0 place-items-center rounded-full bg-pink-500 text-white shadow-lg shadow-pink-500/30 transition hover:bg-pink-400 disabled:opacity-40", listening && "ring-4 ring-pink-500/40")}
-          data-testid="mic"
-        >
-          {listening && <span className="absolute inset-0 animate-ping rounded-full bg-pink-500/40" />}
-          <Mic className="relative size-5" />
-        </button>
-        {listening ? (
-          <div className="flex h-11 flex-1 items-center gap-3 rounded-full border border-pink-500/40 bg-background px-4">
-            <Waveform stream={stream} />
-            <span className={cn("truncate text-sm", interim ? "text-foreground" : "text-muted-foreground")} data-testid="voice-interim">{interim || (lang === "hi-IN" ? "सुन रहा हूँ… रुकें तो मैं समझ लूँगा" : "Listening… pause when you're done")}</span>
-          </div>
-        ) : (
-          <form className="flex flex-1 items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) run(text); }}>
-            <Input data-testid="voice-input" value={text} onChange={(e) => setText(e.target.value)}
-              placeholder="Speak or type: “sofa to the corner”" className="h-11 rounded-full px-4" />
-            <Button type="submit" size="icon" variant="secondary" className="size-11 shrink-0 rounded-full" aria-label="Run command" disabled={thinking}><Send /></Button>
-          </form>
-        )}
-        <select value={lang} onChange={(e) => setLang(e.target.value as "en-IN" | "hi-IN")} className="hidden h-11 rounded-full border border-border bg-background px-3 text-xs sm:block" aria-label="Voice language">
-          <option value="en-IN">English</option>
-          <option value="hi-IN">हिंदी / Hinglish</option>
-        </select>
-        <Button size="icon" variant="ghost" onClick={() => setSpeak((s) => !s)} aria-label={speak ? "Mute replies" : "Speak replies"} className="hidden shrink-0 sm:inline-flex">{speak ? <Volume2 /> : <VolumeX />}</Button>
-      </div>
-
-      {thinking && <p className="mt-2 px-1 text-xs text-muted-foreground ng-fade"><Sparkles className="mr-1 inline size-3 animate-pulse" />Working out “{heardNow ?? "that"}”…</p>}
-
-      {result && (
-        <div key={result.heard ?? (result.ok ? "" : result.clarify)} className="mt-3 space-y-2 px-1 text-sm ng-rise" data-testid="voice-result" aria-live="polite">
-          {result.heard && <p className="text-muted-foreground">Heard: <span className="text-foreground">“{result.heard}”</span>{"fromAi" in result && result.fromAi && <span className="ml-1 text-[10px] uppercase text-pink-300">AI-reworded</span>}</p>}
-          {result.ok ? (
-            <>
-              <div className="flex flex-wrap gap-1.5" data-testid="voice-chips">
-                {result.chips.map((c, i) => <code key={i} className="rounded-md border border-pink-500/30 bg-pink-500/10 px-2 py-0.5 font-mono text-xs text-pink-200">{c}</code>)}
-              </div>
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-emerald-300">
-                <span data-testid="voice-reply">✓ {result.reply}</span>
-                <Button size="sm" variant="outline" onClick={() => { useStudio.getState().undo(); setResult(null); say("Undone."); }}><Undo2 /> Undo</Button>
-              </div>
-            </>
+    <div className="pointer-events-auto flex flex-col items-center gap-2" data-testid="voice-bar">
+      {/* Floating panel -- only visible when expanded */}
+      {expanded && (
+        <div className="w-full max-w-sm rounded-2xl border border-border bg-card/95 p-3 shadow-2xl backdrop-blur-xl ng-rise">
+          {listening ? (
+            <div className="flex items-center gap-3 rounded-full border border-pink-500/40 bg-background px-4 py-2">
+              <Waveform stream={stream} />
+              <span className={cn("truncate text-sm", interim ? "text-foreground" : "text-muted-foreground")} data-testid="voice-interim">
+                {interim || (lang === "hi-IN" ? "सुन रहा हूँ..." : "Listening...")}
+              </span>
+            </div>
           ) : (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-200" data-testid="voice-clarify">
-              <p>{result.clarify}</p>
-              {!!result.options?.length && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {result.options.slice(0, 10).map((o) => (
-                    <button key={o.command} className="rounded-full border border-amber-400/40 px-2.5 py-0.5 text-xs hover:bg-amber-400/10" onClick={() => run(o.command)}>{o.label}</button>
-                  ))}
+            <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) run(text); }}>
+              <Input data-testid="voice-input" value={text} onChange={(e) => setText(e.target.value)}
+                placeholder="Type a command..." className="h-9 rounded-full px-4 text-sm" autoFocus />
+              <Button type="submit" size="icon" variant="secondary" className="size-9 shrink-0 rounded-full" aria-label="Run" disabled={thinking}><Send className="size-4" /></Button>
+            </form>
+          )}
+
+          {thinking && <p className="mt-2 px-1 text-xs text-muted-foreground"><Sparkles className="mr-1 inline size-3 animate-pulse" />Thinking...</p>}
+
+          {result && (
+            <div key={result.heard ?? (result.ok ? "" : result.clarify)} className="mt-2 space-y-1.5 text-sm" data-testid="voice-result" aria-live="polite">
+              {result.ok ? (
+                <>
+                  <div className="flex flex-wrap gap-1" data-testid="voice-chips">
+                    {result.chips.map((c, i) => <code key={i} className="rounded border border-pink-500/30 bg-pink-500/10 px-1.5 py-0.5 font-mono text-[11px] text-pink-200">{c}</code>)}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-300">
+                    <span data-testid="voice-reply">✓ {result.reply}</span>
+                    <button className="shrink-0 opacity-70 hover:opacity-100" onClick={() => { useStudio.getState().undo(); setResult(null); say("Undone."); }} aria-label="Undo"><Undo2 className="size-3.5" /></button>
+                  </div>
+                </>
+              ) : (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200" data-testid="voice-clarify">
+                  <p>{result.clarify}</p>
+                  {!!result.options?.length && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {result.options.slice(0, 8).map((o) => (
+                        <button key={o.command} className="rounded-full border border-amber-400/40 px-2 py-0.5 hover:bg-amber-400/10" onClick={() => run(o.command)}>{o.label}</button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           )}
-        </div>
-      )}
 
-      {lastChange && (
-        <div className="mt-2 px-1 text-xs">
-          <button onClick={() => setShowDown((v) => !v)} className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-muted-foreground hover:bg-secondary" data-testid="downstream-toggle">
-            <span>Last change: <span className="text-foreground">{lastChange.label}</span>{Math.abs(delta) >= 1 && <span className={cn("ml-2 font-mono", delta > 0 ? "text-amber-300" : "text-emerald-300")}>{delta > 0 ? "+" : "−"}{formatINR(Math.abs(delta))}</span>}</span>
-            {showDown ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
-          </button>
-          {showDown && (
-            <ul className="mt-1 space-y-0.5 rounded-lg border border-border p-2 text-muted-foreground" data-testid="downstream">
-              <li className="font-medium text-foreground">Updated automatically:</li>
-              {lastChange.downstream.map((d) => <li key={d}>· {d}</li>)}
-              <li>· Issues: {lastChange.issuesBefore} → {lastChange.issuesAfter} errors · total {formatINR(lastChange.costAfter)}</li>
-            </ul>
+          {lastChange && !result && (
+            <div className="mt-1.5 px-1 text-[11px] text-muted-foreground" data-testid="downstream-toggle">
+              <button onClick={() => setShowDown((v) => !v)} className="flex w-full items-center justify-between rounded px-1 py-0.5 hover:bg-secondary">
+                <span>✓ {lastChange.label}{Math.abs(delta) >= 1 && <span className={cn("ml-1.5 font-mono", delta > 0 ? "text-amber-300" : "text-emerald-300")}>{delta > 0 ? "+" : "−"}{formatINR(Math.abs(delta))}</span>}</span>
+                {showDown ? <ChevronDown className="size-3" /> : <ChevronUp className="size-3" />}
+              </button>
+              {showDown && (
+                <ul className="mt-1 space-y-0.5 rounded-lg border border-border p-2" data-testid="downstream">
+                  {lastChange.downstream.map((d) => <li key={d}>· {d}</li>)}
+                </ul>
+              )}
+            </div>
           )}
+
+          {!result && !listening && (
+            <div className="mt-2 flex flex-wrap gap-1 px-1">
+              {EXAMPLES.slice(0, 4).map((e) => (
+                <button key={e} onClick={() => run(e)} className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:border-pink-500/50 hover:text-foreground">{e}</button>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-2 flex items-center justify-between gap-2 px-1">
+            <select value={lang} onChange={(e) => setLang(e.target.value as "en-IN" | "hi-IN")} className="rounded border border-border bg-transparent px-2 py-0.5 text-[11px] text-muted-foreground" aria-label="Voice language">
+              <option value="en-IN">English</option>
+              <option value="hi-IN">हिंदी / Hinglish</option>
+            </select>
+            <Button size="sm" variant="ghost" onClick={() => setSpeak((s) => !s)} className="h-6 px-2 text-[11px]" aria-label={speak ? "Mute replies" : "Speak replies"}>{speak ? <Volume2 className="size-3" /> : <VolumeX className="size-3" />}</Button>
+          </div>
+          {!supported && <p className="mt-1 px-1 text-[11px] text-muted-foreground">Voice needs Chrome or Edge. Typing works everywhere.</p>}
         </div>
       )}
 
-      {!result && (
-        <div className="mt-2 flex flex-wrap gap-1.5 px-1">
-          {EXAMPLES.slice(0, 5).map((e) => (
-            <button key={e} onClick={() => run(e)} className="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-pink-500/50 hover:text-foreground">{e}</button>
-          ))}
-        </div>
-      )}
-      {!supported && <p className="mt-2 px-1 text-xs text-muted-foreground">Voice input needs Chrome or Edge. Typing works everywhere, and both are free.</p>}
+      {/* Small floating mic button -- always visible */}
+      <button
+        onPointerDown={(e) => { e.preventDefault(); if (listening) { stop(); } else { setOpen(true); start(); } }}
+        onClick={() => { if (!listening) setOpen((v) => !v); }}
+        disabled={!supported}
+        aria-label={listening ? "Stop listening" : "Voice command (M or hold Space)"}
+        title={supported ? "Click to open · M to toggle · hold Space to push-to-talk" : "Use Chrome or Edge for voice"}
+        className={cn(
+          "relative grid size-11 shrink-0 place-items-center rounded-full bg-pink-500 text-white shadow-lg shadow-pink-500/40 transition-all duration-200 hover:scale-105 hover:bg-pink-400 disabled:opacity-40",
+          listening && "scale-110 ring-4 ring-pink-500/40",
+        )}
+        data-testid="mic"
+      >
+        {listening && <span className="absolute inset-0 animate-ping rounded-full bg-pink-500/40" />}
+        <Mic className="relative size-4.5" />
+      </button>
     </div>
   );
 }
