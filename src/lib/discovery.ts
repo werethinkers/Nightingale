@@ -8,6 +8,7 @@ import {
   type DocRows, type DocSection, type Generated, type MandirAbove, type Member, type Requirements, type SideKey,
 } from "./requirements";
 import { STYLES } from "./styles";
+import { contradictions, rechecksFor } from "./contradictions";
 import { costPlan } from "./cost";
 
 export type IssueKind = "conflict" | "missing" | "verify";
@@ -27,6 +28,9 @@ export type Issue = {
   choices: Choice[];
   /** The client's answer, if they gave one ("later" when they will confirm later). */
   answer?: string;
+  /** For a question asked a second time in other words: what they said the first time, so a different
+   *  answer is logged as the change it is instead of quietly replacing the old one. */
+  was?: string;
 };
 
 const LATER: Choice = { id: "later", label: "I'll confirm later" };
@@ -485,6 +489,20 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
     choices: [{ id: "yes", label: "Yes, I have their advice" }, LATER],
   });
 
+  // ---- answers that cannot both be true ----
+  for (const c of contradictions(r)) add({
+    id: c.id, kind: "conflict", severity: "high", title: c.title,
+    question: `${c.question} You said: ${c.said[0]}; and: ${c.said[1]}.`,
+    why: c.why, affects: c.affects, blocks: false, choices: c.choices,
+  });
+
+  // ---- the same thing asked again, in other words ----
+  for (const x of rechecksFor(r)) add({
+    id: x.id, kind: "verify", severity: "low", title: x.about,
+    question: x.question, why: x.why, affects: [x.about], blocks: false,
+    was: x.current(r), choices: [...x.options(r), LATER],
+  });
+
   const rank = { conflict: 0, missing: 1, verify: 2 } as const;
   const sev = { high: 0, medium: 1, low: 2 } as const;
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || sev[a.severity] - sev[b.severity]);
@@ -494,10 +512,13 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
 export function resolveIssue(r: Requirements, issue: Issue, choice: Choice): Requirements {
   const next = choice.apply ? choice.apply(r) : r;
   const answer = choice.id === "later" ? "later" : choice.label;
+  // asked again in other words and answered differently: both are kept, and the change is on the record
+  const changed = issue.was && choice.id !== "later" && JSON.stringify(next) !== JSON.stringify(r);
+  const logged = choice.id === "later" ? "To confirm later" : changed ? `${issue.was} → ${choice.label}` : choice.label;
   return {
     ...next,
     resolved: { ...next.resolved, [issue.id]: answer },
-    decisions: [...(next.decisions ?? []).filter((d) => d.id !== issue.id), { id: issue.id, title: issue.title, answer: choice.id === "later" ? "To confirm later" : choice.label }],
+    decisions: [...(next.decisions ?? []).filter((d) => d.id !== issue.id), { id: issue.id, title: issue.title, answer: logged }],
   };
 }
 
@@ -612,7 +633,8 @@ export function reviewSections(r: Requirements, gen: Generated | null | undefine
   out.push({ id: "assumptions", step: "check", title: "Assumptions", rows: assumed.length ? assumed : [["None", "Every main answer was given by the client"]] });
 
   const verify: string[] = [
-    ...issues.filter((i) => i.kind === "verify").map((i) => i.question),
+    // a question asked again in other words is for the client, not for their engineer
+    ...issues.filter((i) => i.kind === "verify" && !i.id.startsWith("re-")).map((i) => i.question),
     r.floors >= 3 && "Structural design and soil test for the number of floors.",
     r.parkingAt === "basement" && "Basement depth, waterproofing, ramp slope and drainage with a structural engineer.",
     r.parkingAt === "stilt" && "Stilt height and whether the stilt floor counts towards the permitted height.",
