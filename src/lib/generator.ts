@@ -41,7 +41,20 @@ export type HomeBrief = {
   sideSetback: number;        // mm each side (0 for party walls)
   rearSetback: number;        // mm
   name?: string;
+  /** One home only: what goes on each floor, ground first, set by the client. Without it the floors are planned automatically. */
+  custom?: FloorSpec[];
 };
+
+/** Spaces the client can place on a floor. Parking, sit-out and garden are ground floor only. */
+export type SpaceKey = "living" | "drawing" | "kitchen" | "dining" | "puja" | "study" | "utility" | "store" | "lounge" | "hall" | "gym" | "parking" | "sitout" | "garden";
+export type FloorSpec = { beds: number; baths: number; spaces: SpaceKey[] };
+export const GROUND_ONLY: SpaceKey[] = ["parking", "sitout", "garden"];
+export const SPACE_LABEL: Record<SpaceKey, string> = {
+  living: "living", drawing: "drawing room", kitchen: "kitchen", dining: "dining", puja: "mandir", study: "study", utility: "utility",
+  store: "store", lounge: "lounge", hall: "hall", gym: "home gym", parking: "parking", sitout: "sit-out", garden: "garden",
+};
+const SPACE_ORDER: SpaceKey[] = ["living", "drawing", "kitchen", "dining", "lounge", "hall", "puja", "study", "gym", "utility", "store", "parking", "sitout", "garden"];
+const customOn = (b: HomeBrief) => !!b.custom && b.custom.length === b.floors && !(b.floorUse === "flats" && b.floors > 1);
 
 export const MAX_FLOORS = 5;
 export const floorLabel = (n: number) => (n <= 1 ? "Ground only" : `G + ${n - 1}`);
@@ -154,9 +167,10 @@ function allocate(b: HomeBrief, warn: string[]): FloorAlloc[] {
     return Array.from({ length: F }, (_, li) => (li === 0 && b.stilt ? { beds: [], baths: 1, hall: "hall" as const } : { beds: names, baths: Math.max(1, b.bathrooms), hall: "living" as const }));
   }
   const groundBeds = F === 1 ? b.bedrooms : b.elderlyGround || b.elderly > 0 ? Math.min(1, b.bedrooms) : 0;
-  const counts = [groundBeds];
+  let counts = [groundBeds];
   const U = F - 1, R = b.bedrooms - groundBeds;
   for (let i = 1; i <= U; i++) counts.push(Math.floor(R / U) + (i - 1 < R % U ? 1 : 0));
+  if (customOn(b)) counts = b.custom!.map((f) => Math.max(0, Math.round(f.beds)));
   const masterLevel = F === 1 ? 0 : counts.findIndex((c, i) => i > 0 && c > 0) > 0 ? counts.findIndex((c, i) => i > 0 && c > 0) : 0;
   // names, numbered across the whole house
   let n = 0;
@@ -174,6 +188,11 @@ function allocate(b: HomeBrief, warn: string[]): FloorAlloc[] {
     const onMaster = generic.filter((g) => g.li === masterLevel);
     const k = onMaster.at(-1) ?? generic[0];
     beds[k.li][k.i] = "Kids' Bedroom";
+  }
+  if (customOn(b)) {
+    const short = b.custom!.map((f, li) => (f.baths < 1 ? levelName(li) : "")).filter(Boolean);
+    if (short.length) warn.push(`Every floor needs a bathroom, so ${short.join(" and ").toLowerCase()} get${short.length > 1 ? "" : "s"} one.`);
+    return counts.map((c, li) => ({ beds: beds[li], baths: Math.max(1, Math.round(b.custom![li].baths)), hall: li === 0 ? "living" : c > 0 ? "lounge" : "hall" }));
   }
   // bathrooms: every floor needs one; the rest go where the bedrooms are, master's floor first
   let baths = b.bathrooms;
@@ -225,6 +244,8 @@ function coreRects(x: number, y: number, w: number, lift: boolean, mode: "stacke
 function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   const flats = b.floorUse === "flats" && b.floors > 1;
   const front: Cell[] = [];
+  const spec = customOn(b) ? b.custom![li] : null;
+  if (spec && li === 0) b = { ...b, parking: spec.spaces.includes("parking") ? (b.parking === "none" ? "car" : b.parking) : "none", sitout: spec.spaces.includes("sitout"), garden: spec.spaces.includes("garden") };
   if (li === 0) {
     if (b.parking === "car" || b.parking === "two-cars") front.push({ name: "Porch / Parking", kind: "porch", area: b.parking === "two-cars" ? 30 : 16.5, minW: b.parking === "two-cars" ? 5400 : 3000, minD: 5000 });
     else if (b.parking === "bike") front.push({ name: "Porch", kind: "porch", area: 5, minW: 2000, minD: 2000 });
@@ -243,7 +264,23 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   }
   const familyScale = flats ? 1 : Math.min(1.4, 1 + Math.max(0, b.adults + b.kids + b.elderly - 4) * 0.08);
   const pub: Cell[] = [];
-  if (li === 0 || flats) {
+  if (spec) {
+    const has = (k: SpaceKey) => spec.spaces.includes(k);
+    const cells: Partial<Record<SpaceKey, Cell>> = {
+      living: { name: has("drawing") ? "Family living" : "Living", kind: "living", area: 15 * familyScale, minW: 3000, minD: 3000 },
+      drawing: { name: "Drawing room", kind: "living", area: 12, minW: 3000, minD: 3000 },
+      dining: { name: "Dining", kind: "dining", area: (b.kitchen === "open" ? 10 : 8.5) * familyScale, minW: 2400, minD: 2400 },
+      kitchen: { name: "Kitchen", kind: "kitchen", area: 7.5, minW: 2400, minD: 2100 },
+      utility: { name: "Utility", kind: "utility", area: 2.4, minW: 1200, minD: 1200 },
+      puja: { name: "Puja", kind: "puja", area: 2.2, minW: 1200, minD: 1200 },
+      store: { name: "Store", kind: "store", area: 2.5, minW: 1200, minD: 1200 },
+      study: { name: "Study", kind: "study", area: 7.5, minW: 2400, minD: 2400 },
+      lounge: { name: "Family lounge", kind: "living", area: 11, minW: 3000, minD: 3000 },
+      hall: { name: "Multipurpose hall", kind: "living", area: 18, minW: 3000, minD: 3000 },
+      gym: { name: "Home gym", kind: "other", area: 9, minW: 2400, minD: 2400 },
+    };
+    for (const k of SPACE_ORDER) if (has(k) && cells[k]) pub.push(cells[k]!);
+  } else if (li === 0 || flats) {
     pub.push({ name: b.drawingRoom && !flats ? "Family living" : "Living", kind: "living", area: 15 * familyScale, minW: 3000, minD: 3000 });
     if (b.drawingRoom && li === 0) pub.push({ name: "Drawing room", kind: "living", area: 12, minW: 3000, minD: 3000 });
     if (b.dining) pub.push({ name: "Dining", kind: "dining", area: (b.kitchen === "open" ? 10 : 8.5) * familyScale, minW: 2400, minD: 2400 });
@@ -277,7 +314,7 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
 }
 
 /** Rooms that can be left out with a warning when a floor is full: the extras, not the rooms a home needs. */
-const SOFT = /^(Utility|Store|Study|Drawing room)$/;
+const SOFT = /^(Utility|Store|Study|Drawing room|Home gym)$/;
 /** Which cell to give up first when a stack overflows: the last optional one, else the last one. */
 function dropIndex(cells: Cell[]) {
   for (let i = cells.length - 1; i >= 0; i--) if (SOFT.test(cells[i].name)) return i;
@@ -469,6 +506,10 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   if (brief.bedrooms < 1 || brief.bedrooms > maxB) errors.push(`With ${floorLabel(F)}${flats ? " as separate flats" : ""}, bedrooms must be between 1 and ${maxB}${flats ? " per flat" : ""}.`);
   if (brief.bathrooms < 1) errors.push("At least one bathroom is needed.");
   if (errors.length) return { plans: [], report: { ok: false, errors, warnings, checks: [], vastu: [] } };
+  if (customOn(brief)) {
+    if (!brief.custom!.some((f) => f.spaces.includes("kitchen"))) warnings.push("No floor has a kitchen.");
+    if (!brief.custom!.some((f) => f.spaces.includes("living") || f.spaces.includes("hall") || f.spaces.includes("lounge"))) warnings.push("No floor has a living room, lounge or hall.");
+  }
 
   // lay out every floor with the same method, so the stair core sits at the same place on each floor
   const levels = Array.from({ length: F }, (_, i) => i);
@@ -697,10 +738,43 @@ export function briefFromText(text: string, base: HomeBrief = DEFAULT_BRIEF): { 
 }
 
 /** What goes on each floor for a brief, before anything is laid out: shown under the New design form. */
+/** What goes on each floor (the client's own split, or the automatic one) in the shape the client edits. */
+export function floorSpecs(input: HomeBrief): FloorSpec[] {
+  const b: HomeBrief = { ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount };
+  if (customOn(b)) return b.custom!.map((f) => ({ ...f, spaces: [...f.spaces] }));
+  const alloc = allocate(b, []);
+  return alloc.map((a, li) => {
+    const sp: SpaceKey[] = [];
+    if (li === 0) {
+      sp.push("living"); if (b.drawingRoom) sp.push("drawing"); sp.push("kitchen");
+      if (b.dining) sp.push("dining"); if (b.puja) sp.push("puja"); if (b.utility) sp.push("utility"); if (b.store) sp.push("store");
+      if (b.study && b.floors === 1) sp.push("study");
+      if (b.parking !== "none") sp.push("parking"); if (b.sitout) sp.push("sitout"); if (b.garden) sp.push("garden");
+    } else {
+      sp.push(a.hall === "hall" ? "hall" : "lounge");
+      if (b.study && li === 1) sp.push("study");
+    }
+    return { beds: a.beds.length, baths: a.baths, spaces: sp };
+  });
+}
+
 export function floorSummary(input: HomeBrief): { level: string; text: string }[] {
   const b: HomeBrief = { ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount };
-  const alloc = allocate(b, []);
   const flats = b.floorUse === "flats" && b.floors > 1;
+  if (!flats) {
+    return floorSpecs(b).map((f, li) => {
+      const parts: string[] = [];
+      const names = SPACE_ORDER.filter((k) => f.spaces.includes(k) && !GROUND_ONLY.includes(k)).map((k) => SPACE_LABEL[k]);
+      if (names.length) parts.push(names.join(", "));
+      if (f.beds) parts.push(`${f.beds} bed${f.beds > 1 ? "s" : ""}`);
+      parts.push(`${Math.max(1, f.baths)} bath${f.baths > 1 ? "s" : ""}`);
+      if (li === 0 && f.spaces.includes("parking")) parts.push(b.parking === "bike" ? "bike parking" : b.parking === "two-cars" ? "2 cars" : "car parking");
+      if (li === 0 && f.spaces.includes("sitout")) parts.push("sit-out");
+      if (li === 0 && f.spaces.includes("garden")) parts.push("garden");
+      return { level: li === 0 ? "Ground" : `Floor ${li}`, text: parts.join(" · ") };
+    });
+  }
+  const alloc = allocate(b, []);
   return alloc.map((a, li) => {
     const parts: string[] = [];
     const beds = a.beds.length;

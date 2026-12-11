@@ -1,7 +1,7 @@
 // The client's answers to the New design questions, kept as a requirements brief.
 // toBrief() turns them into what the floor-plan generator understands, and requirementsText()
 // writes everything out as a detailed plain-text document the client can read and download.
-import { DEFAULT_BRIEF, floorLabel, floorSummary, levelName, maxBedrooms, type FloorCount, type FloorUse, type GenReport, type HomeBrief } from "./generator";
+import { DEFAULT_BRIEF, GROUND_ONLY, floorLabel, floorSpecs, floorSummary, levelName, maxBedrooms, type FloorCount, type FloorSpec, type FloorUse, type GenReport, type HomeBrief, type SpaceKey } from "./generator";
 import { STYLES, type StyleId } from "./styles";
 import { formatFtIn, MM_PER_FT } from "./units";
 import { costPlan, formatINR } from "./cost";
@@ -40,6 +40,8 @@ export type Requirements = {
   drawingRoom: boolean; dining: boolean; mandir: boolean; garden: boolean; sitout: boolean;
   utility: boolean; store: boolean; study: boolean;
   customSpaces: string[];
+  /** What goes on each floor, set by the client (one home only). null = planned automatically. */
+  floorPlan: FloorSpec[] | null;
   parking: Parking; ev: boolean;
   kitchen: KitchenType;
   kitchenExtras: string[];
@@ -124,7 +126,7 @@ export const DEFAULT_REQUIREMENTS: Requirements = {
   needs: { elderly: false, childSafety: false, wheelchair: false, wfh: false },
   bedrooms: 3, bathrooms: 3, attachedMaster: true, bedroomExtras: [],
   livingType: "family",
-  drawingRoom: false, dining: true, mandir: true, garden: false, sitout: true, utility: true, store: false, study: false, customSpaces: [],
+  drawingRoom: false, dining: true, mandir: true, garden: false, sitout: true, utility: true, store: false, study: false, customSpaces: [], floorPlan: null,
   parking: "car", ev: false, kitchen: "closed", kitchenExtras: ["Chimney and hob"],
   mandirKind: "dedicated", mandirPrefs: { lowFloor: true, nothingAbove: false, nearGarden: false },
   style: "warm-earthy", facade: "Contemporary with louvers", flooring: "Vitrified tiles",
@@ -187,9 +189,12 @@ export function daylight(r: Pick<Requirements, "facing" | "left" | "right" | "re
 }
 
 /** What the floor-plan generator needs from the answers. */
+export const customFloors = (r: Requirements) => !!r.floorPlan && r.floorPlan.length === r.floors && !(r.floors > 1 && r.floorUse === "flats");
+
 export function toBrief(r: Requirements): HomeBrief {
   const multi = r.floors > 1;
   const h = household(r);
+  const custom = customFloors(r) ? r.floorPlan! : undefined;
   return {
     ...DEFAULT_BRIEF,
     name: r.name.trim() || undefined,
@@ -207,7 +212,44 @@ export function toBrief(r: Requirements): HomeBrief {
     vastu: r.vastu !== "none",
     style: r.style,
     ...setbacks(r),
+    ...(custom ? { custom, bedrooms: custom.reduce((t, f) => t + f.beds, 0), bathrooms: custom.reduce((t, f) => t + Math.max(1, f.baths), 0) } : {}),
   };
+}
+
+// ------------------------------------------------------------------ the client's own split of spaces over the floors
+
+/** Start editing floors from what would be planned automatically. */
+export const startFloorPlan = (r: Requirements): FloorSpec[] => floorSpecs({ ...toBrief(r), custom: undefined });
+
+/** Keep the answers that the whole house reads (bedrooms, dining, parking …) in step with the floors. */
+export function syncFloorPlan(r: Requirements): Requirements {
+  if (!r.floorPlan) return r;
+  let plan = r.floorPlan.slice(0, r.floors).map((f, li) => ({ ...f, spaces: li === 0 ? f.spaces : f.spaces.filter((k) => !GROUND_ONLY.includes(k)) }));
+  while (plan.length < r.floors) plan = [...plan, { beds: 1, baths: 1, spaces: ["lounge"] }];
+  const any = (k: SpaceKey) => plan.some((f) => f.spaces.includes(k));
+  const g = plan[0].spaces;
+  return {
+    ...r, floorPlan: plan,
+    bedrooms: Math.max(1, plan.reduce((t, f) => t + f.beds, 0)), bathrooms: plan.reduce((t, f) => t + Math.max(1, f.baths), 0),
+    dining: any("dining"), drawingRoom: any("drawing"), mandir: any("puja"), study: any("study"), utility: any("utility"), store: any("store"),
+    sitout: g.includes("sitout"), garden: g.includes("garden"), parking: g.includes("parking") ? (r.parking === "none" ? "car" : r.parking) : "none",
+  };
+}
+
+/** Turn a space on (it goes on the floor where it usually sits) or off (off every floor). */
+export function toggleSpace(plan: FloorSpec[], k: SpaceKey, on: boolean): FloorSpec[] {
+  if (!on) return plan.map((f) => ({ ...f, spaces: f.spaces.filter((x) => x !== k) }));
+  if (plan.some((f) => f.spaces.includes(k))) return plan;
+  const li = k === "study" && plan.length > 1 ? 1 : 0;
+  return plan.map((f, i) => (i === li ? { ...f, spaces: [...f.spaces, k] } : f));
+}
+
+/** Add a bedroom to the floor with the fewest (above the ground when there is one), or take one from the floor with the most. */
+export function changeBeds(plan: FloorSpec[], delta: 1 | -1): FloorSpec[] {
+  const idx = plan.map((_, i) => i).filter((i) => plan.length === 1 || i > 0 || delta < 0);
+  const pick = delta > 0 ? idx.reduce((a, b) => (plan[b].beds < plan[a].beds ? b : a)) : idx.reduce((a, b) => (plan[b].beds >= plan[a].beds ? b : a));
+  if (delta < 0 && plan[pick].beds === 0) return plan;
+  return plan.map((f, i) => (i === pick ? { ...f, beds: f.beds + delta } : f));
 }
 
 /** Answers filled from a brief that was said or typed, so the client can check them. */
@@ -225,7 +267,7 @@ export function fromBrief(b: HomeBrief, base: Requirements = DEFAULT_REQUIREMENT
     members: members.length ? members : base.members,
     bedrooms: b.bedrooms, bathrooms: b.bathrooms, attachedMaster: b.attachedMaster,
     kitchen: b.kitchen, dining: b.dining, drawingRoom: b.drawingRoom, mandir: b.puja, study: b.study, utility: b.utility, store: b.store,
-    parking: b.parking, sitout: b.sitout, garden: b.garden,
+    parking: b.parking, sitout: b.sitout, garden: b.garden, floorPlan: null,
     needs: { ...base.needs, wheelchair: b.wheelchair, wfh: b.study, elderly: base.needs.elderly || b.elderly > 0 },
     vastu: b.vastu ? (base.vastu === "none" ? "balanced" : base.vastu) : "none",
     style: b.style,
@@ -316,6 +358,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
         ["Floors", `${floorLabel(r.floors)} (${plural(r.floors, "floor")})`],
         ...(multi ? [["How floors are used", flats ? "A separate flat on each floor" : "One family home over all floors"] as [string, string]] : []),
         ...(flats ? [["Ground floor", r.stilt ? "Stilt parking, flats start on the first floor" : "A flat"] as [string, string]] : []),
+        ...(customFloors(r) && multi ? [["Rooms on each floor", "Chosen floor by floor by the client"] as [string, string]] : []),
         ...(multi ? [["Staircase", "At the same place on every floor"] as [string, string], ["Lift", r.lift ? "Yes, beside the stair, stopping at every floor" : "No"] as [string, string]] : []),
       ],
       groups: [{ title: "What goes on each floor", rows: floorSummary(toBrief(r)).map((f) => [f.level, f.text] as [string, string]) }],

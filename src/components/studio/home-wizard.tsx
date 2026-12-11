@@ -11,18 +11,18 @@
 // both rebuilt with this project's tokens. Picture cards and switches are credited in wizard-controls.
 import * as React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Check, ChevronLeft, Download, Lightbulb, Minus, Pencil, Plus, Sun, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, Download, RotateCcw, Lightbulb, Minus, Pencil, Plus, Sun, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Logo } from "@/components/logo";
 import { OptionCard, Pills, Counter, Chips, Check2, Switch, PictureCard } from "@/components/studio/wizard-controls";
 import { RoomArt, Avatar, type ArtKind } from "@/components/studio/wizard-art";
 import { PlotMap, Building, cycleNeighbour } from "@/components/studio/wizard-plot";
-import { generateHome, floorLabel, floorSummary, maxBedrooms, maxBathrooms, MAX_FLOORS, type GenReport, type FloorCount } from "@/lib/generator";
+import { generateHome, floorLabel, floorSummary, floorSpecs, levelName, maxBedrooms, maxBathrooms, MAX_FLOORS, type GenReport, type FloorCount, type FloorSpec, type SpaceKey } from "@/lib/generator";
 import {
   CREATING, KITCHEN, LIVING, VASTU, PREFS, PRIORITIES, INCLUDE, TIMELINES, HOW, SPACE_NAMES, CONNECTION_IDEAS, MEMBER_KINDS,
   BEDROOM_EXTRAS, KITCHEN_EXTRAS, FACADES, FLOORING, lakhs, household, suggestedBedrooms, daylight, newMember, studioEstimate,
-  toBrief, requirementsDoc, requirementsText, requirementsFileName, downloadText,
+  toBrief, customFloors, startFloorPlan, syncFloorPlan, toggleSpace, changeBeds, requirementsDoc, requirementsText, requirementsFileName, downloadText,
   type Requirements, type Creating, type KitchenType, type VastuLevel, type Neighbour, type Rear, type Connection, type LivingType, type MemberKind, type Generated,
 } from "@/lib/requirements";
 import { formatINR } from "@/lib/cost";
@@ -145,7 +145,7 @@ function clampReq(next: Requirements): Requirements {
   next.bedrooms = Math.min(next.bedrooms, maxBedrooms(next.floors, next.floorUse));
   next.bathrooms = Math.min(next.bathrooms, maxBathrooms(next.floors, next.floorUse));
   if (next.floors === 1) { next.lift = false; next.stilt = false; }
-  return next;
+  return syncFloorPlan(next);
 }
 
 const Label = ({ children }: { children: React.ReactNode }) => <p className="mb-2 mt-5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground first:mt-0">{children}</p>;
@@ -229,9 +229,11 @@ function StepBody({ id, ...p }: { id: StepId } & BodyProps) {
             <Switch testId="lift" label="A lift beside the stair" hint={r.floors >= 4 ? "Worth it from G + 3" : undefined} checked={r.lift} onChange={(v) => set("lift", v)} />
           </>}
           <Label>What goes on each floor</Label>
-          <div className="space-y-1.5" data-testid="floor-summary">
-            {summary.map((f) => <p key={f.level} className="rounded-lg border border-border bg-background/50 px-3 py-2 text-xs"><b className="mr-1.5 font-medium">{f.level}</b><span className="text-muted-foreground">{f.text}</span></p>)}
-          </div>
+          {flats
+            ? <div className="space-y-1.5" data-testid="floor-summary">
+                {summary.map((f) => <p key={f.level} className="rounded-lg border border-border bg-background/50 px-3 py-2 text-xs"><b className="mr-1.5 font-medium">{f.level}</b><span className="text-muted-foreground">{f.text}</span></p>)}
+              </div>
+            : <FloorEditor {...p} />}
         </div>
       );
     }
@@ -407,14 +409,100 @@ function Understood({ req: r, goTo }: BodyProps) {
   );
 }
 
+// ------------------------------------------------------------------ what goes on each floor
+// Picture grid per floor, after the "Select the spaces you need" layout the client sent.
+// Accordion rows: https://21st.dev/@shadcn/components/accordion
+type SpaceCard = { k: SpaceKey; art: ArtKind; title: string; sub?: string };
+const GROUND_CARDS: SpaceCard[] = [
+  { k: "living", art: "living", title: "Living" }, { k: "drawing", art: "drawing", title: "Drawing", sub: "Formal, for guests" },
+  { k: "kitchen", art: "kitchen-open", title: "Kitchen" }, { k: "dining", art: "dining", title: "Dining" },
+  { k: "puja", art: "mandir", title: "Mandir" }, { k: "parking", art: "parking", title: "Parking" },
+  { k: "sitout", art: "sitout", title: "Sit-out", sub: "At the entrance" }, { k: "garden", art: "garden", title: "Garden" },
+  { k: "utility", art: "utility", title: "Utility", sub: "Washing and drying" }, { k: "study", art: "study", title: "Study" },
+  { k: "lounge", art: "lounge", title: "Family lounge" }, { k: "store", art: "store", title: "Store" }, { k: "gym", art: "gym", title: "Home gym" },
+];
+const UPPER_CARDS: SpaceCard[] = [
+  { k: "lounge", art: "lounge", title: "Family lounge" }, { k: "hall", art: "living-double", title: "Hall", sub: "Large, for gatherings" },
+  { k: "living", art: "living", title: "Living" }, { k: "drawing", art: "drawing", title: "Drawing" },
+  { k: "kitchen", art: "kitchen-closed", title: "Kitchen", sub: "A second kitchen" }, { k: "dining", art: "dining", title: "Dining" },
+  { k: "puja", art: "mandir", title: "Mandir" }, { k: "study", art: "study", title: "Study" }, { k: "gym", art: "gym", title: "Home gym" },
+  { k: "utility", art: "utility", title: "Utility" }, { k: "store", art: "store", title: "Store" },
+];
+const MAX_PER_FLOOR = 4;
+
+function CountCard({ art, title, sub, value, min, max, onChange, testId }: { art: ArtKind; title: string; sub?: string; value: number; min: number; max: number; onChange: (v: number) => void; testId: string }) {
+  return (
+    <PictureCard testId={testId} picture={<RoomArt kind={art} />} title={`${title} (${value})`} sub={sub} selected={value > 0} onClick={() => undefined}>
+      <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-black/55 p-0.5">
+        <button type="button" aria-label={`Fewer ${title.toLowerCase()}`} disabled={value <= min} onClick={() => onChange(value - 1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid={`${testId}-minus`}><Minus className="size-3" /></button>
+        <span className="text-[11px] tabular-nums text-white" data-testid={`${testId}-count`}>{value}</span>
+        <button type="button" aria-label={`More ${title.toLowerCase()}`} disabled={value >= max} onClick={() => onChange(value + 1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid={`${testId}-plus`}><Plus className="size-3" /></button>
+      </span>
+    </PictureCard>
+  );
+}
+
+function FloorEditor({ req: r, set, gen }: BodyProps) {
+  const [open, setOpen] = React.useState<number | null>(null);
+  const specs = r.floorPlan ?? floorSpecs(toBrief(r));
+  const summary = floorSummary(toBrief(r));
+  const edit = (li: number, fn: (f: FloorSpec) => FloorSpec) => set("floorPlan", (r.floorPlan ?? startFloorPlan(r)).map((f, i) => (i === li ? fn(f) : f)));
+  const flip = (li: number, k: SpaceKey) => edit(li, (f) => ({ ...f, spaces: f.spaces.includes(k) ? f.spaces.filter((x) => x !== k) : [...f.spaces, k] }));
+  const fits = gen.plans.length > 0 && gen.report.ok;
+  const warn = gen.report.warnings.find((w) => /No floor has/.test(w));
+  return (
+    <div data-testid="floor-editor">
+      <div className="space-y-1.5" data-testid="floor-summary">
+        {specs.map((f, li) => {
+          const on = open === li;
+          const cards = li === 0 ? GROUND_CARDS : UPPER_CARDS;
+          return (
+            <div key={li} className={cn("overflow-hidden rounded-lg border bg-background/50", on ? "border-primary/60" : "border-border")} data-testid={`floor-row-${li}`}>
+              <button type="button" onClick={() => setOpen(on ? null : li)} aria-expanded={on} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs" data-testid={`floor-toggle-${li}`}>
+                <b className="shrink-0 font-medium">{summary[li]?.level ?? levelName(li)}</b>
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">{summary[li]?.text}</span>
+                <span className="shrink-0 text-[11px] text-primary">{on ? "Done" : "Change"}</span>
+                <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", on && "rotate-180")} />
+              </button>
+              {on && (
+                <div className="border-t border-border p-2.5" data-testid={`floor-grid-${li}`}>
+                  <p className="mb-2 text-[11px] text-muted-foreground">Select the spaces you need on this floor.</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <CountCard testId={`floor-${li}-beds`} art="bedroom" title="Bedrooms" value={f.beds} min={0} max={MAX_PER_FLOOR} onChange={(v) => edit(li, (x) => ({ ...x, beds: v }))} />
+                    <CountCard testId={`floor-${li}-baths`} art="bath" title="Bathrooms" sub="Attached or common" value={Math.max(1, f.baths)} min={1} max={MAX_PER_FLOOR + 1} onChange={(v) => edit(li, (x) => ({ ...x, baths: v }))} />
+                    {cards.map((c) => (
+                      <PictureCard key={c.k} testId={`floor-${li}-${c.k}`} picture={<RoomArt kind={c.art} />} title={c.title} sub={c.sub} selected={f.spaces.includes(c.k)} onClick={() => flip(li, c.k)} />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+        <span className={cn(fits && !warn ? "text-emerald-300" : "text-amber-200")} data-testid="floor-fit">
+          {!fits ? `This is more than the plot holds: ${gen.report.errors[0] ?? "try fewer rooms on a floor"}` : warn ?? "✓ Everything fits."}
+        </span>
+        {r.floorPlan && <button type="button" onClick={() => set("floorPlan", null)} className="flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground" data-testid="floor-reset"><RotateCcw className="size-3" />Reset to suggested</button>}
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ spaces
 function Spaces({ req: r, set, setReq, gen }: BodyProps) {
   const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
   const [custom, setCustom] = React.useState("");
   const [addOpen, setAddOpen] = React.useState(false);
   type Item = { key: string; art: ArtKind; title: string; sub?: string; on: boolean; fixed?: boolean; toggle?: () => void };
-  const flip = (k: "drawingRoom" | "dining" | "mandir" | "garden" | "sitout" | "utility" | "store") => () => set(k, !r[k]);
+  const byFloor = customFloors(r);
+  const KEY: Record<string, SpaceKey> = { drawingRoom: "drawing", dining: "dining", mandir: "puja", garden: "garden", sitout: "sitout", utility: "utility", store: "store", study: "study", parking: "parking" };
+  // When the rooms were chosen floor by floor, a toggle here adds the space to its usual floor or takes it off every floor.
+  const viaPlan = (k: string, on: boolean) => set("floorPlan", toggleSpace(r.floorPlan!, KEY[k], on));
+  const flip = (k: "drawingRoom" | "dining" | "mandir" | "garden" | "sitout" | "utility" | "store") => () => (byFloor ? viaPlan(k, !r[k]) : set(k, !r[k]));
   const studyOn = r.study || r.needs.wfh;
+  const beds = (d: 1 | -1) => (byFloor ? set("floorPlan", changeBeds(r.floorPlan!, d)) : set("bedrooms", r.bedrooms + d));
   const items: Item[] = [
     { key: "living", art: "living", title: "Living", sub: "Always included", on: true, fixed: true },
     { key: "kitchen", art: "kitchen-open", title: "Kitchen", sub: "Always included", on: true, fixed: true },
@@ -423,9 +511,9 @@ function Spaces({ req: r, set, setReq, gen }: BodyProps) {
     { key: "mandir", art: "mandir", title: "Mandir", on: r.mandir, toggle: flip("mandir") },
     { key: "garden", art: "garden", title: "Garden", on: r.garden, toggle: flip("garden") },
     { key: "sitout", art: "sitout", title: "Sit-out", sub: "Covered seat at the entrance", on: r.sitout, toggle: flip("sitout") },
-    { key: "parking", art: "parking", title: "Parking", sub: r.parking === "none" ? undefined : ({ bike: "Two-wheelers", car: "One car", "two-cars": "Two cars", none: "" } as const)[r.parking], on: r.parking !== "none", toggle: () => set("parking", r.parking === "none" ? "car" : "none") },
+    { key: "parking", art: "parking", title: "Parking", sub: r.parking === "none" ? undefined : ({ bike: "Two-wheelers", car: "One car", "two-cars": "Two cars", none: "" } as const)[r.parking], on: r.parking !== "none", toggle: () => (byFloor ? viaPlan("parking", r.parking === "none") : set("parking", r.parking === "none" ? "car" : "none")) },
     { key: "utility", art: "utility", title: "Utility", sub: "Washing and drying", on: r.utility, toggle: flip("utility") },
-    { key: "study", art: "study", title: "Study", sub: r.needs.wfh ? "For working from home" : undefined, on: studyOn, toggle: () => setReq((x) => ({ ...x, study: !studyOn, needs: studyOn ? { ...x.needs, wfh: false } : x.needs })) },
+    { key: "study", art: "study", title: "Study", sub: r.needs.wfh ? "For working from home" : undefined, on: studyOn, toggle: () => setReq((x) => clampReq({ ...x, study: !studyOn, needs: studyOn ? { ...x.needs, wfh: false } : x.needs, floorPlan: byFloor && x.floorPlan ? toggleSpace(x.floorPlan, "study", !studyOn) : x.floorPlan })) },
     { key: "store", art: "store", title: "Store", on: r.store, toggle: flip("store") },
     ...(multi ? [{ key: "lift", art: "lift" as ArtKind, title: "Lift", sub: "Beside the stair", on: r.lift, toggle: () => set("lift", !r.lift) }] : []),
   ];
@@ -435,12 +523,13 @@ function Spaces({ req: r, set, setReq, gen }: BodyProps) {
       <div className={cn("mb-3 rounded-lg px-3 py-2 text-xs", fits ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-200")} data-testid="fit-badge" data-fits={fits}>
         {fits ? `✓ Everything fits on your ${Math.round(r.plotW / MM_PER_FT)} × ${Math.round(r.plotD / MM_PER_FT)} ft plot over ${floorLabel(r.floors)}.` : `This is more than the plot holds: ${gen.report.errors[0] ?? "try fewer rooms or another floor"}`}
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      {byFloor && <Tip testId="spaces-by-floor">You chose the rooms floor by floor. A change here goes on the floor where that space usually sits, and you can move it on the Floors step.</Tip>}
+      <div className={cn("grid grid-cols-3 gap-2", byFloor && "mt-3")}>
         <PictureCard testId="space-bedrooms" picture={<RoomArt kind="bedroom" />} title={`Bedrooms (${r.bedrooms})`} sub={flats ? "Per flat" : `${r.bathrooms} bathrooms`} selected onClick={() => undefined}>
           <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-black/55 p-0.5">
-            <button type="button" aria-label="Fewer bedrooms" disabled={r.bedrooms <= 1} onClick={() => set("bedrooms", r.bedrooms - 1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid="beds-minus"><Minus className="size-3" /></button>
+            <button type="button" aria-label="Fewer bedrooms" disabled={r.bedrooms <= 1} onClick={() => beds(-1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid="beds-minus"><Minus className="size-3" /></button>
             <span className="text-[11px] tabular-nums text-white" data-testid="count-bedrooms">{r.bedrooms}</span>
-            <button type="button" aria-label="More bedrooms" disabled={r.bedrooms >= maxBedrooms(r.floors, r.floorUse)} onClick={() => set("bedrooms", r.bedrooms + 1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid="beds-plus"><Plus className="size-3" /></button>
+            <button type="button" aria-label="More bedrooms" disabled={r.bedrooms >= maxBedrooms(r.floors, r.floorUse)} onClick={() => beds(1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid="beds-plus"><Plus className="size-3" /></button>
           </span>
         </PictureCard>
         {items.map((it) => (
