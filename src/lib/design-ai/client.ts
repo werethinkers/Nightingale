@@ -3,7 +3,8 @@
 // back for a targeted repair, at most twice. Each call's tokens and cost go into the ledger.
 import { supabase } from "../supabase";
 import type { Plan } from "../plan";
-import { generateHome, hasBasement, reportFor, roomProgramme, type GenReport, type HomeBrief } from "../generator";
+import { DEFAULT_BRIEF, furnishOptsOf, generateHome, hasBasement, reportFor, roomProgramme, type GenReport, type HomeBrief } from "../generator";
+import { furnishPlan } from "../furnish";
 import { DEFAULT_MODEL, SCHEMA_VERSION, type Task } from "./contract";
 import type { Conflict, Recommendation, ElevationResult, Envelope, InteriorResult, LayoutResult, PaletteItem, PlanningResult, RepairResult, ObjectItem } from "./contract";
 import { buildFromGrid, gridProblems } from "./grid";
@@ -181,6 +182,10 @@ export async function designInteriors(levels: Plan[], opts: { style?: string; ci
       failed = next;
     }
     applied.log.failed = failed;
+    // whatever it still left out — an empty dressing room, a kitchen with no fridge — is filled in here,
+    // so no room in a finished design is bare
+    const topped = furnishPlan(plan, furnishOptsOf({ ...DEFAULT_BRIEF, ...(opts.brief ?? {}) } as HomeBrief));
+    if (topped) applied.log.toppedUp = topped;
     out[li] = plan;
     floors.push({ level: li, name: plan.name, log: applied.log, repairs, errors: res.errors });
   }

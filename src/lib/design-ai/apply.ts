@@ -218,7 +218,7 @@ function pickProduct(cat: string, size?: string) {
   return priced[Math.floor(priced.length / 2)] ?? list[0];
 }
 
-export type InteriorLog = PlaceLog & { matches: Match[]; surfaces: number; lights: number; products: number };
+export type InteriorLog = PlaceLog & { matches: Match[]; surfaces: number; lights: number; products: number; toppedUp?: number };
 
 /** Apply an interior answer to one floor. Furniture and lights in the rooms it covers are replaced; cars stay. */
 export function applyInterior(plan0: Plan, r: InteriorResult): { plan: Plan; log: InteriorLog } {

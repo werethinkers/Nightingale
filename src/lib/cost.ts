@@ -52,6 +52,8 @@ export function costPlan(plan: Plan, opts: { marginRate?: number } = {}): CostSu
   const mid = (r: [number, number]) => (r[0] + r[1]) / 2;
 
   for (const r of plan.rooms) {
+    // open ground inside the setbacks is not built: it gets no finishes and no cost
+    if (r.site) continue;
     const area = roomAreaSqm(r);
     const f = floorMat(plan, r);
     if (f.pricePerSqm[1] > 0) {

@@ -391,6 +391,9 @@ function baseBrief(r: Requirements): HomeBrief {
     parkingAt: r.parking === "car" || r.parking === "two-cars" ? r.parkingAt : "ground",
     frontSetback: r.setbackMm.front ?? undefined,
     diningSeats: r.diningSeats ?? undefined,
+    // what the rooms are used for, so they are furnished for this family and not to a default
+    bedSize: r.bedSize ?? undefined, drawingSeats: r.drawingSeats ?? undefined, loungeSeats: r.loungeSeats ?? undefined,
+    kitchenExtras: r.kitchenExtras?.length ? r.kitchenExtras : undefined, gymUse: r.gymUse?.length ? r.gymUse : undefined,
     adults: Math.max(1, h.adults), kids: h.children, elderly: h.elders,
     elderlyGround: h.elders > 0 && multi && r.members.some((m) => (m.kind === "elders" || m.kind === "grandparent") && m.groundFloor),
     wheelchair: r.needs.wheelchair,

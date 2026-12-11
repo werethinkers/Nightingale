@@ -2,11 +2,11 @@
 // Rooms are produced by guillotine slicing of the plot, so they tile it by construction.
 // Every size is checked against NBC 2016 minimums; Vastu and accessibility are scored and reported.
 import {
-  type Plan, type Opening, type Room, type RoomKind, type Side, type Furniture, uid, clamp, addOpening, placeFurniture, isOutdoor, isWet,
+  type Plan, type Opening, type Room, type RoomKind, type Side, uid, clamp, addOpening, isOutdoor, isWet,
   neighbours, MIN_ROOM, findGaps, findOverlaps, roomAreaSqm, formatLen, openingGeom,
 } from "./plan";
 import { applyStyle, type StyleId } from "./styles";
-import type { FurnitureKind } from "./furniture";
+import { furnishPlan, type FurnishOpts } from "./furnish";
 
 export type FloorCount = 1 | 2 | 3 | 4 | 5;
 /** How the floors are used: one family home spread over the floors, or a separate flat on each floor. */
@@ -51,6 +51,12 @@ export type HomeBrief = {
   frontSetback?: number;
   /** Seats the client wants at the dining table; sizes the dining room. */
   diningSeats?: number;
+  /** What the client said about how the rooms are used, which decides what goes into them. */
+  bedSize?: "queen" | "king" | "mixed";
+  drawingSeats?: number;
+  loungeSeats?: number;
+  kitchenExtras?: string[];
+  gymUse?: string[];
   name?: string;
   /** One home only: what goes on each floor, ground first, set by the client. Without it the floors are planned automatically. */
   custom?: FloorSpec[];
@@ -281,7 +287,7 @@ type Cell = {
   /** Two rooms side by side across the side (the first by the passage, the second opening into it), e.g. dining and kitchen. */
   row?: Cell[];
 };
-type LRect = { name: string; kind: RoomKind; x: number; y: number; w: number; h: number };
+type LRect = { name: string; kind: RoomKind; x: number; y: number; w: number; h: number; site?: boolean };
 
 const r10 = (v: number) => Math.round(v / 10) * 10;
 const up10 = (v: number) => Math.ceil(v / 10) * 10;
@@ -316,13 +322,13 @@ function columns(W: number, weights: number[], mins: number[]): number[] | null 
 const BIG_PARK = /^(Stilt|Basement) parking/;
 const ABS: Record<string, number> = { bedroom: 22, living: 40, dining: 24, kitchen: 16, drawing: 30, study: 16, gym: 30, other: 40 };
 const absArea = (c: Cell) => (c.group ? c.group.reduce((t, g) => t + (g.kind === "bedroom" ? ABS.bedroom : g.area * 1.3), 0) : ABS[c.kind] ?? Infinity);
-function band(x0: number, y0: number, W: number, D: number, cells: Cell[], dropped: string[]): LRect[] {
+function band(x0: number, y0: number, W: number, D: number, cells: Cell[], dropped: string[], spareName: { name: string; kind: RoomKind } = { name: "Front garden", kind: "garden" }): LRect[] {
   if (!cells.length) return [];
   const widths = columns(W, cells.map((c) => c.area), cells.map((c) => c.minW));
   if (!widths) {
     // drop the lowest-priority cell (last) and retry; the caller reports it as an error
     dropped.push(cells.at(-1)!.name);
-    return band(x0, y0, W, D, cells.slice(0, -1), dropped);
+    return band(x0, y0, W, D, cells.slice(0, -1), dropped, spareName);
   }
   // rooms don't balloon along a long band: toilets and stores to 1.3× their usual width, rooms to 1.8×; the rest stays open
   const OUT = ["garden", "sitout", "porch", "balcony"];
@@ -339,7 +345,7 @@ function band(x0: number, y0: number, W: number, D: number, cells: Cell[], dropp
     });
     const gi = cells.findIndex((c) => c.kind === "garden");
     if (spare > 0 && gi >= 0) widths[gi] += spare;
-    else if (spare >= 1500) { cells = [...cells, outdoor ? { name: "Front garden", kind: "garden", area: spare * D / 1e6, minW: 0, minD: 0 } : { name: "Open space", kind: "other", area: spare * D / 1e6, minW: 0, minD: 0 }]; widths.push(spare); }
+    else if (spare >= 1500) { cells = [...cells, outdoor ? { name: "Front garden", kind: "garden", area: spare * D / 1e6, minW: 0, minD: 0 } : { name: spareName.name, kind: spareName.kind, area: spare * D / 1e6, minW: 0, minD: 0 }]; widths.push(spare); }
     else if (spare > 0) {
       const to = cells.map((c, i) => (!svc(c) ? i : -1)).filter((i) => i >= 0);
       const t2 = to.length ? to : cells.map((_, i) => i);
@@ -491,8 +497,11 @@ function coreRects(x: number, y: number, w: number, lift: boolean, mode: "stacke
     return { rects: [{ name: "Lift", kind: "other", x, y, w: LIFT, h: len }, { name: "Staircase", kind: "stair", x: x + LIFT, y, w: w - LIFT, h: len }], len };
   }
   const sl = stairLength(w), len = sl + LIFT;
-  const row: LRect[] = w - LIFT >= 1200
-    ? [{ name: "Lift", kind: "other", x, y, w: LIFT, h: LIFT }, { name: "Linen store", kind: "store", x: x + LIFT, y, w: w - LIFT, h: LIFT }]
+  const beside = w - LIFT;
+  const row: LRect[] = beside >= 1200
+    ? [{ name: "Lift", kind: "other", x, y, w: LIFT, h: LIFT },
+       // a cupboard's worth is a linen store; anything bigger is a store room the family can walk into
+       { name: (beside * LIFT) / 1e6 > 2.5 ? "Store" : "Linen store", kind: "store" as RoomKind, x: x + LIFT, y, w: beside, h: LIFT }]
     : [{ name: "Lift", kind: "other", x, y, w, h: LIFT }];
   return { rects: [...row, { name: "Staircase", kind: "stair", x, y: y + LIFT, w, h: sl }], len };
 }
@@ -636,7 +645,7 @@ function programmeBase(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   const common = bathsHere - used;
   for (let i = 0; i < common; i++) priv.push({ name: common > 1 ? `Common Toilet ${i + 1}` : bedsHere ? "Common Toilet" : "Toilet", kind: "toilet", area: 3, minW: 1500, minD: 1500 });
   // nothing chosen for this floor: leave it as one open space to fit out later
-  if (spec && !pub.length && !priv.length) pub.push({ name: "Open hall", kind: "other", area: 18, minW: 3000, minD: 3000 });
+  if (spec && !pub.length && !priv.length) pub.push({ name: "Multipurpose hall", kind: "living", area: 18, minW: 3000, minD: 3000 });
   if (spec?.compact) return { front, pub: pub.map(smaller), priv: priv.map(smaller) };
   return { front, pub, priv };
 }
@@ -766,7 +775,7 @@ function emit(c: Cell, x: number, y: number, w: number, h: number, wingAtX: bool
   if (isFinite(cap) && (w * h) / 1e6 > cap * 1.25) {
     const wr = r10(Math.max((cap * 1e6) / h, c.group ? 4800 : Math.max(c.minW, 3000)));
     if (w - wr >= 1500) {
-      const open: LRect = { name: "Open court", kind: "balcony", x: wingAtX ? x : x + wr, y, w: w - wr, h };
+      const open: LRect = { name: "Courtyard", kind: "balcony", x: wingAtX ? x : x + wr, y, w: w - wr, h };
       return [...emit(c, wingAtX ? x + w - wr : x, y, wr, h, wingAtX, T), open];
     }
   }
@@ -823,13 +832,14 @@ function dropIndex(cells: Cell[]) {
   return best;
 }
 
+/** The setback strips. They are open ground, not rooms: no finishes, no furniture, no cost. */
 const sideOpen = (b: HomeBrief, li: number, Ll: number, Wl: number): LRect[] => {
   const out: LRect[] = [];
   if (b.sideSetback > 0) {
-    out.push({ name: "Side open space (W)", kind: "garden", x: 0, y: 0, w: b.sideSetback, h: Ll });
-    out.push({ name: "Side open space (E)", kind: "garden", x: Wl - b.sideSetback, y: 0, w: b.sideSetback, h: Ll });
+    out.push({ name: "Side open space (W)", kind: "garden", x: 0, y: 0, w: b.sideSetback, h: Ll, site: true });
+    out.push({ name: "Side open space (E)", kind: "garden", x: Wl - b.sideSetback, y: 0, w: b.sideSetback, h: Ll, site: true });
   }
-  if (b.rearSetback > 0) out.push({ name: li > 0 ? "Rear terrace" : "Rear open space", kind: li > 0 ? "balcony" : "garden", x: b.sideSetback, y: 0, w: Wl - 2 * b.sideSetback, h: b.rearSetback });
+  if (b.rearSetback > 0) out.push({ name: li > 0 ? "Rear terrace" : "Rear open space", kind: li > 0 ? "balcony" : "garden", x: b.sideSetback, y: 0, w: Wl - 2 * b.sideSetback, h: b.rearSetback, site: true });
   return out;
 };
 
@@ -863,7 +873,10 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
   const minLen = (c: Cell, w: number) => cellMin(c, w, T);
   const fits = (cells: Cell[], w: number, len: number) => cells.reduce((t, c) => t + minLen(c, w), 0) <= len || pairUp(cells, w, len, T).reduce((t, c) => t + minLen(c, w), 0) <= len;
   const fill = (cells: Cell[], w: number, len: number) => cells.reduce((t, c) => t + cellWant(c, w, T), 0) / Math.max(1, len);
-  const stack = (cells: Cell[], x: number, w: number, len: number, label: string, wingAtX: boolean): LRect[] => {
+  // what any space left at the end of a stack becomes: a terrace upstairs, a garden on the ground, a store below
+  const spare1: { name: string; kind: RoomKind } = b.basementLevel ? { name: "Basement store", kind: "store" }
+    : li === 0 ? { name: "Garden", kind: "garden" } : { name: "Open terrace", kind: "balcony" };
+  const stack = (cells: Cell[], x: number, w: number, len: number, label: { name: string; kind: RoomKind }, wingAtX: boolean): LRect[] => {
     // front cells at the bottom (high y), then the rest going back
     // give up rooms one at a time from the unpaired list (so a utility paired with the kitchen can still go first)
     const pool = [...cells];
@@ -890,7 +903,8 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
       grow.forEach((i, k) => { const add = k === grow.length - 1 ? take - given : r10(take * room[k] / tot); lens[i] += add; given += add; });
       spare -= take;
     }
-    if (spare >= 1500) { kept.push({ name: label, kind: "other", area: spare * w / 1e6, minW: 0, minD: 0 }); lens.push(spare); spare = 0; }
+    // space left at the end of the stack is a terrace or a garden with a name, never a blank
+    if (spare >= 1500) { kept.push({ name: label.name, kind: label.kind, area: spare * w / 1e6, minW: 0, minD: 0 }); lens.push(spare); spare = 0; }
     else if (spare > 0) {
       const to = grow.length ? grow : kept.map((_, i) => i);
       let given = 0;
@@ -905,7 +919,7 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
     if (w < (b.tight ? 2400 : 3000)) { dropped.push(`a ${formatLen(inner.w)} wide plot (needs at least ${formatLen(3000 + pw)})`); return out; }
     const core = multi ? coreRects(inner.x + pw, top, w, b.lift, "stacked") : { rects: [], len: 0 };
     out.push(...core.rects);
-    out.push(...stack(orderByLinks([...front, ...pub, ...privG], cellLinks(b, [...front, ...pub, ...privG]), front.length), inner.x + pw, w, L - core.len, "Open space", false));
+    out.push(...stack(orderByLinks([...front, ...pub, ...privG], cellLinks(b, [...front, ...pub, ...privG]), front.length), inner.x + pw, w, L - core.len, spare1, false));
     out.push({ name: "Passage", kind: "passage", x: inner.x, y: top, w: pw, h: L });
     return out;
   }
@@ -1000,16 +1014,16 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
     const movable = rightCells.filter((c) => !FRONT.includes(c.kind) && c.kind !== "living");
     const mv = movable.length > 0 && rightCells.filter((c) => !FRONT.includes(c.kind)).length > 1 ? movable.at(-1) : undefined;
     if (mv) { rightCells.splice(rightCells.indexOf(mv), 1); leftCells.push(mv); }
-    else leftCells.push({ name: "Open space", kind: "other", area: 12, minW: 3000, minD: 3000 });
+    else leftCells.push({ ...spare1, area: 12, minW: 3000, minD: 3000 });
   }
-  if (!rightCells.some((c) => !FRONT.includes(c.kind))) rightCells.push({ name: "Open hall", kind: "other", area: 12, minW: 2400, minD: 3000 });
+  if (!rightCells.some((c) => !FRONT.includes(c.kind))) rightCells.push({ name: "Multipurpose hall", kind: "living", area: 12, minW: 2400, minD: 3000 });
   pairServices(leftCells, links, leftW, T); pairServices(rightCells, links, rightW, T);
   const fixedL = leftCells[0] === parking && parking ? 1 : 0, fixedR = rightCells.filter((c) => others.includes(c)).length;
   const links2 = cellLinks(b, [...leftCells, ...rightCells]);
-  out.push(...stack(orderByLinks(leftCells, links2, fixedL), inner.x, leftW, L, "Open space", true));
+  out.push(...stack(orderByLinks(leftCells, links2, fixedL), inner.x, leftW, L, spare1, true));
   out.push({ name: "Passage", kind: "passage", x: inner.x + leftW, y: top, w: corridor, h: L });
   out.push(...core.rects);
-  out.push(...stack(orderByLinks(rightCells, links2, fixedR), rightX, rightW, L - core.len, "Open bay", false));
+  out.push(...stack(orderByLinks(rightCells, links2, fixedR), rightX, rightW, L - core.len, spare1, false));
   if (L * inner.w / 1e6 < [...leftCells, ...rightCells].reduce((t, c) => t + c.area, 0) * 0.9) warn.push("Rooms are sized close to their minimums to fit the plot.");
   if (sc) sc.v = best.score;
   return out;
@@ -1055,7 +1069,7 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
 
   // ---- room programme for this floor (shared with the spine layout) ----
   const pub: Cell[] = prog.pub.filter((c) => c.kind !== "utility").map((c) => c.kind === "kitchen" && prog.pub.some((u) => u.kind === "utility") ? { ...c, area: c.area + 2.4, split: [{ name: "Utility", kind: "utility" as RoomKind, depth: 1500 }] } : c);
-  if (!pub.length) pub.push({ name: "Open hall", kind: "other", area: 12, minW: 2400, minD: 3000 });
+  if (!pub.length) pub.push({ name: "Multipurpose hall", kind: "living", area: 12, minW: 2400, minD: 3000 });
   // living goes last so it sits at the front corner
   pub.sort((a2, b2) => (a2.kind === "living" ? 1 : 0) - (b2.kind === "living" ? 1 : 0));
   const priv: Cell[] = [];
@@ -1107,9 +1121,12 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
   // living stays last (the front corner): order the band with it pinned first, then turn it back round
   const livingLast = pubCellsW.at(-1)?.kind === "living";
   const pubOrdered = orderByLinks([...pubCellsW].reverse(), links, livingLast ? 1 : 0).reverse();
-  const privRects = band(0, 0, along, privD, privOrdered, dropped);
+  // anything left over on a floor is a terrace above, a garden on the ground, never a blank
+  const spare2: { name: string; kind: RoomKind } = b.basementLevel ? { name: "Basement store", kind: "store" }
+    : li === 0 ? { name: "Garden", kind: "garden" } : { name: "Open terrace", kind: "balcony" };
+  const privRects = band(0, 0, along, privD, privOrdered, dropped, spare2);
   // public zone: back at the corridor; living last so it is at the front corner in vertical mode
-  const pubRects = band(0, 0, along, pubDd, pubOrdered, dropped).map((r) => ({ ...r, y: pubDd - r.y - r.h }));
+  const pubRects = band(0, 0, along, pubDd, pubOrdered, dropped, spare2).map((r) => ({ ...r, y: pubDd - r.y - r.h }));
   const place = (r: LRect, off: number): LRect => {
     if (horizontal) return { ...r, x: body.x + r.x, y: body.y + off + r.y };
     // vertical corridor: zone "along" runs front-to-back (y), depth runs across (x)
@@ -1162,7 +1179,7 @@ function generateHomeOnce(input: HomeBrief): { plans: Plan[]; report: GenReport 
     const bb: HomeBrief = fs ? { ...full, plotD: full.plotD - fs } : full;
     const alloc = allocate(bb, warn);
     const cost = (r: { dropped: string[] }[]) => r.reduce((t, x) => t + x.dropped.reduce((u, d) => u + (SOFT.test(d) ? 1 : 10), 0), 0);
-    const strip = (rs: LRect[], li: number): LRect[] => (fs ? [...rs, { name: li === 0 ? "Front setback (open)" : "Front setback (open below)", kind: "garden", x: 0, y: bb.plotD, w: bb.plotW, h: fs }] : rs);
+    const strip = (rs: LRect[], li: number): LRect[] => (fs ? [...rs, { name: li === 0 ? "Front setback (open)" : "Front setback (open below)", kind: "garden" as RoomKind, x: 0, y: bb.plotD, w: bb.plotW, h: fs, site: true }] : rs);
     const one = (fn: typeof layoutSpine, b2: HomeBrief, li: number, sc?: { v: number }) => { const dropped: string[] = [], w: string[] = []; return { local: strip(fn(b2, li, alloc, w, dropped, sc), li), dropped, warn: w }; };
     const run = (fn: typeof layoutSpine) => levels.map((li) => one(fn, bb, li));
     let laid = run(layoutSpine);
@@ -1248,7 +1265,10 @@ function generateHomeOnce(input: HomeBrief): { plans: Plan[]; report: GenReport 
   // the rooms the family linked: the design trades rooms of about the same size until the links meet
   const linkMoves = brief.connections?.length ? meetConnections(laid.map((l) => l.local), brief.connections, !!brief.pujaClear && F > 1 && !flats) : [];
   if (linkMoves.length) warnings.push(`To put the rooms you linked together, the design ${linkMoves.join(", ")}.`);
-  const world = (rs: LRect[], mirror: boolean): Room[] => rs.map((r) => ({ ...toWorld({ ...r, name: r.name.replace(/ \(more\)$/, "") }, brief.plotW, brief.plotD, brief.facing, mirror), id: uid("r"), wallColor: "warm-white", floor: "vitrified-tile" }));
+  const world = (rs: LRect[], mirror: boolean): Room[] => rs.map((r) => ({
+    ...toWorld({ ...r, name: r.name.replace(/ \(more\)$/, "") }, brief.plotW, brief.plotD, brief.facing, mirror),
+    id: uid("r"), wallColor: "warm-white", floor: r.site || r.kind === "garden" ? "grass" : "vitrified-tile",
+  }));
   const variants = [false, true].map((mirror) => {
     const floorsRooms: Room[][] = laid.map((l) => world(l.local, mirror));
     return { mirror, floorsRooms, v: vastuScore(floorsRooms.flat(), W, H) };
@@ -2001,28 +2021,14 @@ export function markEntrance(plan: Plan) {
   return undefined;
 }
 
+/** What the client said about how the rooms are used, in the shape the furnisher reads. */
+export const furnishOptsOf = (b: HomeBrief): FurnishOpts => ({
+  bedSize: b.bedSize, diningSeats: b.diningSeats, drawingSeats: b.drawingSeats, loungeSeats: b.loungeSeats,
+  kitchenExtras: b.kitchenExtras, gymUse: b.gymUse, study: b.study, kids: b.kids, elderly: b.elderly, parking: b.parking,
+});
+
 function furnish(plan: Plan, brief: HomeBrief) {
-  const add = (r: Room, kind: FurnitureKind, extra?: Partial<Furniture>) => {
-    const f = placeFurniture(plan, kind, r);
-    if (f) plan.furniture.push({ ...f, ...extra });
-  };
-  for (const r of plan.rooms) {
-    switch (r.kind) {
-      case "bedroom":
-        add(r, r.name.includes("Kids") ? "single-bed" : "bed"); add(r, "wardrobe"); add(r, "bedside-table");
-        if (!r.name.includes("Kids")) add(r, "bedside-table");
-        if (r.name.includes("Master")) add(r, "armchair");
-        if (r.name.includes("Kids") && brief.study) add(r, "desk");
-        break;
-      case "living": add(r, "sofa"); add(r, "tv-unit"); add(r, "rug", { rug: { patternId: "rug-natural-jute" } }); add(r, "coffee-table"); add(r, "armchair"); add(r, "plant"); break;
-      case "dining": add(r, "dining-table"); break;
-      case "kitchen": add(r, "kitchen-counter"); break;
-      case "study": add(r, "desk"); add(r, "bookshelf"); add(r, "lounge-chair"); break;
-      case "toilet": add(r, "toilet-wc"); add(r, "basin"); if (Math.min(r.w, r.h) >= 1500) add(r, "shower"); break;
-      case "porch": if (brief.parking === "car" || brief.parking === "two-cars") add(r, "car"); if (brief.parking === "two-cars") add(r, "car"); break;
-      case "sitout": add(r, "lounge-chair"); add(r, "plant"); break;
-    }
-  }
+  furnishPlan(plan, furnishOptsOf(brief));
 }
 
 /**

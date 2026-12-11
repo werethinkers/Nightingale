@@ -8,6 +8,7 @@ import {
   type DocRows, type DocSection, type Generated, type MandirAbove, type Member, type Requirements, type SideKey,
 } from "./requirements";
 import { STYLES } from "./styles";
+import { costPlan } from "./cost";
 
 export type IssueKind = "conflict" | "missing" | "verify";
 export type Choice = { id: string; label: string; apply?: (r: Requirements) => Requirements; goTo?: string };
@@ -182,6 +183,18 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
   }
 
   // ---- parking ----
+  if (r.creating !== "apartment" && r.parking === "none") add({
+    id: "no-parking", kind: "missing", severity: "high", title: "Nowhere to park",
+    question: "No floor has parking. Where will the family's vehicles go?",
+    why: "A house with no parking is hard to use and hard to sell, and most local bye-laws require a bay on the plot. Adding it later means giving up a ground-floor room.",
+    affects: ["Ground-floor layout", "Entrance", "Cost"], blocks: false,
+    choices: [
+      { id: "car", label: "One car in a porch at the front", apply: (x) => syncFloorPlan({ ...x, parking: "car", floorPlan: x.floorPlan ? x.floorPlan.map((f, i) => (i === 0 ? { ...f, spaces: [...new Set([...f.spaces, "parking" as SpaceKey])] } : f)) : null }) },
+      { id: "two", label: "Two cars", apply: (x) => syncFloorPlan({ ...x, parking: "two-cars", floorPlan: x.floorPlan ? x.floorPlan.map((f, i) => (i === 0 ? { ...f, spaces: [...new Set([...f.spaces, "parking" as SpaceKey])] } : f)) : null }) },
+      { id: "bike", label: "Two-wheelers only", apply: (x) => syncFloorPlan({ ...x, parking: "bike", floorPlan: x.floorPlan ? x.floorPlan.map((f, i) => (i === 0 ? { ...f, spaces: [...new Set([...f.spaces, "parking" as SpaceKey])] } : f)) : null }) },
+      { id: "street", label: "We park on the street and don't want a bay" },
+    ],
+  });
   if (!flats && r.parkingAt !== "ground" && r.parking !== "car" && r.parking !== "two-cars") add({
     id: "parking-level", kind: "conflict", severity: "high", title: r.parkingAt === "basement" ? "A basement with no cars" : "Stilt parking with no cars",
     question: `You chose ${r.parkingAt === "basement" ? "a basement" : "stilt parking"} for the cars, but parking is set to ${r.parking === "bike" ? "two-wheelers only" : "none"}. Which is right?`,
@@ -315,6 +328,26 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
         { id: "terrace", label: `A terrace garden next to the ${lower(other)}`, apply: (x) => editPlan(x, (p) => p.map((f, i) => (i === at ? { ...f, spaces: [...new Set([...f.spaces, "terrace" as SpaceKey])] } : f))) },
         { id: "down", label: `Move the ${lower(other)} to the ground floor`, apply: (x) => (k ? moveSpace(x, k, 0) : x) },
         { id: "view", label: "A view of the garden is enough" },
+      ],
+    });
+  }
+
+  // ---- what it will cost against what they said they would spend ----
+  if (gen?.plans.length) {
+    const est = gen.plans.reduce((t, p) => t + costPlan(p).clientTotal, 0) / 1e5;
+    const [lo, hi] = r.budget;
+    const sqft = Math.round(gen.plans.reduce((t, p) => t + p.rooms.filter((x) => !x.site).reduce((a, x) => a + (x.w * x.h) / 92903, 0), 0));
+    // the studio estimate is finishes, fittings and furniture; the structure and approvals come on top
+    if (est > hi * 0.6) add({
+      id: "budget", kind: "conflict", severity: est > hi ? "high" : "medium", title: "The design costs more than the budget allows",
+      question: `The finishes, fittings and furniture alone come to about ${lakhs(est)} for ${sqft.toLocaleString("en-IN")} sq ft, and your budget of ${lakhs(lo)} to ${lakhs(hi)} still has to cover the structure and the approvals. What should give?`,
+      why: "Structure is usually the largest single line on an Indian house and it is not in this estimate, so a design that already fills the budget on finishes will overrun. It is far cheaper to decide this now than halfway up.",
+      affects: ["Built-up area", "Number of floors", "Finishes", "Furniture"], blocks: false,
+      choices: [
+        { id: "shell", label: "Build the top floor as a shell and fit it out later" },
+        { id: "simpler", label: "Keep the area, choose simpler finishes", apply: (x) => ({ ...x, flooring: "Vitrified tiles" }) },
+        { id: "budget", label: "My budget is higher than I entered", goTo: "budget" },
+        LATER,
       ],
     });
   }

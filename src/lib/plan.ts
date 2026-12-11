@@ -412,7 +412,9 @@ export function addOpening(plan: Plan, roomId: string, kind: Opening["kind"], si
 // furniture (rugs excepted), keeps door swings clear.
 // ---------------------------------------------------------------------------
 export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-const solid = (f: Furniture) => f.kind !== "rug";
+/** Hangs on the wall above everything else (a TV, a mirror, a chimney), so nothing collides with it. */
+export const isMounted = (kind: FurnitureKind) => FURNITURE_CATALOG[kind]?.mount !== undefined;
+const solid = (f: Furniture) => f.kind !== "rug" && !isMounted(f.kind);
 
 export function blockers(plan: Plan, roomId: string, exceptId?: string): Rect[] {
   const out: Rect[] = plan.furniture.filter((f) => f.roomId === roomId && f.id !== exceptId && solid(f));
@@ -423,6 +425,8 @@ export function blockers(plan: Plan, roomId: string, exceptId?: string): Rect[] 
 export function fitsAt(plan: Plan, f: Rect & { id?: string; kind?: FurnitureKind }, room: Room) {
   if (f.x < room.x - 0.5 || f.y < room.y - 0.5 || f.x + f.w > room.x + room.w + 0.5 || f.y + f.h > room.y + room.h + 0.5) return false;
   if (f.kind === "rug") return true;
+  // a piece hung on the wall is above head height: you walk under it, but a door leaf must not swing into it
+  if (f.kind && isMounted(f.kind)) return !plan.openings.some((o) => { const s = doorSwingRect(plan, o); return s && overlapRect(s, f); });
   return !blockers(plan, room.id, f.id).some((b) => overlapRect(b, f));
 }
 

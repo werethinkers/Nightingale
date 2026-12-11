@@ -3,7 +3,7 @@ import { T02 } from "./test02";
 import { toBrief, syncFloorPlan } from "../src/lib/requirements";
 import { generateHome } from "../src/lib/generator";
 import { canStand, nearestDoor, doorCentre } from "../src/lib/walk";
-import { doorClearRects, overlapRect, type Plan } from "../src/lib/plan";
+import { doorClearRects, doorSwingRect, isMounted, overlapRect, type Plan } from "../src/lib/plan";
 
 const home = generateHome(toBrief(syncFloorPlan({ ...T02, plotW: 40 * 304.8, plotD: 60 * 304.8 })));
 
@@ -40,7 +40,13 @@ describe("walk view", () => {
 
   it("keeps furniture out of both sides of every door", () => {
     for (const p of home.plans)
-      for (const f of p.furniture.filter((x) => x.kind !== "rug"))
+      for (const f of p.furniture.filter((x) => x.kind !== "rug" && !isMounted(x.kind)))
         for (const o of p.openings) for (const r of doorClearRects(p, o)) expect(overlapRect(r, f), `${f.kind} by ${o.id}`).toBeNull();
+  });
+
+  it("keeps a door leaf from swinging into anything hung on the wall", () => {
+    for (const p of home.plans)
+      for (const f of p.furniture.filter((x) => isMounted(x.kind)))
+        for (const o of p.openings) { const s = doorSwingRect(p, o); if (s) expect(overlapRect(s, f), `${f.kind} by ${o.id}`).toBeNull(); }
   });
 });
