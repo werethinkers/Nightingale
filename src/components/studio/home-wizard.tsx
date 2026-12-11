@@ -11,7 +11,7 @@
 // both rebuilt with this project's tokens. Picture cards and switches are credited in wizard-controls.
 import * as React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Bath, BedDouble, Check, ChevronDown, ChevronLeft, Download, LayoutGrid, RotateCcw, Lightbulb, Minus, Pencil, Plus, Shirt, Sun, X } from "lucide-react";
+import { Bath, BedDouble, Check, ChevronDown, ChevronLeft, Download, LayoutGrid, RotateCcw, Lightbulb, Minus, Pencil, Plus, Shirt, Sun, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Logo } from "@/components/logo";
@@ -20,9 +20,9 @@ import { RoomArt, Avatar, type ArtKind } from "@/components/studio/wizard-art";
 import { PlotMap, Building, cycleNeighbour } from "@/components/studio/wizard-plot";
 import { generateHome, floorLabel, floorSummary, floorSpecs, bedroomsByFloor, levelName, maxBedrooms, maxBathrooms, MAX_FLOORS, BED_TYPES, type GenReport, type FloorCount, type FloorSpec, type SpaceKey, type BedSpec, type BedType } from "@/lib/generator";
 import {
-  CREATING, KITCHEN, LIVING, VASTU, PREFS, PRIORITIES, INCLUDE, TIMELINES, HOW, SPACE_NAMES, CONNECTION_IDEAS, MEMBER_KINDS,
+  CREATING, KITCHEN, LIVING, VASTU, PREFS, PRIORITIES, INCLUDE, TIMELINES, HOW, MEMBER_KINDS,
   BEDROOM_EXTRAS, KITCHEN_EXTRAS, FACADES, FLOORING, lakhs, household, suggestedBedrooms, daylight, newMember, studioEstimate,
-  toBrief, customFloors, startFloorPlan, syncFloorPlan, tidyFloor, toggleSpace, changeBeds, requirementsDoc, requirementsText, requirementsFileName, downloadText,
+  toBrief, customFloors, startFloorPlan, applyFix, amenityFloor, connectionSpaces, connectionIdeas, syncFloorPlan, tidyFloor, toggleSpace, changeBeds, requirementsDoc, requirementsText, requirementsFileName, downloadText,
   type Requirements, type Creating, type KitchenType, type VastuLevel, type Neighbour, type Rear, type Connection, type LivingType, type MemberKind, type Generated,
 } from "@/lib/requirements";
 import { formatINR } from "@/lib/cost";
@@ -38,15 +38,15 @@ export const STEPS = [
   { id: "creating", label: "Project", title: "What are you creating?" },
   { id: "property", label: "Plot", title: "Tell us about your plot" },
   { id: "surroundings", label: "Surroundings", title: "Is this correct?" },
+  { id: "household", label: "Family", title: "Tell us about your family" },
   { id: "floors", label: "Floors", title: "How many floors?" },
   { id: "perfloor", label: "Each floor", title: "Plan each floor" },
-  { id: "household", label: "Family", title: "Tell us about your family" },
   { id: "understood", label: "Check", title: "Here's what I understood" },
-  { id: "spaces", label: "Spaces", title: "Select the spaces you need" },
+  { id: "vastu", label: "Vastu", title: "Vastu and what matters to you" },
+  { id: "spaces", label: "Extras", title: "Anything extra you'd like?" },
   { id: "key", label: "Preferences", title: "Tell us your preferences" },
   { id: "style", label: "Style", title: "How should it look?" },
   { id: "connections", label: "Connections", title: "How should spaces connect?" },
-  { id: "vastu", label: "Vastu", title: "Vastu and what matters to you" },
   { id: "budget", label: "Budget", title: "Budget and priorities" },
   { id: "review", label: "Review", title: "Your design brief is ready" },
 ] as const;
@@ -56,10 +56,10 @@ const SUBTITLE: Partial<Record<StepId, string>> = {
   property: "Frontage is the side that faces the road.",
   surroundings: "Tap a side of the map to change what is next to the plot.",
   floors: "Tap the building, up to G + 4. The stair sits at the same place on every floor.",
-  perfloor: "Open a floor to choose its bedrooms, bathrooms and spaces. Each room you add is drawn on that floor.",
-  household: "Add everyone who will live here, so the right rooms go on the right floor.",
+  perfloor: "Open a floor to choose its bedrooms, bathrooms and spaces. Each floor shows whether it fits, with changes to try when it doesn't.",
+  household: "Add everyone who will live here. It helps us suggest the floors and the right room on each.",
   understood: "Check these before we plan the rooms.",
-  spaces: "Tap to add or remove. You can change these anytime.",
+  spaces: "Extras beyond the rooms you planned. Each one shows where it fits on your plot.",
   key: "The more you tell us, the better the plan.",
   connections: "Tell the architect which rooms should sit together.",
   budget: "Helps us suggest materials you can afford.",
@@ -268,7 +268,7 @@ function StepBody({ id, ...p }: { id: StepId } & BodyProps) {
         </div>
       );
 
-    case "connections": return <Connections r={r} set={set} />;
+    case "connections": return <Connections r={r} set={set} gen={p.gen} />;
 
     case "vastu":
       return (
@@ -398,7 +398,7 @@ function Understood({ req: r, goTo }: BodyProps) {
     ["Around it", `Left ${r.left === "house" ? "house" : r.left}, right ${r.right === "house" ? "house" : r.right}, rear ${r.rear}`, "surroundings"],
     ["Floors", `${floorLabel(r.floors)}${r.floors > 1 ? (r.floorUse === "flats" ? ", a flat on each floor" : ", one home") : ""}${r.lift && r.floors > 1 ? ", with a lift" : ""}`, "floors"],
     ["Family", `${h.type}, ${h.total} ${h.total === 1 ? "person" : "people"}: ${r.members.map((m) => m.label).join(", ") || "nobody added"}`, "household"],
-    ["Bedrooms", `${r.bedrooms}${r.floors > 1 && r.floorUse === "flats" ? " per flat" : ""}, ${r.bathrooms} bathrooms`, "spaces"],
+    ["Bedrooms", `${r.bedrooms}${r.floors > 1 && r.floorUse === "flats" ? " per flat" : ""}, ${r.bathrooms} bathrooms`, r.floors > 1 && r.floorUse === "flats" ? "key" : "perfloor"],
   ];
   return (
     <div className="divide-y divide-border rounded-xl border border-border bg-card/60" data-testid="understood">
@@ -528,11 +528,50 @@ const Section = ({ icon: Icon, title, note, children }: { icon: React.ElementTyp
   </section>
 );
 
+/** Whether the house fits, floor by floor, and what to change when it doesn't. Every suggestion was generated
+ *  and checked before it is shown, so one tap makes the plan fit. */
+function FitPanel({ r, gen, setReq, ok, testId = "floor-fit" }: { r: Requirements; gen: Generated; setReq: BodyProps["setReq"]; ok: string; testId?: string }) {
+  const fits = gen.plans.length > 0 && gen.report.ok;
+  const smaller = gen.report.smaller ?? [];
+  const errors = gen.report.errors.filter((e) => !e.startsWith("These would make it fit"));
+  const fixes = gen.report.fixes ?? [];
+  if (fits && !smaller.length) return <div className="mb-3 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300" data-testid={testId} data-fits="true">✓ {ok}</div>;
+  if (fits) return (
+    <details className="group mb-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200" data-testid={testId} data-fits="true">
+      <summary className="flex cursor-pointer list-none items-start gap-2">
+        <span className="flex-1">✓ Everything fits. {smaller.length === 1 ? "One room is" : `${smaller.length} rooms are`} a little smaller than usual but above the legal minimum, so we can fit all you asked for.</span>
+        <ChevronDown className="mt-0.5 size-3.5 shrink-0 transition-transform group-open:rotate-180" />
+      </summary>
+      <p className="mt-2 text-amber-100/80" data-testid={`${testId}-smaller`}>{smaller.join(" · ")}</p>
+    </details>
+  );
+  return (
+    <div className="mb-3 space-y-2 rounded-lg bg-red-500/10 p-3 text-xs text-red-200" data-testid={testId} data-fits="false">
+      <p className="font-semibold">This doesn&apos;t fit on the plot yet.</p>
+      {errors.map((e) => <p key={e}>{e}</p>)}
+      {!!fixes.length && <>
+        <p className="pt-1 font-medium text-foreground">Any one of these makes it fit. Tap to apply it:</p>
+        <div className="space-y-1.5" data-testid={`${testId}-fixes`}>
+          {fixes.map((f, i) => (
+            <button key={f.label} type="button" onClick={() => setReq((x) => clampReq(applyFix(x, f.fix)))} data-testid={`${testId}-fix-${i}`}
+              className="flex w-full items-center gap-2 rounded-lg border border-border bg-background/60 px-3 py-2 text-left text-xs text-foreground hover:border-primary/60">
+              <Wand2 className="size-3.5 shrink-0 text-primary" /><span className="flex-1">{f.label}</span>
+            </button>
+          ))}
+        </div>
+      </>}
+      {r.floorPlan && !fixes.length && <p className="text-muted-foreground">Open the floor marked Too full and take a room off it, or move a room to a floor marked Fits.</p>}
+    </div>
+  );
+}
+
+const FIT_BADGE = { ok: ["Fits", "bg-emerald-500/15 text-emerald-300"], tight: ["Smaller rooms", "bg-amber-500/15 text-amber-200"], full: ["Too full", "bg-red-500/15 text-red-200"] } as const;
+
 /** Plan each floor: one accordion row per floor (closed to start, one open at a time). Inside, the
  *  bedrooms as cards with their kind, attached bath and dressing, the common bathrooms, and the other
  *  spaces as the picture grid from the client's "Select the spaces you need" mockup.
  *  Accordion: https://21st.dev/@shadcn/components/accordion */
-function FloorPlanner({ req: r, set, gen }: BodyProps) {
+function FloorPlanner({ req: r, set, setReq, gen }: BodyProps) {
   const [open, setOpen] = React.useState<number | null>(null);
   const [adding, setAdding] = React.useState<number | null>(null);
   const brief = toBrief(r);
@@ -546,15 +585,13 @@ function FloorPlanner({ req: r, set, gen }: BodyProps) {
     return { ...f, rooms, baths: f.baths + (b.attached === was.attached ? 0 : b.attached ? 1 : -1) };
   });
   const dropRoom = (li: number, i: number) => edit(li, (f) => ({ ...f, rooms: (f.rooms ?? []).filter((_, j) => j !== i), baths: f.baths - (f.rooms?.[i]?.attached ? 1 : 0) }));
-  const fits = gen.plans.length > 0 && gen.report.ok;
   const warn = gen.report.warnings.find((w) => /No floor has/.test(w));
+  const fitOf = gen.report.floorFit ?? [];
   const totals = { beds: specs.reduce((t, f) => t + f.beds, 0), baths: specs.reduce((t, f) => t + Math.max(0, f.baths), 0) };
   return (
     <div data-testid="floor-editor">
-      <div className={cn("mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs", fits && !warn ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-200")} data-testid="floor-fit">
-        <span>{!fits ? `This is more than the plot holds: ${gen.report.errors[0] ?? "try fewer rooms on a floor"}` : warn ?? `✓ Everything fits: ${totals.beds} bedroom${totals.beds === 1 ? "" : "s"} and ${totals.baths} bathroom${totals.baths === 1 ? "" : "s"} over ${floorLabel(r.floors)}.`}</span>
-        {r.floorPlan && <button type="button" onClick={() => set("floorPlan", null)} className="flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground" data-testid="floor-reset"><RotateCcw className="size-3" />Reset to suggested</button>}
-      </div>
+      <FitPanel r={r} gen={gen} setReq={setReq} ok={warn ?? `Everything fits: ${totals.beds} bedroom${totals.beds === 1 ? "" : "s"} and ${totals.baths} bathroom${totals.baths === 1 ? "" : "s"} over ${floorLabel(r.floors)}.`} />
+      {r.floorPlan && <div className="-mt-1 mb-2 flex justify-end"><button type="button" onClick={() => set("floorPlan", null)} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="floor-reset"><RotateCcw className="size-3" />Reset to suggested</button></div>}
       <div className="space-y-2" data-testid="floor-summary">
         {specs.map((f, li) => {
           const on = open === li;
@@ -573,11 +610,22 @@ function FloorPlanner({ req: r, set, gen }: BodyProps) {
                     {[`${rooms.length} bedroom${rooms.length === 1 ? "" : "s"}`, f.baths > 0 ? `${f.baths} bath${f.baths > 1 ? "s" : ""}` : "No bath", ...spaces.map((c) => c.title)].map((t) => <span key={t} className="shrink-0 whitespace-nowrap rounded-md bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground">{t}</span>)}
                   </span>
                 </span>
+                {fitOf[li] && <span className={cn("shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium", FIT_BADGE[fitOf[li]][1])} data-testid={`floor-${li}-fit`}>{FIT_BADGE[fitOf[li]][0]}</span>}
                 <span className="hidden shrink-0 text-xs text-primary sm:inline">{on ? "Done" : "Customise"}</span>
                 <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", on && "rotate-180")} />
               </button>
               {on && (
                 <div className="space-y-5 border-t border-border p-3 sm:p-4" data-testid={`floor-grid-${li}`}>
+                  {fitOf[li] === "full" && (
+                    <div className="space-y-1.5 rounded-lg bg-red-500/10 p-3 text-xs text-red-200" data-testid={`floor-${li}-full`}>
+                      <p>{gen.report.errors.find((e) => e.startsWith(levelName(li))) ?? "This floor has more rooms than fit."}</p>
+                      {(gen.report.fixes ?? []).filter((f) => f.label.toLowerCase().includes(levelName(li).toLowerCase()) || r.floors === 1).slice(0, 3).map((f) => (
+                        <button key={f.label} type="button" onClick={() => setReq((x) => clampReq(applyFix(x, f.fix)))} className="flex w-full items-center gap-2 rounded-lg border border-border bg-background/60 px-3 py-2 text-left text-foreground hover:border-primary/60">
+                          <Wand2 className="size-3.5 shrink-0 text-primary" /><span className="flex-1">{f.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <Section icon={BedDouble} title="Bedrooms" note={rooms.length ? `${rooms.length} on this floor` : "None on this floor"}>
                     <div className="grid gap-2 @xl:grid-cols-2">
                       {rooms.map((b, i) => <BedroomCard key={i} testId={`floor-${li}-bed-${i}`} name={named[li]?.rooms[i]?.name ?? BED_TYPES[b.type].label} spec={b} onChange={(x) => setRoom(li, i, x)} onRemove={() => dropRoom(li, i)} />)}
@@ -611,8 +659,74 @@ function FloorPlanner({ req: r, set, gen }: BodyProps) {
   );
 }
 
-// ------------------------------------------------------------------ spaces
-function Spaces({ req: r, set, setReq, gen }: BodyProps) {
+// ------------------------------------------------------------------ extras
+const EXTRA_CARDS: { k: SpaceKey; art: ArtKind; title: string }[] = [
+  { k: "gym", art: "gym", title: "Home gym" }, { k: "pool", art: "garden", title: "Swimming pool" },
+  { k: "theatre", art: "lounge", title: "Home theatre" }, { k: "terrace", art: "garden", title: "Terrace garden" },
+  { k: "library", art: "study", title: "Library" }, { k: "playroom", art: "bedroom-kids", title: "Play room" },
+  { k: "staff", art: "bedroom", title: "Staff room" },
+];
+
+/** Extras beyond the rooms planned floor by floor. Before you pick one, it says where it fits on this plot (each
+ *  answer is a full plan with it added), or that there's no room for it. */
+function Extras(p: BodyProps) {
+  const { req: r, set, setReq, gen } = p;
+  const [msg, setMsg] = React.useState("");
+  const [custom, setCustom] = React.useState("");
+  const [addOpen, setAddOpen] = React.useState(false);
+  const key = JSON.stringify(toBrief(r));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const where = React.useMemo(() => Object.fromEntries(EXTRA_CARDS.map((c) => [c.k, amenityFloor(r, c.k)])) as Record<string, ReturnType<typeof amenityFloor>>, [key]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const liftFits = React.useMemo(() => r.floors > 1 && (r.lift || generateHome({ ...toBrief({ ...r, lift: true }), quick: true }).report.ok), [key]);
+  const floorName = (li: number) => (r.floors > 1 ? levelName(li).toLowerCase() : "plot");
+  const toggle = (k: SpaceKey, title: string) => {
+    const w = where[k];
+    if (!w) { setMsg(`Sorry, a ${title.toLowerCase()} doesn't fit on this plot with the rooms you planned. Taking a room off a floor would make space for it.`); return; }
+    setMsg(w.already ? "" : `${title} added on the ${floorName(w.li)}.`);
+    setReq((x) => {
+      const plan = x.floorPlan && customFloors(x) ? x.floorPlan : startFloorPlan(x);
+      const next = w.already ? plan.map((f) => ({ ...f, spaces: f.spaces.filter((s2) => s2 !== k) })) : plan.map((f, i) => (i === w.li ? { ...f, spaces: [...f.spaces, k] } : f));
+      return clampReq({ ...x, floorPlan: next });
+    });
+  };
+  return (
+    <div data-testid="spaces">
+      <FitPanel r={r} gen={gen} setReq={setReq} ok={`Everything fits on your ${Math.round(r.plotW / MM_PER_FT)} × ${Math.round(r.plotD / MM_PER_FT)} ft plot over ${floorLabel(r.floors)}.`} testId="fit-badge" />
+      <div className="grid grid-cols-2 gap-2 @md:grid-cols-3 @2xl:grid-cols-4">
+        {EXTRA_CARDS.map((c) => {
+          const w = where[c.k];
+          return <PictureCard key={c.k} testId={`space-${c.k}`} picture={<span className={cn("block size-full", !w && "opacity-40 grayscale")}><RoomArt kind={c.art} /></span>} title={c.title}
+            sub={!w ? "No room on this plot" : w.already ? `On the ${floorName(w.li)}` : `Fits on the ${floorName(w.li)}`} selected={!!w?.already} onClick={() => toggle(c.k, c.title)} />;
+        })}
+        {r.floors > 1 && <PictureCard testId="space-lift" picture={<span className={cn("block size-full", !liftFits && "opacity-40 grayscale")}><RoomArt kind="lift" /></span>} title="Lift" sub={r.lift ? "Beside the stair" : liftFits ? "Fits beside the stair" : "No room for a lift"} selected={r.lift}
+          onClick={() => { if (!r.lift && !liftFits) { setMsg("Sorry, a lift doesn't fit with the rooms you planned. Taking a room off the fullest floor would make space for it."); return; } setMsg(""); set("lift", !r.lift); }} />}
+        {r.customSpaces.map((c) => (
+          <div key={c} className="relative flex flex-col justify-between rounded-xl border border-primary p-2.5 ring-1 ring-primary/40" data-testid="custom-space">
+            <span className="text-[13px] font-medium">{c}</span><span className="text-[11px] text-muted-foreground">For the architect to place</span>
+            <button aria-label={`Remove ${c}`} onClick={() => set("customSpaces", r.customSpaces.filter((x) => x !== c))} className="absolute right-1.5 top-1.5 rounded p-0.5 text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>
+          </div>
+        ))}
+        <button type="button" onClick={() => setAddOpen((o) => !o)} aria-expanded={addOpen} className="grid min-h-24 place-items-center rounded-xl border border-dashed border-border text-xs text-muted-foreground hover:text-foreground" data-testid="add-custom-space">
+          <span className="flex flex-col items-center gap-1"><Plus className="size-5" />Something else</span>
+        </button>
+      </div>
+      {msg && <Tip testId="extra-msg">{msg}</Tip>}
+      {addOpen && (
+        <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); const t = custom.trim(); if (t && !r.customSpaces.includes(t)) set("customSpaces", [...r.customSpaces, t]); setCustom(""); setAddOpen(false); }}>
+          <Input autoFocus value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="e.g. Jacuzzi, Bar, Pet room" className="h-10" data-testid="custom-space-input" />
+          <Button type="submit" variant="outline" disabled={!custom.trim()}>Add</Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ spaces (a flat on each floor: no floor-by-floor plan, so the usual rooms are picked here)
+function Spaces(p: BodyProps) {
+  return p.req.floors > 1 && p.req.floorUse === "flats" ? <FlatSpaces {...p} /> : <Extras {...p} />;
+}
+function FlatSpaces({ req: r, set, setReq, gen }: BodyProps) {
   const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
   const [custom, setCustom] = React.useState("");
   const [addOpen, setAddOpen] = React.useState(false);
@@ -676,7 +790,8 @@ function Spaces({ req: r, set, setReq, gen }: BodyProps) {
   );
 }
 
-function KeySpaces({ req: r, set }: BodyProps) {
+function KeySpaces({ req: r, set, goTo }: BodyProps) {
+  const byFloor = customFloors(r), vastu = r.vastu !== "none";
   const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
   const tabs = ["kitchen", "living", "bedrooms", ...(r.mandir ? ["mandir"] : []), ...(r.parking !== "none" ? ["parking"] : [])];
   const [tab, setTab] = React.useState<string>("kitchen");
@@ -709,9 +824,16 @@ function KeySpaces({ req: r, set }: BodyProps) {
           {r.livingType === "formal" && <Tip>A formal living adds a drawing room for guests, apart from the family area.</Tip>}
         </>}
         {tab === "bedrooms" && <div className="space-y-2">
-          <Counter label={`Bedrooms${per}`} value={r.bedrooms} onChange={(v) => set("bedrooms", v)} min={1} max={maxBedrooms(r.floors, r.floorUse)} testId="count-bedrooms-key" />
-          <Counter label={`Bathrooms${per}`} value={r.bathrooms} onChange={(v) => set("bathrooms", v)} min={1} max={maxBathrooms(r.floors, r.floorUse)} testId="count-bathrooms" />
-          <Check2 label="Master bedroom with attached bath" checked={r.attachedMaster} onChange={(v) => set("attachedMaster", v)} />
+          {byFloor ? (
+            <p className="flex items-center gap-2 rounded-lg border border-border bg-background/50 px-3 py-2 text-sm" data-testid="beds-by-floor">
+              <span className="flex-1">{r.bedrooms} bedroom{r.bedrooms === 1 ? "" : "s"} and {r.bathrooms} bathroom{r.bathrooms === 1 ? "" : "s"}, set floor by floor.</span>
+              <button type="button" onClick={() => goTo("perfloor")} className="flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-primary hover:bg-secondary"><Pencil className="size-3" />Edit</button>
+            </p>
+          ) : <>
+            <Counter label={`Bedrooms${per}`} value={r.bedrooms} onChange={(v) => set("bedrooms", v)} min={1} max={maxBedrooms(r.floors, r.floorUse)} testId="count-bedrooms-key" />
+            <Counter label={`Bathrooms${per}`} value={r.bathrooms} onChange={(v) => set("bathrooms", v)} min={1} max={maxBathrooms(r.floors, r.floorUse)} testId="count-bathrooms" />
+            <Check2 label="Master bedroom with attached bath" checked={r.attachedMaster} onChange={(v) => set("attachedMaster", v)} />
+          </>}
           <Label>In the bedrooms</Label>
           <Pills testId="bedroom-extras" options={BEDROOM_EXTRAS} value={r.bedroomExtras} onChange={(v) => set("bedroomExtras", v)} />
         </div>}
@@ -719,8 +841,9 @@ function KeySpaces({ req: r, set }: BodyProps) {
           <OptionCard testId="mandir-dedicated" title="A dedicated room" description="Its own room with a door" selected={r.mandirKind === "dedicated"} onClick={() => set("mandirKind", "dedicated")} />
           <OptionCard testId="mandir-integrated" title="An integrated unit" description="A mandir unit in the living or dining area" selected={r.mandirKind === "integrated"} onClick={() => set("mandirKind", "integrated")} />
           <Label>Preferences</Label>
-          <Check2 label="On the ground or first floor only" checked={r.mandirPrefs.lowFloor} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, lowFloor: v })} />
-          <Check2 label="No toilet or bedroom above it" checked={r.mandirPrefs.nothingAbove} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, nothingAbove: v })} />
+          {vastu && <Tip testId="mandir-vastu">You chose Vastu, so the mandir already goes in the north-east with no toilet or bedroom above it.</Tip>}
+          {r.floors > 1 && <Check2 label="On the ground or first floor only" checked={r.mandirPrefs.lowFloor} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, lowFloor: v })} />}
+          {!vastu && r.floors > 1 && <Check2 label="No toilet or bedroom above it" checked={r.mandirPrefs.nothingAbove} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, nothingAbove: v })} />}
           <Check2 label="Next to a garden or sit-out" checked={r.mandirPrefs.nearGarden} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, nearGarden: v })} />
         </div>}
         {tab === "parking" && <div className="space-y-3">
@@ -732,20 +855,26 @@ function KeySpaces({ req: r, set }: BodyProps) {
   );
 }
 
-function Connections({ r, set }: { r: Requirements; set: Setter }) {
-  const [a, setA] = React.useState("Living room");
-  const [b, setB] = React.useState("Dining");
+function Connections({ r, set, gen }: { r: Requirements; set: Setter; gen: Generated }) {
+  // only the spaces this house will have, so a study shows only if you chose one
+  const names = React.useMemo(() => connectionSpaces(r), [r]);
+  const [a, setA] = React.useState(names[1] ?? names[0]);
+  const [b, setB] = React.useState(names[2] ?? names[0]);
+  const met = (c: Connection) => gen.report.connections?.find((x) => x.a === c.a && x.b === c.b && x.how === c.how);
   const [how, setHow] = React.useState<Connection["how"]>("direct");
   const key = (c: Connection) => `${c.a}|${c.b}|${c.how}`;
   const has = (c: Connection) => r.connections.some((x) => key(x) === key(c));
   const add = (c: Connection) => { if (c.a !== c.b && !has(c)) set("connections", [...r.connections, c]); };
-  const ideas = CONNECTION_IDEAS.filter((c) => !has(c));
+  const ideas = connectionIdeas(r).filter((c) => !has(c));
   return (
     <div data-testid="connections">
       <div className="space-y-1.5">
         {r.connections.map((c) => (
           <p key={key(c)} className="flex items-center gap-2 rounded-lg border border-border bg-background/50 px-3 py-2 text-sm">
-            <span className="flex-1"><b className="font-medium">{c.a}</b> <span className="text-muted-foreground">{HOW[c.how]}</span> <b className="font-medium">{c.b}</b></span>
+            <span className="flex-1"><b className="font-medium">{c.a}</b> <span className="text-muted-foreground">{HOW[c.how]}</span> <b className="font-medium">{c.b}</b>
+              {(!names.includes(c.a) || !names.includes(c.b)) ? <span className="block text-[11px] text-amber-300">Not in your plan any more</span>
+                : met(c) && <span className={cn("block text-[11px]", met(c)!.ok ? "text-emerald-300" : "text-amber-300")}>{met(c)!.ok ? "✓ The plan does this" : `Not yet: ${met(c)!.detail}`}</span>}
+            </span>
             <button aria-label={`Remove ${c.a} and ${c.b}`} onClick={() => set("connections", r.connections.filter((x) => key(x) !== key(c)))} className="rounded p-1 text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>
           </p>
         ))}
@@ -754,9 +883,9 @@ function Connections({ r, set }: { r: Requirements; set: Setter }) {
       <Label>Add a preference</Label>
       <div className="grid gap-2 @md:grid-cols-[1fr_auto]">
         <div className="grid gap-2 @md:grid-cols-3">
-          <select className={sel} value={a} onChange={(e) => setA(e.target.value)} aria-label="First space">{SPACE_NAMES.map((n) => <option key={n}>{n}</option>)}</select>
+          <select className={sel} value={a} onChange={(e) => setA(e.target.value)} aria-label="First space">{names.map((n) => <option key={n}>{n}</option>)}</select>
           <select className={sel} value={how} onChange={(e) => setHow(e.target.value as Connection["how"])} aria-label="How">{(Object.keys(HOW) as Connection["how"][]).map((h) => <option key={h} value={h}>{HOW[h]}</option>)}</select>
-          <select className={sel} value={b} onChange={(e) => setB(e.target.value)} aria-label="Second space">{SPACE_NAMES.map((n) => <option key={n}>{n}</option>)}</select>
+          <select className={sel} value={b} onChange={(e) => setB(e.target.value)} aria-label="Second space">{names.map((n) => <option key={n}>{n}</option>)}</select>
         </div>
         <Button variant="outline" onClick={() => add({ a, b, how })} disabled={a === b} data-testid="add-connection"><Plus className="size-4" />Add</Button>
       </div>
@@ -800,7 +929,7 @@ function Budget({ req: r, set, gen }: BodyProps) {
   );
 }
 
-function Review({ req: r, goTo, gen }: BodyProps) {
+function Review({ req: r, goTo, gen, setReq }: BodyProps) {
   const fits = gen.plans.length > 0 && gen.report.ok;
   const doc = React.useMemo(() => requirementsDoc(r, fits ? gen : null), [r, gen, fits]);
   const date = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
@@ -811,12 +940,8 @@ function Review({ req: r, goTo, gen }: BodyProps) {
   );
   return (
     <div className="space-y-3">
-      {!fits && (
-        <div className="space-y-1.5 rounded-lg bg-red-500/10 p-3 text-xs text-red-200" data-testid="gen-errors">
-          <p className="font-semibold">This doesn&apos;t fit on the plot yet. Change one of these to generate:</p>
-          {gen.report.errors.map((e) => <p key={e}>{e}</p>)}
-        </div>
-      )}
+      {!fits && <FitPanel r={r} gen={gen} setReq={setReq} ok="" testId="gen-errors" />}
+      {fits && !!gen.report.smaller?.length && <FitPanel r={r} gen={gen} setReq={setReq} ok="" testId="gen-smaller" />}
       <article className="rounded-xl border border-border bg-background/60 p-5" data-testid="requirements-doc">
         <header className="border-b border-border pb-4 text-center">
           <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-primary">Nightingale · Design brief</p>

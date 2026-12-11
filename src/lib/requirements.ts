@@ -1,7 +1,7 @@
 // The client's answers to the New design questions, kept as a requirements brief.
 // toBrief() turns them into what the floor-plan generator understands, and requirementsText()
 // writes everything out as a detailed plain-text document the client can read and download.
-import { DEFAULT_BRIEF, GROUND_ONLY, attachedOn, bedroomsByFloor, floorLabel, floorSpecs, floorSummary, levelName, maxBedrooms, type FloorCount, type FloorSpec, type FloorUse, type GenReport, type HomeBrief, type SpaceKey } from "./generator";
+import { DEFAULT_BRIEF, GROUND_ONLY, MAX_FLOORS, generateHome, attachedOn, bedroomsByFloor, fixFloors, floorLabel, floorSpecs, floorSummary, levelName, maxBedrooms, type Fix, type FloorCount, type FloorSpec, type FloorUse, type GenReport, type HomeBrief, type SpaceKey } from "./generator";
 import { STYLES, type StyleId } from "./styles";
 import { formatFtIn, MM_PER_FT } from "./units";
 import { costPlan, formatINR } from "./cost";
@@ -104,6 +104,44 @@ export const INCLUDE = ["Construction", "Interiors", "Furniture", "Appliances", 
 export const TIMELINES = ["6 to 9 months", "9 to 12 months", "12 to 14 months", "14 to 18 months", "More than 18 months", "Not decided"];
 export const HOW: Record<Connection["how"], string> = { direct: "directly connected to", near: "close to", apart: "kept away from" };
 export const SPACE_NAMES = ["Entrance", "Living room", "Drawing room", "Dining", "Kitchen", "Mandir", "Master bedroom", "Elders' bedroom", "Kids' room", "Study", "Utility", "Staircase", "Garden", "Parking"];
+/** The name each space goes by in a connection, as the client sees it. */
+export const SPACE_CONN_NAME: Partial<Record<SpaceKey, string>> = {
+  living: "Living room", drawing: "Drawing room", dining: "Dining", kitchen: "Kitchen", puja: "Mandir", study: "Study", utility: "Utility",
+  store: "Store", lounge: "Family lounge", hall: "Hall", gym: "Home gym", parking: "Parking", sitout: "Sit-out", garden: "Garden",
+  theatre: "Home theatre", library: "Library", playroom: "Play room", staff: "Staff room", pool: "Swimming pool", terrace: "Terrace garden",
+};
+/** Only the spaces this house will have: the entrance, the spaces on each floor, each bedroom by its name, the stair and lift. */
+export function connectionSpaces(r: Requirements): string[] {
+  const b = toBrief(r);
+  const specs = floorSpecs(b);
+  const keys = [...new Set(specs.flatMap((f) => f.spaces))];
+  const order = Object.keys(SPACE_CONN_NAME) as SpaceKey[];
+  const beds = bedroomsByFloor(b).flatMap((f) => f.rooms.map((x) => x.name));
+  return [
+    "Entrance",
+    ...order.filter((k) => keys.includes(k)).map((k) => SPACE_CONN_NAME[k]!),
+    ...new Set(beds),
+    ...(r.floors > 1 ? ["Staircase"] : []), ...(r.floors > 1 && r.lift ? ["Lift"] : []),
+  ];
+}
+/** Suggested connections that only name spaces this house has. */
+export function connectionIdeas(r: Requirements): Connection[] {
+  const names = connectionSpaces(r);
+  const bed = (re: RegExp) => names.find((n) => re.test(n));
+  const master = bed(/^Master/), elders = bed(/^Parents|^Elders/), kids = bed(/^Kids/);
+  const ideas: (Connection | false)[] = [
+    { a: "Kitchen", b: "Dining", how: "direct" },
+    { a: "Kitchen", b: "Utility", how: "direct" },
+    { a: "Drawing room", b: "Entrance", how: "direct" },
+    { a: "Living room", b: "Entrance", how: "direct" },
+    !!elders && { a: elders, b: "Mandir", how: "near" },
+    !!master && { a: master, b: "Drawing room", how: "apart" },
+    !!master && !!kids && { a: master, b: kids, how: "near" },
+    { a: "Home gym", b: "Terrace garden", how: "near" },
+    { a: "Parking", b: "Entrance", how: "direct" },
+  ];
+  return ideas.filter((c): c is Connection => !!c && names.includes(c.a) && names.includes(c.b));
+}
 export const CONNECTION_IDEAS: Connection[] = [
   { a: "Kitchen", b: "Dining", how: "direct" },
   { a: "Drawing room", b: "Entrance", how: "direct" },
@@ -210,11 +248,51 @@ export function toBrief(r: Requirements): HomeBrief {
     elderlyGround: h.elders > 0 && multi && r.members.some((m) => (m.kind === "elders" || m.kind === "grandparent") && m.groundFloor),
     wheelchair: r.needs.wheelchair,
     vastu: r.vastu !== "none",
+    connections: r.connections, pujaClear: r.mandir && (r.mandirPrefs.nothingAbove || r.vastu !== "none"),
     style: r.style,
     facade: r.facade === "Architect decides" ? undefined : r.facade,
     ...setbacks(r),
     ...(custom ? { custom, bedrooms: custom.reduce((t, f) => t + f.beds, 0), bathrooms: Math.max(1, custom.reduce((t, f) => t + Math.max(0, f.baths), 0)) } : {}),
   };
+}
+
+/** Where an extra (gym, pool …) would go: the floor it is already on, else the first floor where the house still
+ *  fits with it added, tried in the order that suits it (a pool or terrace garden on the roof floor first, a staff
+ *  room on the ground). null when it fits nowhere. Each try is a full plan, so this is exact, not a guess. */
+export function amenityFloor(r: Requirements, k: SpaceKey): { li: number; already: boolean } | null {
+  const plan = r.floorPlan && customFloors(r) ? r.floorPlan : startFloorPlan(r);
+  const at = plan.findIndex((f) => f.spaces.includes(k));
+  if (at >= 0) return { li: at, already: true };
+  const F = plan.length, all = Array.from({ length: F }, (_, i) => i);
+  const order = k === "pool" || k === "terrace" ? [F - 1, ...all.slice(0, -1).reverse()] : k === "staff" ? all : [...all.slice(1).sort((a, b) => plan[a].beds + plan[a].spaces.length - (plan[b].beds + plan[b].spaces.length)), 0];
+  for (const li of order) {
+    const next = plan.map((f, i) => (i === li ? { ...f, spaces: [...f.spaces, k] } : f));
+    const g = generateHome({ ...toBrief(syncFloorPlan({ ...r, floorPlan: next })), quick: true });
+    if (g.plans.length && g.report.ok) return { li, already: false };
+  }
+  return null;
+}
+
+/** Apply one of the generator's suggested changes to the answers, so the next plan fits. */
+export function applyFix(r: Requirements, fix: Fix): Requirements {
+  if (fix.kind === "both") return applyFix(applyFix(r, fix.a), fix.b);
+  if (fix.kind === "no-lift") return { ...r, lift: false };
+  if (fix.kind === "parking") return syncFloorPlan({ ...r, parking: fix.to });
+  if (fix.kind === "elders-up") return { ...r, members: r.members.map((m) => ({ ...m, groundFloor: false })) };
+  if (fix.kind === "fewer-beds") return { ...r, bedrooms: Math.max(1, r.bedrooms - 1), bathrooms: Math.max(1, Math.min(r.bathrooms, r.bedrooms)) };
+  if (fix.kind === "more-floors") return syncFloorPlan({ ...r, floors: Math.min(MAX_FLOORS, r.floors + 1) as FloorCount });
+  if (customFloors(r)) {
+    const plan = fixFloors(r.floorPlan!, fix);
+    return syncFloorPlan({ ...r, floors: plan.length as FloorCount, floorPlan: plan });
+  }
+  if (fix.kind === "drop-space") {
+    const k = fix.key;
+    if (k === "puja") return { ...r, mandir: false };
+    if (k === "drawing") return { ...r, drawingRoom: false, livingType: r.livingType === "formal" ? "family" : r.livingType };
+    if (k === "study") return { ...r, study: false, needs: { ...r.needs, wfh: false } };
+    if (k === "dining" || k === "utility" || k === "store" || k === "sitout" || k === "garden") return { ...r, [k]: false };
+  }
+  return r;
 }
 
 // ------------------------------------------------------------------ the client's own split of spaces over the floors
@@ -395,7 +473,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
       ],
     },
     {
-      id: "spaces", step: "spaces", title: "Rooms and spaces",
+      id: "spaces", step: r.floors > 1 && r.floorUse === "flats" ? "spaces" : "perfloor", title: "Rooms and spaces",
       rows: [
         [`Bedrooms${perFlat}`, `${r.bedrooms}${r.attachedMaster ? ", master with attached bath" : ""}`],
         [`Bathrooms${perFlat}`, String(r.bathrooms)],

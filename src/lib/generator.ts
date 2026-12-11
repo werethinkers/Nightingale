@@ -36,6 +36,10 @@ export type HomeBrief = {
   elderlyGround: boolean;     // a ground-floor bedroom with attached bath for elderly members
   wheelchair: boolean;        // 1000 mm doors, and a lift is suggested when there are stairs
   vastu: boolean;
+  /** How the client wants spaces to sit together, checked on the finished plan. */
+  connections?: { a: string; b: string; how: "direct" | "near" | "apart" }[];
+  /** No toilet or bedroom right above the mandir (asked for, or part of Vastu). */
+  pujaClear?: boolean;
   style: StyleId;
   city: string;
   sideSetback: number;        // mm each side (0 for party walls)
@@ -45,10 +49,19 @@ export type HomeBrief = {
   custom?: FloorSpec[];
   /** Outside look for the elevation. */
   facade?: string;
+  /** Internal: let rooms go down to their NBC minimums, for a plot where the usual sizes don't fit. */
+  tight?: boolean;
+  /** Internal: the private side's width in the spine layout, the same on every floor. */
+  spineW?: number;
+  /** Internal: skip working out suggestions (used while testing a suggestion). */
+  quick?: boolean;
 };
 
 /** Spaces the client can place on a floor. Parking, sit-out and garden are ground floor only. */
-export type SpaceKey = "living" | "drawing" | "kitchen" | "dining" | "puja" | "study" | "utility" | "store" | "lounge" | "hall" | "gym" | "parking" | "sitout" | "garden";
+export type SpaceKey = "living" | "drawing" | "kitchen" | "dining" | "puja" | "study" | "utility" | "store" | "lounge" | "hall" | "gym" | "parking" | "sitout" | "garden"
+  | "theatre" | "library" | "playroom" | "staff" | "pool" | "terrace";
+/** Extras beyond the everyday rooms, offered on their own screen with where each one fits. */
+export const AMENITIES: SpaceKey[] = ["gym", "pool", "theatre", "terrace", "library", "playroom", "staff"];
 export type FloorSpec = { beds: number; baths: number; spaces: SpaceKey[]; rooms?: BedSpec[] };
 /** A bedroom the client set up on a floor: what kind it is, and whether it has its own bath and a dressing area. */
 export type BedType = "master" | "parents" | "kids" | "guest" | "bedroom";
@@ -67,8 +80,9 @@ export const GROUND_ONLY: SpaceKey[] = ["parking", "sitout", "garden"];
 export const SPACE_LABEL: Record<SpaceKey, string> = {
   living: "living", drawing: "drawing room", kitchen: "kitchen", dining: "dining", puja: "mandir", study: "study", utility: "utility",
   store: "store", lounge: "lounge", hall: "hall", gym: "home gym", parking: "parking", sitout: "sit-out", garden: "garden",
+  theatre: "home theatre", library: "library", playroom: "play room", staff: "staff room", pool: "swimming pool", terrace: "terrace garden",
 };
-const SPACE_ORDER: SpaceKey[] = ["living", "drawing", "kitchen", "dining", "lounge", "hall", "puja", "study", "gym", "utility", "store", "parking", "sitout", "garden"];
+const SPACE_ORDER: SpaceKey[] = ["living", "drawing", "kitchen", "dining", "lounge", "hall", "puja", "study", "library", "gym", "theatre", "playroom", "staff", "utility", "store", "pool", "terrace", "parking", "sitout", "garden"];
 const customOn = (b: HomeBrief) => !!b.custom && b.custom.length === b.floors && !(b.floorUse === "flats" && b.floors > 1);
 
 export const MAX_FLOORS = 5;
@@ -84,9 +98,79 @@ export const DEFAULT_BRIEF: HomeBrief = {
   elderlyGround: false, wheelchair: false, vastu: true, style: "warm-earthy", city: "Bengaluru", sideSetback: 0, rearSetback: 900,
 };
 
-export type GenReport = { ok: boolean; errors: string[]; warnings: string[]; checks: { label: string; ok: boolean; detail: string }[]; vastu: { label: string; ok: boolean }[] };
+export type GenReport = {
+  ok: boolean; errors: string[]; warnings: string[]; checks: { label: string; ok: boolean; detail: string }[]; vastu: { label: string; ok: boolean }[];
+  /** How each floor fits: at the usual sizes, with some rooms smaller than usual, or not at all. */
+  floorFit?: ("ok" | "tight" | "full")[];
+  /** Rooms made smaller than usual to fit, with their sizes. */
+  smaller?: string[];
+  /** Each connection the client asked for, and whether the plan does it. */
+  connections?: { a: string; b: string; how: "direct" | "near" | "apart"; ok: boolean; detail: string }[];
+  /** Changes that were tried and do make the house fit, best first. */
+  fixes?: Suggestion[];
+  /** How many rooms didn't fit. */
+  left?: number;
+};
+/** A change to the brief that makes a full floor fit. */
+export type Fix =
+  | { kind: "move-bed"; from: number; i: number; to: number }
+  | { kind: "no-dressing"; li: number }
+  | { kind: "move-space"; from: number; key: SpaceKey; to: number }
+  | { kind: "add-floor"; from: number; i: number }
+  | { kind: "parking"; to: "bike" | "car" }
+  | { kind: "no-lift" }
+  | { kind: "fewer-beds" }
+  | { kind: "more-floors" }
+  | { kind: "drop-space"; key: SpaceKey; li?: number }
+  | { kind: "elders-up" }
+  | { kind: "fewer-common"; li: number }
+  | { kind: "both"; a: Fix; b: Fix };
+export type Suggestion = { label: string; fix: Fix };
 
-type Cell = { name: string; kind: RoomKind; area: number; minW: number; minD: number; split?: { name: string; kind: RoomKind; depth: number }[] };
+/** Apply a fix to the client's floors (ground first). */
+export function fixFloors(plan: FloorSpec[], fix: Fix): FloorSpec[] {
+  const out: FloorSpec[] = plan.map((f) => ({ ...f, spaces: [...f.spaces], rooms: [...(f.rooms ?? [])] }));
+  const take = (li: number, i: number) => {
+    const f = out[li], rm = f.rooms![i];
+    f.rooms = f.rooms!.filter((_, j) => j !== i); f.beds = Math.max(0, f.beds - 1); f.baths = Math.max(0, f.baths - (rm.attached ? 1 : 0));
+    return rm;
+  };
+  const put = (f: FloorSpec, rm: BedSpec) => { f.rooms = [...(f.rooms ?? []), rm]; f.beds += 1; f.baths += rm.attached ? 1 : 0; };
+  if (fix.kind === "move-bed" && out[fix.from]?.rooms?.[fix.i] && out[fix.to]) put(out[fix.to], take(fix.from, fix.i));
+  if (fix.kind === "add-floor" && out[fix.from]?.rooms?.[fix.i]) { const rm = take(fix.from, fix.i); const f: FloorSpec = { beds: 0, baths: 0, spaces: [], rooms: [] }; put(f, rm); out.push(f); }
+  if (fix.kind === "no-dressing" && out[fix.li]) out[fix.li].rooms = out[fix.li].rooms!.map((r) => ({ ...r, dressing: false }));
+  if (fix.kind === "move-space" && out[fix.from] && out[fix.to]) { out[fix.from].spaces = out[fix.from].spaces.filter((k) => k !== fix.key); if (!out[fix.to].spaces.includes(fix.key)) out[fix.to].spaces.push(fix.key); }
+  if (fix.kind === "parking" && out[0] && !out[0].spaces.includes("parking")) out[0].spaces.push("parking");
+  if (fix.kind === "drop-space") out.forEach((f, li) => { if (fix.li === undefined || fix.li === li) f.spaces = f.spaces.filter((k) => k !== fix.key); });
+  if (fix.kind === "fewer-common" && out[fix.li]) { const f = out[fix.li]; if (f.baths > (f.rooms ?? []).filter((r) => r.attached).length) f.baths -= 1; }
+  if (fix.kind === "both") return fixFloors(fixFloors(out, fix.a), fix.b);
+  return out;
+}
+/** Apply a fix to a whole brief. */
+export function fixBrief(b: HomeBrief, fix: Fix): HomeBrief {
+  if (fix.kind === "both") return fixBrief(fixBrief(b, fix.a), fix.b);
+  if (fix.kind === "elders-up") return { ...b, elderlyGround: false };
+  if (fix.kind === "drop-space" && !b.custom) {
+    const key = ({ puja: "puja", dining: "dining", utility: "utility", store: "store", study: "study", drawing: "drawingRoom", sitout: "sitout", garden: "garden" } as Partial<Record<SpaceKey, keyof HomeBrief>>)[fix.key];
+    return key ? { ...b, [key]: false } : b;
+  }
+  if (fix.kind === "no-lift") return { ...b, lift: false };
+  if (fix.kind === "parking") return { ...b, parking: fix.to };
+  if (fix.kind === "fewer-beds") return { ...b, bedrooms: Math.max(1, b.bedrooms - 1), bathrooms: Math.max(1, Math.min(b.bathrooms, b.bedrooms)) };
+  if (fix.kind === "more-floors") return { ...b, floors: Math.min(MAX_FLOORS, b.floors + 1) as FloorCount };
+  if (!b.custom) return b;
+  const custom = fixFloors(b.custom, fix);
+  return { ...b, custom, floors: custom.length as FloorCount, bedrooms: custom.reduce((t, f) => t + f.beds, 0), bathrooms: Math.max(1, custom.reduce((t, f) => t + Math.max(0, f.baths), 0)) };
+}
+
+type Cell = {
+  name: string; kind: RoomKind; area: number; minW: number; minD: number;
+  split?: { name: string; kind: RoomKind; depth: number }[];
+  /** A bedroom with its own toilet and dressing, laid out together (bedroom first). */
+  group?: Cell[];
+  /** Two rooms side by side across the side (the first by the passage, the second opening into it), e.g. dining and kitchen. */
+  row?: Cell[];
+};
 type LRect = { name: string; kind: RoomKind; x: number; y: number; w: number; h: number };
 
 const r10 = (v: number) => Math.round(v / 10) * 10;
@@ -105,11 +189,21 @@ function columns(W: number, weights: number[], mins: number[]): number[] | null 
     const pool = donors.reduce((a, b) => a + b, 0);
     widths = widths.map((w, i) => (under[i] ? mins[i] : w - (donors[i] / pool) * deficit));
   }
-  const out = widths.map(r10);
-  out[out.length - 1] += W - out.reduce((a, b) => a + b, 0); // exact closure
+  const out = widths.map((w, i) => Math.max(up10(mins[i]), r10(w)));
+  // exact closure: the rounding remainder goes to the part with the most room above its minimum
+  let rest = W - out.reduce((a, b) => a + b, 0);
+  for (let k = 0; k < out.length && rest !== 0; k++) {
+    const i = out.map((w, j) => w - mins[j]).reduce((bi, v, j, arr) => (v > arr[bi] ? j : bi), 0);
+    const d = rest < 0 ? Math.max(rest, mins[i] - out[i]) : rest;
+    out[i] += d; rest -= d;
+    if (rest < 0 && d === 0) { out[out.length - 1] += rest; rest = 0; }
+  }
   return out;
 }
 
+/** The most a room should grow to on a big plot, in m²: past this the space is better left open. */
+const ABS: Record<string, number> = { bedroom: 22, living: 40, dining: 24, kitchen: 16, drawing: 30, study: 16, gym: 30, other: 40 };
+const absArea = (c: Cell) => (c.group ? c.group.reduce((t, g) => t + (g.kind === "bedroom" ? ABS.bedroom : g.area * 1.3), 0) : ABS[c.kind] ?? Infinity);
 function band(x0: number, y0: number, W: number, D: number, cells: Cell[], dropped: string[]): LRect[] {
   if (!cells.length) return [];
   const widths = columns(W, cells.map((c) => c.area), cells.map((c) => c.minW));
@@ -117,6 +211,29 @@ function band(x0: number, y0: number, W: number, D: number, cells: Cell[], dropp
     // drop the lowest-priority cell (last) and retry; the caller reports it as an error
     dropped.push(cells.at(-1)!.name);
     return band(x0, y0, W, D, cells.slice(0, -1), dropped);
+  }
+  // rooms don't balloon along a long band: toilets and stores to 1.3× their usual width, rooms to 1.8×; the rest stays open
+  const OUT = ["garden", "sitout", "porch", "balcony"];
+  const outdoor = cells.some((c) => OUT.includes(c.kind));
+  {
+    const svc = (c: Cell) => ["toilet", "store", "utility", "puja", "wash"].includes(c.kind) || (outdoor && c.kind !== "garden");
+    let spare = 0;
+    cells.forEach((c, i) => {
+      if (c.kind === "garden") return;
+      const mainD = D - (c.split ?? []).reduce((t, s2) => t + s2.depth, 0);
+      const abs = ABS[c.kind] && mainD >= c.minD ? (ABS[c.kind] * 1e6) / mainD : Infinity;
+      const cap = r10(Math.max(c.minW, Math.min(abs, (svc(c) ? 1.3 : c.kind === "bedroom" ? 1.5 : 1.8) * c.area * 1e6 / D)));
+      if (widths[i] > cap) { spare += widths[i] - cap; widths[i] = cap; }
+    });
+    const gi = cells.findIndex((c) => c.kind === "garden");
+    if (spare > 0 && gi >= 0) widths[gi] += spare;
+    else if (spare >= 1500) { cells = [...cells, outdoor ? { name: "Front garden", kind: "garden", area: spare * D / 1e6, minW: 0, minD: 0 } : { name: "Open space", kind: "other", area: spare * D / 1e6, minW: 0, minD: 0 }]; widths.push(spare); }
+    else if (spare > 0) {
+      const to = cells.map((c, i) => (!svc(c) ? i : -1)).filter((i) => i >= 0);
+      const t2 = to.length ? to : cells.map((_, i) => i);
+      let given = 0;
+      t2.forEach((i, k) => { const add = k === t2.length - 1 ? spare - given : r10(spare / t2.length); widths[i] += add; given += add; });
+    }
   }
   const out: LRect[] = [];
   let x = x0;
@@ -278,8 +395,8 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
     if (b.parking === "car" || b.parking === "two-cars") front.push({ name: "Porch / Parking", kind: "porch", area: b.parking === "two-cars" ? 30 : 16.5, minW: b.parking === "two-cars" ? 5400 : 3000, minD: 5000 });
     else if (b.parking === "bike") front.push({ name: "Porch", kind: "porch", area: 5, minW: 2000, minD: 2000 });
     if (b.sitout) front.push({ name: "Sit-out", kind: "sitout", area: 6, minW: 2400, minD: 1500 });
-    if (b.garden || front.length === 0) front.push({ name: "Front garden", kind: "garden", area: 6, minW: 1500, minD: 1500 });
-  } else front.push({ name: "Front balcony", kind: "balcony", area: 5, minW: 1500, minD: 1200 });
+    if (b.garden || (front.length === 0 && !b.tight)) front.push({ name: "Front garden", kind: "garden", area: 6, minW: 1500, minD: 1500 });
+  } else if (!b.tight || b.plotW - 2 * b.sideSetback >= 7000) front.push({ name: "Front balcony", kind: "balcony", area: 5, minW: 1500, minD: 1200 });
   const here = alloc[li];
   if (flats && li === 0 && b.stilt) {
     // stilt floor: parking under the flats, a toilet for the driver or guard, and the stair core
@@ -306,6 +423,12 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
       lounge: { name: "Family lounge", kind: "living", area: 11, minW: 3000, minD: 3000 },
       hall: { name: "Multipurpose hall", kind: "living", area: 18, minW: 3000, minD: 3000 },
       gym: { name: "Home gym", kind: "other", area: 9, minW: 2400, minD: 2400 },
+      theatre: { name: "Home theatre", kind: "other", area: 15, minW: 3600, minD: 4200 },
+      library: { name: "Library", kind: "study", area: 8, minW: 2700, minD: 2700 },
+      playroom: { name: "Play room", kind: "other", area: 10, minW: 3000, minD: 3000 },
+      staff: { name: "Staff room", kind: "other", area: 7.5, minW: 2400, minD: 2700 },
+      pool: { name: "Swimming pool", kind: "balcony", area: 20, minW: 3000, minD: 5400 },
+      terrace: { name: "Terrace garden", kind: "balcony", area: 12, minW: 3000, minD: 3000 },
     };
     for (const k of SPACE_ORDER) if (has(k) && cells[k]) pub.push(cells[k]!);
   } else if (li === 0 || flats) {
@@ -353,12 +476,167 @@ function autoRooms(b: HomeBrief, li: number, names: string[], baths: number, fla
   });
 }
 
+// ------------------------------------------------------------------ fitting rooms along one side of the passage
+
+/** The smallest a room may go when the plot is tight: the NBC 2016 minimum side for its kind. */
+const TIGHT: Partial<Record<RoomKind, number>> = { bedroom: 2400, living: 2400, dining: 2100, kitchen: 1800, toilet: 1200, study: 2100, utility: 900, puja: 900, store: 900, sitout: 1200, garden: 1200, balcony: 1000 };
+function dims(c: Cell, T: boolean) {
+  if (!T) return { minW: c.minW, minD: c.minD };
+  if (c.kind === "porch") return c.area > 10 ? { minW: r10(c.minW * 0.9), minD: Math.min(c.minD, 4800) } : { minW: Math.min(c.minW, 1500), minD: Math.min(c.minD, 1500) };
+  const s = TIGHT[c.kind] ?? r10(Math.min(c.minW, c.minD) * 0.8);
+  return { minW: Math.min(c.minW, s), minD: Math.min(c.minD, s) };
+}
+const nbcLen = (c: { kind: RoomKind }, w: number) => Math.ceil(((MIN_ROOM[c.kind]?.area ?? 0) * 1e6) / Math.max(1, w));
+/** Shortest length a plain room can take at width w (Infinity when the side is narrower than the room can be). */
+function plainMin(c: Cell, w: number, T: boolean) {
+  const d = dims(c, T);
+  return d.minW > w + 0.5 ? Infinity : up10(Math.max(d.minD, nbcLen(c, w)));
+}
+const areaMm = (cs: Cell[]) => cs.reduce((t, c) => t + c.area, 0) * 1e6;
+type Form = { kind: "wing" | "strip" | "stack"; min: number; want: number; ww: number };
+/**
+ * The ways a bedroom with its own toilet and dressing can sit in a w-wide side, in order of preference:
+ * "wing": toilet and dressing one behind the other in a column beside the bedroom (the shortest, the usual corner bath);
+ * "strip": side by side in a strip behind the bedroom; "stack": bedroom, dressing, then toilet, one behind the other.
+ */
+function forms(g: Cell[], w: number, T: boolean): Form[] {
+  const [bed, ...parts] = g;
+  const out: Form[] = [];
+  const ww = Math.max(...parts.map((p) => dims(p, T).minW));
+  if (w - ww >= dims(bed, T).minW) {
+    const pm = parts.reduce((t, p) => t + up10(Math.max(dims(p, T).minD, nbcLen(p, ww))), 0);
+    const min = Math.max(plainMin(bed, w - ww, T), pm);
+    out.push({ kind: "wing", ww, min, want: Math.max(min, (bed.area * 1e6) / (w - ww)) });
+  }
+  if (parts.length > 1 && parts.reduce((t, p) => t + dims(p, T).minW, 0) <= w) {
+    const sm = up10(Math.max(...parts.map((p) => Math.max(dims(p, T).minD, nbcLen(p, w / parts.length)))));
+    const bm = plainMin(bed, w, T);
+    out.push({ kind: "strip", ww: 0, min: bm + sm, want: Math.max(bm, (bed.area * 1e6) / w) + Math.max(sm, areaMm(parts) / w) });
+  }
+  const order = [bed, ...parts.filter((p) => p.name.startsWith("Dressing")), ...parts.filter((p) => !p.name.startsWith("Dressing"))];
+  const min = order.reduce((t, c) => t + plainMin(c, w, T), 0);
+  out.push({ kind: "stack", ww: 0, min, want: Math.max(min, areaMm(g) / w) });
+  return out.filter((f) => Number.isFinite(f.min));
+}
+function cellMin(c: Cell, w: number, T: boolean) {
+  if (c.row) return rowFit(c.row, w, T).len;
+  if (!c.group) return plainMin(c, w, T);
+  const fs = forms(c.group, w, T);
+  return fs.length ? Math.min(...fs.map((f) => f.min)) : Infinity;
+}
+function cellWant(c: Cell, w: number, T: boolean) {
+  if (c.row) return Math.max(rowFit(c.row, w, T).len, (c.area * 1e6) / w);
+  if (!c.group) return Math.max((c.area * 1e6) / w, plainMin(c, w, T));
+  return forms(c.group, w, T)[0]?.want ?? Infinity;
+}
+/** Width of the far room in a row (and the length the row then needs), the split that keeps the row shortest. */
+function rowFit(r: Cell[], w: number, T: boolean) {
+  const [near, far] = r;
+  let best = { wf: 0, len: Infinity };
+  for (let wf = dims(far, T).minW; w - wf >= dims(near, T).minW; wf += 100) {
+    const len = Math.max(plainMin(near, w - wf, T), plainMin(far, wf, T), r10(Math.max(near.area * 1e6 / (w - wf), far.area * 1e6 / wf) * 0.85));
+    if (len < best.len) best = { wf, len };
+  }
+  return best;
+}
+/** Which room can sit beyond which, away from the passage, and still have a door: it opens into the room by the passage. */
+const ROW_OK: Partial<Record<RoomKind, RoomKind[]>> = { kitchen: ["dining", "living"], puja: ["living", "dining"], store: ["kitchen", "dining", "living"], utility: ["kitchen"] };
+/** Put rooms side by side across a crowded side while that shortens it: kitchen beside dining, puja beside living … */
+function pairUp(cells: Cell[], w: number, len: number, T: boolean): Cell[] {
+  const out = [...cells];
+  const total = () => out.reduce((t, c) => t + cellMin(c, w, T), 0);
+  for (let guard = 0; guard < 6 && total() > len; guard++) {
+    let best: { i: number; j: number; save: number; cell: Cell } | null = null;
+    out.forEach((far, j) => {
+      if (far.row || far.group || !ROW_OK[far.kind]) return;
+      out.forEach((near, i) => {
+        if (i === j || near.row || near.group || !ROW_OK[far.kind]!.includes(near.kind)) return;
+        const cell: Cell = { name: near.name, kind: near.kind, area: near.area + far.area, minW: near.minW + far.minW, minD: Math.max(near.minD, far.minD), row: [near, far] };
+        const save = cellMin(near, w, T) + cellMin(far, w, T) - cellMin(cell, w, T);
+        if (save > 0 && (!best || save > best.save)) best = { i, j, save, cell };
+      });
+    });
+    if (!best) break;
+    const b2: { i: number; j: number; cell: Cell } = best;
+    out[b2.i] = b2.cell; out.splice(b2.j, 1);
+  }
+  return out;
+}
+/** Split a length into parts in proportion to their weights, each at least its minimum, exact to the mm. */
+const split = (total: number, weights: number[], mins: number[]) => columns(total, weights, mins) ?? weights.map((_, i) => (i < weights.length - 1 ? r10(total / weights.length) : total - r10(total / weights.length) * (weights.length - 1)));
+/** A bedroom and its own toilet and dressing (they follow it in the list) become one cell, laid out together. */
+function groups(cells: Cell[]): Cell[] {
+  const out: Cell[] = [];
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    if (c.kind !== "bedroom") { out.push(c); continue; }
+    const g = [c];
+    while (i + 1 < cells.length && /^(Toilet|Dressing) \(/.test(cells[i + 1].name)) g.push(cells[++i]);
+    out.push(g.length > 1 ? { name: c.name, kind: "bedroom", area: g.reduce((t, x) => t + x.area, 0), minW: c.minW, minD: c.minD, group: g } : c);
+  }
+  return out;
+}
+/** The rooms of one cell in the rectangle it was given. The wing goes on the outer wall (`wingAtX`: at x) so the toilet gets a window. */
+function emit(c: Cell, x: number, y: number, w: number, h: number, wingAtX: boolean, T: boolean): LRect[] {
+  // a very wide side on a big plot: the room keeps a sensible width by the passage, the rest is open space on the outer wall
+  const cap = c.row ? Infinity : absArea(c);
+  if (isFinite(cap) && (w * h) / 1e6 > cap * 1.25) {
+    const wr = r10(Math.max((cap * 1e6) / h, c.group ? 4800 : Math.max(c.minW, 3000)));
+    if (w - wr >= 1500) {
+      const open: LRect = { name: "Open court", kind: "balcony", x: wingAtX ? x : x + wr, y, w: w - wr, h };
+      return [...emit(c, wingAtX ? x + w - wr : x, y, wr, h, wingAtX, T), open];
+    }
+  }
+  if (c.kind === "toilet" && !c.group && w >= 3300) {
+    // a shared toilet across a wide side: the toilet on the outer wall, a wash area with the basin by the passage
+    const tw = Math.min(clamp(r10((c.area * 1e6) / h), 1500, 2400), w - 1200);
+    return wingAtX ? [{ name: c.name, kind: c.kind, x, y, w: tw, h }, { name: "Wash area", kind: "wash", x: x + tw, y, w: w - tw, h }]
+      : [{ name: "Wash area", kind: "wash", x, y, w: w - tw, h }, { name: c.name, kind: c.kind, x: x + w - tw, y, w: tw, h }];
+  }
+  if (c.row) {
+    // the near room by the passage (opposite the outer wall), the far room beyond it
+    const [near, far] = c.row, wf = rowFit(c.row, w, T).wf || r10(w / 2);
+    return wingAtX ? [{ name: far.name, kind: far.kind, x, y, w: wf, h }, { name: near.name, kind: near.kind, x: x + wf, y, w: w - wf, h }]
+      : [{ name: near.name, kind: near.kind, x, y, w: w - wf, h }, { name: far.name, kind: far.kind, x: x + w - wf, y, w: wf, h }];
+  }
+  if (!c.group) return [{ name: c.name, kind: c.kind, x, y, w, h }];
+  const g = c.group, [bed, ...parts] = g;
+  const fs = forms(g, w, T);
+  const f = fs.find((x2) => x2.min <= h + 1) ?? [...fs].sort((a, b) => a.min - b.min)[0];
+  const out: LRect[] = [];
+  if (f?.kind === "wing") {
+    const ww = f.ww, bx = wingAtX ? x + ww : x, wx = wingAtX ? x : x + w - ww;
+    out.push({ name: bed.name, kind: bed.kind, x: bx, y, w: w - ww, h });
+    const most = parts.reduce((t, p) => t + Math.max(up10(Math.max(dims(p, T).minD, nbcLen(p, ww))), r10((1.3 * p.area * 1e6) / ww)), 0);
+    if (h - most >= 1200) parts.push({ name: `Wardrobe (${bed.name.replace(" Bedroom", "").replace("'s", "")})`, kind: "store", area: ((h - most) * ww) / 1e6, minW: ww, minD: 1200 });
+    const lens = split(h, parts.map((p) => p.area), parts.map((p) => up10(Math.max(dims(p, T).minD, nbcLen(p, ww)))));
+    let yy = y + h;
+    parts.forEach((p, i) => { yy -= lens[i]; out.push({ name: p.name, kind: p.kind, x: wx, y: yy, w: ww, h: lens[i] }); });
+  } else if (f?.kind === "strip") {
+    const sm = up10(Math.max(...parts.map((p) => Math.max(dims(p, T).minD, nbcLen(p, w / parts.length)))));
+    const [bl, sl] = split(h, [bed.area, Math.max(areaMm(parts) / 1e6, (sm * w) / 1e6)], [plainMin(bed, w, T), sm]);
+    out.push({ name: bed.name, kind: bed.kind, x, y: y + sl, w, h: bl });
+    const ws = split(w, parts.map((p) => p.area), parts.map((p) => dims(p, T).minW));
+    let xx = x;
+    parts.forEach((p, i) => { out.push({ name: p.name, kind: p.kind, x: xx, y, w: ws[i], h: sl }); xx += ws[i]; });
+  } else {
+    const order = [bed, ...parts.filter((p) => p.name.startsWith("Dressing")), ...parts.filter((p) => !p.name.startsWith("Dressing"))];
+    const ls = split(h, order.map((p) => p.area), order.map((p) => plainMin(p, w, T)));
+    let yy = y + h;
+    order.forEach((p, i) => { yy -= ls[i]; out.push({ name: p.name, kind: p.kind, x, y: yy, w, h: ls[i] }); });
+  }
+  return out;
+}
+
 /** Rooms that can be left out with a warning when a floor is full: the extras, not the rooms a home needs. */
 const SOFT = /^(Utility|Store|Study|Drawing room|Home gym)$/;
 /** Which cell to give up first when a stack overflows: the last optional one, else the last one. */
 function dropIndex(cells: Cell[]) {
-  for (let i = cells.length - 1; i >= 0; i--) if (SOFT.test(cells[i].name)) return i;
-  return cells.length - 1;
+  // optional rooms first, then the nice-to-haves (puja, sit-out, lounge, dining), and only then bedrooms, toilets and the kitchen
+  const rank = (c: Cell) => (SOFT.test(c.name) ? 0 : ["puja", "sitout", "garden", "balcony", "other"].includes(c.kind) || /lounge/i.test(c.name) ? 1 : c.kind === "dining" ? 2 : 3);
+  let best = cells.length - 1;
+  for (let i = cells.length - 1; i >= 0; i--) if (rank(cells[i]) < rank(cells[best])) best = i;
+  return best;
 }
 
 const sideOpen = (b: HomeBrief, li: number, Ll: number, Wl: number): LRect[] => {
@@ -376,61 +654,126 @@ const sideOpen = (b: HomeBrief, li: number, Ll: number, Wl: number): LRect[] => 
  * to the back; rooms stack along it on both sides, so every room opens onto it. Living and the sit-out
  * are on one side, parking and the bedrooms on the other. With more than one floor the stair (and lift)
  * sits at the back of the public side, at the same place on every floor. Guillotine cuts only, so rooms tile exactly.
+ * A bedroom's own toilet and dressing sit beside it when the side is wide enough, else behind it.
+ * With `b.tight` every room may go down to its NBC minimum, for plots where the usual sizes don't fit.
  */
-function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string[], dropped: string[]): LRect[] {
+/** Widths to try for the private side of the spine, the usual 46% first. */
+function spineWidths(b: HomeBrief) {
+  const sideW = b.plotW - 2 * b.sideSetback - (b.tight ? 900 : 1050);
+  const base = r10(clamp(sideW * 0.46, 3000, Math.min(4200, sideW - 2400)));
+  return { base, all: [...new Set([base, 4500, 4800, 5100, 3600, 3300, 3000])].filter((v) => v >= 3000 && v <= sideW - 2400) };
+}
+function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string[], dropped: string[], sc?: { v: number }): LRect[] {
+  const T = !!b.tight;
   const Wl = b.plotW, Ll = b.plotD;
   const out: LRect[] = sideOpen(b, li, Ll, Wl);
   const inner = { x: b.sideSetback, w: Wl - 2 * b.sideSetback };
   const top = b.rearSetback;
   const L = Ll - top; // length available along the spine
   const { front, pub, priv } = programme(b, li, alloc);
+  const privG = groups(priv);
   const multi = b.floors > 1;
-  const corridor = 1050;
+  const corridor = T ? 900 : 1050;
   const sideW = inner.w - corridor;
+  const minLen = (c: Cell, w: number) => cellMin(c, w, T);
+  const fits = (cells: Cell[], w: number, len: number) => cells.reduce((t, c) => t + minLen(c, w), 0) <= len || pairUp(cells, w, len, T).reduce((t, c) => t + minLen(c, w), 0) <= len;
+  const fill = (cells: Cell[], w: number, len: number) => cells.reduce((t, c) => t + cellWant(c, w, T), 0) / Math.max(1, len);
+  const stack = (cells: Cell[], x: number, w: number, len: number, label: string, wingAtX: boolean): LRect[] => {
+    // front cells at the bottom (high y), then the rest going back
+    // give up rooms one at a time from the unpaired list (so a utility paired with the kitchen can still go first)
+    const pool = [...cells];
+    const arrange = () => (fits(pool, w, len) && pool.reduce((t, c) => t + minLen(c, w), 0) <= len ? [...pool] : pairUp(pool, w, len, T));
+    let kept = arrange();
+    while (pool.length && !fits(kept, w, len)) { dropped.push(pool.splice(dropIndex(pool), 1)[0].name); kept = arrange(); }
+    if (!kept.length) return [];
+    const mins = kept.map((c) => minLen(c, w));
+    const wants = kept.map((c, i) => Math.max(mins[i], cellWant(c, w, T)));
+    const lens = columns(len, wants, mins);
+    if (!lens) { dropped.push(...kept.map((c) => c.name)); return []; }
+    // toilets, stores and parking don't balloon to fill a long side, and the rooms you live in grow to about
+    // twice their usual size at most: the spare length goes to the living rooms first, then to open space
+    const service = (c: Cell) => !c.group && !c.row && (["toilet", "store", "utility", "puja", "porch"].includes(c.kind) || c.name.startsWith("Dressing ("));
+    let spare = 0;
+    const most = (c: Cell, i: number) => r10(Math.max(mins[i], Math.min((absArea(c) * 1e6) / w, (c.kind === "bedroom" ? 1.5 : 2) * wants[i])));
+    kept.forEach((c, i) => { const cap = service(c) ? r10(Math.max(mins[i], 1.3 * c.area * 1e6 / w)) : most(c, i); if (lens[i] > cap) { spare += lens[i] - cap; lens[i] = cap; } });
+    const grow = kept.map((c, i) => (!service(c) ? i : -1)).filter((i) => i >= 0);
+    const room = grow.map((i) => Math.max(0, most(kept[i], i) - lens[i]));
+    const take = Math.min(spare, room.reduce((t, x) => t + x, 0));
+    if (take > 0) {
+      const tot = room.reduce((t, x) => t + x, 0);
+      let given = 0;
+      grow.forEach((i, k) => { const add = k === grow.length - 1 ? take - given : r10(take * room[k] / tot); lens[i] += add; given += add; });
+      spare -= take;
+    }
+    if (spare >= 1500) { kept.push({ name: label, kind: "other", area: spare * w / 1e6, minW: 0, minD: 0 }); lens.push(spare); spare = 0; }
+    else if (spare > 0) {
+      const to = grow.length ? grow : kept.map((_, i) => i);
+      let given = 0;
+      to.forEach((i, k) => { const add = k === to.length - 1 ? spare - given : r10(spare / to.length); lens[i] += add; given += add; });
+    }
+    let y = Ll;
+    return kept.flatMap((c, i) => { y -= lens[i]; return emit(c, x, y, w, lens[i], wingAtX, T); });
+  };
   if (sideW < 3000 + 2400) {
     // narrow plot: one stack of rooms beside a 900 mm side passage
     const pw = 900, w = inner.w - pw;
-    if (w < 3000) { dropped.push(`a ${formatLen(inner.w)} wide plot (needs at least ${formatLen(3000 + pw)})`); return out; }
+    if (w < (T ? 2400 : 3000)) { dropped.push(`a ${formatLen(inner.w)} wide plot (needs at least ${formatLen(3000 + pw)})`); return out; }
     const core = multi ? coreRects(inner.x + pw, top, w, b.lift, "stacked") : { rects: [], len: 0 };
     out.push(...core.rects);
-    const Lr = L - core.len;
-    const cells = [...front, ...pub, ...priv];
-    const minL = (c: Cell) => Math.max(c.minD, Math.ceil((MIN_ROOM[c.kind]?.area ?? 0) * 1e6 / w));
-    const kept = [...cells];
-    while (kept.length && kept.reduce((t, c) => t + minL(c), 0) > Lr) dropped.push(kept.splice(dropIndex(kept), 1)[0].name);
-    const lens = columns(Lr, kept.map((c) => Math.max(c.area * 1e6 / w, minL(c))), kept.map(minL));
-    if (!lens) { dropped.push("rooms"); return out; }
-    let y = Ll;
-    kept.forEach((c, i) => { y -= lens[i]; out.push({ name: c.name, kind: c.kind, x: inner.x + pw, y, w, h: lens[i] }); });
+    out.push(...stack([...front, ...pub, ...privG], inner.x + pw, w, L - core.len, "Open space", false));
     out.push({ name: "Passage", kind: "passage", x: inner.x, y: top, w: pw, h: L });
     return out;
   }
-  // left (private) side gets the bedrooms; its width fits a bedroom comfortably
-  const leftW = r10(clamp(sideW * 0.46, 3000, Math.min(4200, sideW - 2400)));
-  const rightW = sideW - leftW;
-  const rightX = inner.x + leftW + corridor;
-  const core = multi ? coreRects(rightX, top, rightW, b.lift, "stacked") : { rects: [], len: 0 };
-  const lenOf = { left: L, right: L - core.len };
   const parking = front.find((c) => c.kind === "porch");
   const others = front.filter((c) => c !== parking);
-  const leftCells: Cell[] = [...(parking ? [parking] : []), ...priv];
-  const rightCells: Cell[] = [...others, ...pub];
-  const minLen = (c: Cell, w: number) => Math.max(c.minW > w ? Infinity : 0, c.minD, Math.ceil((MIN_ROOM[c.kind]?.area ?? 0) * 1e6 / w), c.kind === "porch" ? c.minD : 0);
-  const fits = (cells: Cell[], w: number, len: number) => cells.reduce((t, c) => t + minLen(c, w), 0) <= len;
-  const fitsL = () => fits(leftCells, leftW, lenOf.left), fitsR = () => fits(rightCells, rightW, lenOf.right);
-  // rebalance: move public cells to the private side (after the bedrooms) or toilets to the public side while one side overflows
-  for (let guard = 0; guard < 6 && !fitsR() && fitsL(); guard++) {
-    const mv = [...rightCells].reverse().find((c) => !["living", "sitout", "garden", "porch", "balcony"].includes(c.kind));
-    if (!mv) break;
-    rightCells.splice(rightCells.indexOf(mv), 1); leftCells.push(mv);
-    if (!fitsL()) { leftCells.pop(); rightCells.push(mv); break; }
+  const NOMOVE = ["living", "sitout", "garden", "porch", "balcony"];
+  /** Share the rooms between the two sides for a private side lw wide. */
+  const assign = (lw: number) => {
+    const rw = sideW - lw;
+    const lenL = L, lenR = L - (multi ? coreRects(0, 0, rw, b.lift, "stacked").len : 0);
+    const Lc: Cell[] = [...(parking ? [parking] : []), ...privG];
+    const Rc: Cell[] = [...others, ...pub];
+    const fL = () => fits(Lc, lw, lenL), fR = () => fits(Rc, rw, lenR);
+    // one side overflows: move a room across to the other side, the one that fits there
+    for (let guard = 0; guard < 12; guard++) {
+      if (!fR() && fL()) {
+        const mv = [...Rc].reverse().find((c) => !NOMOVE.includes(c.kind) && fits([...Lc, c], lw, lenL));
+        if (!mv) break;
+        Rc.splice(Rc.indexOf(mv), 1); Lc.push(mv);
+      } else if (!fL()) {
+        const rank = (c: Cell) => (c.kind === "toilet" && c.name.startsWith("Common") ? 0 : c.kind === "bedroom" ? 1 : 2);
+        const mv = [...Lc].reverse().filter((c) => c.kind !== "porch").sort((a, c2) => rank(a) - rank(c2)).find((c) => fits([...Rc, c], rw, lenR));
+        if (!mv) break;
+        Lc.splice(Lc.indexOf(mv), 1); Rc.push(mv);
+      } else break;
+    }
+    // even out a lopsided floor (a lone toilet stretched down one side while the other is crowded)
+    for (let guard = 0; guard < 8 && fL() && fR(); guard++) {
+      const fl = fill(Lc, lw, lenL), fr = fill(Rc, rw, lenR);
+      if (Math.abs(fl - fr) < 0.15) break;
+      const from = fr > fl ? Rc : Lc, to = fr > fl ? Lc : Rc;
+      const mv = [...from].reverse().find((c) => !NOMOVE.includes(c.kind) && (from === Rc || from.filter((x) => x.kind !== "porch").length > 1));
+      if (!mv) break;
+      const F2 = from.filter((c) => c !== mv), T2 = [...to, mv];
+      const [L2, R2] = from === Rc ? [T2, F2] : [F2, T2];
+      if (!fits(L2, lw, lenL) || !fits(R2, rw, lenR) || Math.abs(fill(L2, lw, lenL) - fill(R2, rw, lenR)) >= Math.abs(fl - fr)) break;
+      from.splice(from.indexOf(mv), 1); to.push(mv);
+    }
+    return { Lc, Rc, ok: fL() && fR(), imb: Math.abs(fill(Lc, lw, lenL) - fill(Rc, rw, lenR)), over: Math.max(0, Lc.reduce((t, c) => t + minLen(c, lw), 0) - lenL) + Math.max(0, Rc.reduce((t, c) => t + minLen(c, rw), 0) - lenR) };
+  };
+  // the private side is usually 46% of the width (a bedroom wide); try a few widths and keep the one that fits best
+  const { base, all } = spineWidths(b);
+  // with more than one floor the width is chosen for the whole house, so the stair stays put
+  const cands = b.spineW && all.includes(b.spineW) ? [b.spineW] : all;
+  let best = { lw: base, a: assign(base), score: Infinity };
+  for (const lw of cands) {
+    const a = lw === base ? best.a : assign(lw);
+    const score = (a.ok ? 0 : 100 + a.over / 100) + a.imb + Math.abs(lw - base) / 20000;
+    if (score < best.score) best = { lw, a, score };
   }
-  for (let guard = 0; guard < 6 && !fitsL() && fitsR(); guard++) {
-    const mv = [...leftCells].reverse().find((c) => c.kind === "toilet" && c.name.startsWith("Common"));
-    if (!mv) break;
-    leftCells.splice(leftCells.indexOf(mv), 1); rightCells.push(mv);
-    if (!fitsR()) { rightCells.pop(); leftCells.push(mv); break; }
-  }
+  const leftW = best.lw, rightW = sideW - leftW, rightX = inner.x + leftW + corridor;
+  const { Lc: leftCells, Rc: rightCells } = best.a;
+  const core = multi ? coreRects(rightX, top, rightW, b.lift, "stacked") : { rects: [], len: 0 };
   // a side left with nothing on it (a floor the client kept light): fill it so the floor still tiles
   const FRONT = ["sitout", "garden", "porch", "balcony"];
   if (!leftCells.length) {
@@ -440,22 +783,12 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
     else leftCells.push({ name: "Open space", kind: "other", area: 12, minW: 3000, minD: 3000 });
   }
   if (!rightCells.some((c) => !FRONT.includes(c.kind))) rightCells.push({ name: "Open hall", kind: "other", area: 12, minW: 2400, minD: 3000 });
-  const stack = (cells: Cell[], x: number, w: number, len: number): LRect[] => {
-    // front cells at the bottom (high y), then the rest going back
-    const kept = [...cells];
-    while (kept.length && !fits(kept, w, len)) dropped.push(kept.splice(dropIndex(kept), 1)[0].name);
-    if (!kept.length) return [];
-    const mins = kept.map((c) => minLen(c, w));
-    const lens = columns(len, kept.map((c) => Math.max(c.area * 1e6 / w, minLen(c, w))), mins);
-    if (!lens) { dropped.push(...kept.map((c) => c.name)); return []; }
-    let y = Ll;
-    return kept.map((c, i) => { y -= lens[i]; return { name: c.name, kind: c.kind, x, y, w, h: lens[i] }; });
-  };
-  out.push(...stack(leftCells, inner.x, leftW, lenOf.left));
+  out.push(...stack(leftCells, inner.x, leftW, L, "Open space", true));
   out.push({ name: "Passage", kind: "passage", x: inner.x + leftW, y: top, w: corridor, h: L });
   out.push(...core.rects);
-  out.push(...stack(rightCells, rightX, rightW, lenOf.right));
+  out.push(...stack(rightCells, rightX, rightW, L - core.len, "Open bay", false));
   if (L * inner.w / 1e6 < [...leftCells, ...rightCells].reduce((t, c) => t + c.area, 0) * 0.9) warn.push("Rooms are sized close to their minimums to fit the plot.");
+  if (sc) sc.v = best.score;
   return out;
 }
 
@@ -522,7 +855,13 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
   let privD = priv.length ? r10(Math.max(3000, Math.min(across - corridor - 3000, (across - corridor) * (privA / (pubA + privA))))) : 0;
   // deep enough private zone lets attached toilets sit behind bedrooms
   if (priv.some((c) => c.split) && privD < 4800 && across - corridor - 3000 >= 4800) privD = 4800;
-  const pubD = across - corridor - privD;
+  // a big plot: keep rooms to sensible depths and leave the rest as an open garden (a terrace upstairs) at the back
+  if (privD > (priv.some((c) => c.split) ? 6600 : 5000)) privD = priv.some((c) => c.split) ? 6600 : 5000;
+  const pubFull = across - corridor - privD;
+  const pubD = Math.min(pubFull, 6600);
+  const lead = pubFull - pubD >= 1500 ? pubFull - pubD : 0;
+  const pubDd = pubD + (lead ? 0 : pubFull - pubD);
+  if (lead) out.push(horizontal ? { name: li > 0 ? "Open terrace" : "Back garden", kind: li > 0 ? "balcony" : "garden", x: body.x, y: body.y, w: body.w, h: lead } : { name: li > 0 ? "Open terrace" : "Side garden", kind: li > 0 ? "balcony" : "garden", x: body.x, y: body.y, w: lead, h: body.h });
   const privCells = priv.map((c) => (c.split && privD < 4800 ? { ...c, area: c.area - 3.6, split: undefined } : c));
   // toilets that could not sit behind their bedroom become columns next to it
   const flatPriv: Cell[] = [];
@@ -531,17 +870,19 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
     const orig = priv.find((p0) => p0.name === c.name);
     if (orig?.split && !c.split) flatPriv.push({ name: orig.split[0].name, kind: "toilet", area: 3.6, minW: 1500, minD: 1800 });
   }
-  const privRects = band(0, 0, along, privD, flatPriv, dropped);
+  // a shared toilet in a deep band: the toilet at the back, a wash area with the basin by the passage
+  const washy = (cs: Cell[], D: number) => cs.map((c) => (c.kind === "toilet" && !c.name.startsWith("Toilet (") && D >= 3600 ? { name: "Wash area", kind: "wash" as RoomKind, area: c.area, minW: c.minW, minD: 1000, split: [{ name: c.name, kind: "toilet" as RoomKind, depth: 2100 }] } : c));
+  const privRects = band(0, 0, along, privD, washy(flatPriv, privD), dropped);
   // public zone: back at the corridor; living last so it is at the front corner in vertical mode
-  const pubRects = band(0, 0, along, pubD, pub, dropped).map((r) => ({ ...r, y: pubD - r.y - r.h }));
+  const pubRects = band(0, 0, along, pubDd, washy(pub, pubDd), dropped).map((r) => ({ ...r, y: pubDd - r.y - r.h }));
   const place = (r: LRect, off: number): LRect => {
     if (horizontal) return { ...r, x: body.x + r.x, y: body.y + off + r.y };
     // vertical corridor: zone "along" runs front-to-back (y), depth runs across (x)
     return { ...r, x: body.x + off + r.y, y: body.y + r.x, w: r.h, h: r.w };
   };
-  out.push(...privRects.map((r) => place(r, 0)));
-  if (corridor) out.push(horizontal ? { name: "Passage", kind: "passage", x: body.x, y: body.y + privD, w: body.w, h: corridor } : { name: "Passage", kind: "passage", x: body.x + privD, y: body.y, w: corridor, h: body.h });
-  out.push(...pubRects.map((r) => place(r, privD + corridor)));
+  out.push(...privRects.map((r) => place(r, lead)));
+  if (corridor) out.push(horizontal ? { name: "Passage", kind: "passage", x: body.x, y: body.y + lead + privD, w: body.w, h: corridor } : { name: "Passage", kind: "passage", x: body.x + lead + privD, y: body.y, w: corridor, h: body.h });
+  out.push(...pubRects.map((r) => place(r, lead + privD + corridor)));
   // front band: columns across the frontage
   out.push(...band(inner.x, Ll - frontD, inner.w, frontD, front, dropped));
   return out;
@@ -553,7 +894,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   const F = brief.floors, flats = brief.floorUse === "flats" && F > 1;
   if (brief.plotW < 6000 || brief.plotD < 9000) errors.push(`The plot (${formatLen(brief.plotW)} × ${formatLen(brief.plotD)}) is too small for a full home; the smallest supported is 20'-0" × 30'-0".`);
   const maxB = maxBedrooms(F, brief.floorUse);
-  if (brief.bedrooms < 1 || brief.bedrooms > maxB) errors.push(`With ${floorLabel(F)}${flats ? " as separate flats" : ""}, bedrooms must be between 1 and ${maxB}${flats ? " per flat" : ""}.`);
+  if (brief.bedrooms < (customOn(brief) ? 0 : 1) || (brief.bedrooms > maxB && !customOn(brief))) errors.push(`With ${floorLabel(F)}${flats ? " as separate flats" : ""}, bedrooms must be between 1 and ${maxB}${flats ? " per flat" : ""}.`);
   if (brief.bathrooms < 1) errors.push("At least one bathroom is needed.");
   if (errors.length) return { plans: [], report: { ok: false, errors, warnings, checks: [], vastu: [] } };
   if (customOn(brief)) {
@@ -567,9 +908,19 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   const layAll = (bb: HomeBrief) => {
     const warn: string[] = [];
     const alloc = allocate(bb, warn);
+    const cost = (r: { dropped: string[] }[]) => r.reduce((t, x) => t + x.dropped.reduce((u, d) => u + (SOFT.test(d) ? 1 : 10), 0), 0);
     const run = (fn: typeof layoutSpine) => levels.map((li) => { const dropped: string[] = [], w: string[] = []; return { local: fn(bb, li, alloc, w, dropped), dropped, warn: w }; });
-    const cost = (r: ReturnType<typeof run>) => r.reduce((t, x) => t + x.dropped.reduce((u, d) => u + (SOFT.test(d) ? 1 : 10), 0), 0);
     let laid = run(layoutSpine);
+    if (F > 1) {
+      // one private-side width for every floor (the stair core sits beside it): the one that fits the house best
+      let best = Infinity;
+      for (const lw of spineWidths(bb).all) {
+        const sc = levels.map(() => ({ v: 0 }));
+        const r = levels.map((li) => { const dropped: string[] = [], w: string[] = []; return { local: layoutSpine({ ...bb, spineW: lw }, li, alloc, w, dropped, sc[li]), dropped, warn: w }; });
+        const v = cost(r) * 1000 + sc.reduce((t, x) => t + x.v, 0);
+        if (v < best) { best = v; laid = r; }
+      }
+    }
     if (cost(laid) || bb.plotW - 2 * bb.sideSetback > 13000) {
       const alt = run(layoutFloor);
       if (!cost(alt) || cost(alt) < cost(laid)) laid = alt;
@@ -581,6 +932,15 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
     const stilt = layAll({ ...brief, stilt: true });
     if (!stilt.hard(0).length) { brief.stilt = true; res = stilt; warnings.push(`A full flat doesn't fit on the ground floor${brief.parking === "car" || brief.parking === "two-cars" ? " with car parking" : ""}, so the ground floor is stilt parking and the ${F - 1} flat${F > 2 ? "s start" : " is"} on the first floor.`); }
   }
+  // the usual sizes don't fit: let rooms go down to their NBC minimums, and say which ones did
+  const usualFull = levels.map((li) => res.hard(li).length > 0);
+  let tight = false;
+  if (usualFull.some(Boolean)) {
+    const t = layAll({ ...brief, tight: true });
+    const n = (r: typeof res) => levels.reduce((u, li) => u + r.hard(li).length, 0);
+    if (n(t) < n(res)) { res = t; tight = true; }
+  }
+  const floorFit = levels.map((li) => (res.hard(li).length ? "full" : tight && usualFull[li] ? "tight" : "ok") as "ok" | "tight" | "full");
   const { laid, alloc } = res;
   warnings.push(...res.warn);
   if (!flats && F > 1 && !customOn(brief)) {
@@ -595,9 +955,21 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
     const soft = l.dropped.filter((d) => SOFT.test(d)), hard = l.dropped.filter((d) => !SOFT.test(d));
     if (soft.length && !hard.length) warnings.push(`${where}no room left for ${soft.join(", ").toLowerCase()}, so ${soft.length > 1 ? "they were" : "it was"} left out.`);
     if (!hard.length) return;
-    errors.push(`${where}${where ? "n" : "N"}ot enough space for ${l.dropped.join(", ")}. Try ${[(li > 0 || F === 1) && F < MAX_FLOORS && !flats ? (F === 1 ? "2 floors (G + 1)" : "one more floor") : "", brief.parking === "car" || brief.parking === "two-cars" ? "bike parking instead of car parking" : "", brief.rearSetback > 0 ? "a smaller rear setback" : "", brief.bedrooms > 1 ? "one bedroom fewer" : "", brief.lift ? "no lift" : "", li === 0 && !flats && F > 1 && brief.elderly > 0 && brief.elderlyGround ? (brief.lift ? "the elders' bedroom upstairs, since the lift reaches it" : "the elders' bedroom upstairs") : ""].filter(Boolean).join(", or ")}.`);
+    const gone = hard.map((d) => d.replace(/^room for bedrooms.*/, "the bedrooms"));
+    errors.push(`${where}${where ? "t" : "T"}he plot is too small for ${gone.join(", ")}${F > 1 ? " on this floor" : ""}, even with every room at its smallest legal size.`);
   });
-  if (errors.length) return { plans: [], report: { ok: false, errors, warnings: [...new Set(warnings)], checks: [], vastu: [] } };
+  if (errors.length) {
+    const fixes = input.quick ? [] : suggestFixes(brief, floorFit, alloc, laid.map((l) => l.dropped));
+    if (fixes.length) errors.push(`These would make it fit: ${fixes.map((f) => f.label.charAt(0).toLowerCase() + f.label.slice(1)).join("; or ")}.`);
+    else if (!input.quick) {
+      // nothing small is enough: say how much room the floor really has
+      const iw = brief.plotW - 2 * brief.sideSetback, il = brief.plotD - brief.rearSetback - frontDepth(brief);
+      const room = Math.max(0, (iw * il - (F > 1 ? iw * 2400 : 0) - 900 * il) / 1e6);
+      const worst = floorFit.findIndex((x) => x === "full");
+      errors.push(`After setbacks${F > 1 ? ", the stair" : ""}${brief.parking !== "none" ? " and parking" : ""}, the ${F > 1 ? levelName(worst).toLowerCase() : "house"} ${room < 10 ? "has almost no room left for rooms" : `has about ${Math.round(room)} m² for rooms`}. Fewer rooms on ${F > 1 ? "that floor" : "it"}, moving some to another floor, or a bigger plot would make it fit.`);
+    }
+    return { plans: [], report: { ok: false, errors, warnings: [...new Set(warnings)], checks: [], vastu: [], floorFit, fixes, left: levels.reduce((t, li) => t + res.hard(li).length, 0) } };
+  }
 
   // world transform; one mirror choice for the whole building (so the floors stack), the better Vastu score wins
   const W = brief.facing === "e" || brief.facing === "w" ? brief.plotD : brief.plotW;
@@ -651,8 +1023,132 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
     if (eb) g.notes?.push(`${eb.name}: use 1000 mm wide doors, anti-skid floor in the toilet, grab bars near the WC and shower, and a night light.`);
   }
   if (brief.wheelchair) plans[0].notes?.push("Wheelchair access: 1000 mm doors to rooms, 900 mm to toilets, a ramp at 1:12 beside the entrance steps.");
+  // ---- the client's own rules, checked on the finished plan ----
+  const connections = (brief.connections ?? []).map((c) => ({ ...c, ...connectionCheck(plans, c) }));
+  if (brief.pujaClear && F > 1) {
+    const bad: string[] = [];
+    plans.forEach((p, li) => p.rooms.filter((r) => r.kind === "puja").forEach((pj) => {
+      const above = plans[li + 1]?.rooms.filter((r) => (r.kind === "toilet" || r.kind === "bedroom") && r.x < pj.x + pj.w - 50 && r.x + r.w > pj.x + 50 && r.y < pj.y + pj.h - 50 && r.y + r.h > pj.y + 50) ?? [];
+      bad.push(...above.map((r) => `${r.name} on the ${levelName(li + 1).toLowerCase()}`));
+    }));
+    warnings.push(...(bad.length ? [`Above the mandir: ${bad.join(", ")}. The architect should swap rooms on that floor so nothing but a passage or open space sits over it.`] : []));
+    connections.push({ a: "Mandir", b: "Toilet or bedroom above", how: "apart", ok: !bad.length, detail: bad.length ? `${bad.join(", ")} sits above it` : "nothing above it" });
+  }
   const ok = checks.every((c) => c.ok);
-  return { plans, report: { ok, errors, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
+  // rooms that went under their usual size to fit
+  const USUAL: Partial<Record<RoomKind, number>> = { bedroom: 3000, living: 3000, dining: 2400, kitchen: 2100, toilet: 1500, study: 2400 };
+  const smaller = tight ? plans.flatMap((p, li) => p.rooms.filter((r) => (USUAL[r.kind] ?? 0) - 1 > Math.min(r.w, r.h)).map((r) => `${r.name}${F > 1 ? ` (${levelName(li).toLowerCase()})` : ""} ${formatLen(r.w)} × ${formatLen(r.h)}`)) : [];
+  if (smaller.length) warnings.unshift(`To fit everything you asked for, ${smaller.length === 1 ? "one room is" : `${smaller.length} rooms are`} smaller than usual but still above the legal minimum: ${smaller.join(", ")}.`);
+  return { plans, report: { ok, errors, floorFit, smaller, connections, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
+}
+
+/** Which rooms a connection's name means: the entrance is the sit-out or porch (else the ground-floor living). */
+function roomsCalled(plans: Plan[], n: string): { li: number; r: Room }[] {
+  const all = plans.flatMap((p, li) => p.rooms.map((r) => ({ li, r })));
+  const by: Record<string, (r: Room) => boolean> = {
+    "Living room": (r) => r.kind === "living" && /^(Family )?Living/.test(r.name), "Drawing room": (r) => r.name.startsWith("Drawing"),
+    Dining: (r) => r.kind === "dining", Kitchen: (r) => r.kind === "kitchen", Mandir: (r) => r.kind === "puja", Utility: (r) => r.kind === "utility",
+    Store: (r) => r.kind === "store" && r.name.startsWith("Store"), Study: (r) => r.name.startsWith("Study"), Library: (r) => r.name.startsWith("Library"),
+    "Family lounge": (r) => r.name.startsWith("Family lounge"), Hall: (r) => /hall$/i.test(r.name) && r.kind === "living",
+    "Home gym": (r) => r.name.startsWith("Home gym"), "Home theatre": (r) => r.name.startsWith("Home theatre"), "Play room": (r) => r.name.startsWith("Play room"),
+    "Staff room": (r) => r.name.startsWith("Staff room"), "Swimming pool": (r) => r.name.startsWith("Swimming pool"), "Terrace garden": (r) => r.name.startsWith("Terrace garden"),
+    Garden: (r) => r.kind === "garden" && !/open space/i.test(r.name), Parking: (r) => r.kind === "porch", "Sit-out": (r) => r.kind === "sitout",
+    Staircase: (r) => r.kind === "stair", Lift: (r) => r.name === "Lift",
+  };
+  if (n === "Entrance") { const e = all.filter((x) => x.li === 0 && (x.r.kind === "sitout" || x.r.kind === "porch")); return e.length ? e : all.filter((x) => x.li === 0 && x.r.kind === "living").slice(0, 1); }
+  return all.filter((x) => (by[n] ? by[n](x.r) : x.r.name === n || x.r.name.replace(/ \d+$/, "") === n));
+}
+function connectionCheck(plans: Plan[], c: { a: string; b: string; how: "direct" | "near" | "apart" }): { ok: boolean; detail: string } {
+  const A = roomsCalled(plans, c.a), B = roomsCalled(plans, c.b);
+  if (!A.length || !B.length) return { ok: false, detail: `there's no ${(!A.length ? c.a : c.b).toLowerCase()} in the plan` };
+  const touch = A.some((x) => B.some((y) => x.li === y.li && neighbours(plans[x.li], x.r.id).some((nb) => nb.room.id === y.r.id && nb.shared >= 900)));
+  const sameFloor = A.some((x) => B.some((y) => x.li === y.li));
+  const gap = Math.min(...A.flatMap((x) => B.filter((y) => y.li === x.li).map((y) => Math.max(0, Math.max(x.r.x, y.r.x) - Math.min(x.r.x + x.r.w, y.r.x + y.r.w), Math.max(x.r.y, y.r.y) - Math.min(x.r.y + x.r.h, y.r.y + y.r.h)))));
+  if (c.how === "direct") return touch ? { ok: true, detail: "they share a wall" } : { ok: false, detail: sameFloor ? "they don't share a wall" : "they're on different floors" };
+  if (c.how === "near") return touch || (sameFloor && gap <= 4000) ? { ok: true, detail: "close together" } : { ok: false, detail: sameFloor ? `${formatLen(gap)} apart` : "they're on different floors" };
+  return !touch ? { ok: true, detail: sameFloor ? "not next to each other" : "on different floors" } : { ok: false, detail: "they share a wall" };
+}
+
+/**
+ * Changes that would make a full floor fit, each tried on a copy of the brief and kept only if the house
+ * then fits. Specific to the floor that's full: a bedroom moved to a floor with room, the dressings left out,
+ * a space moved up or down, parking and the lift only when they are on that floor.
+ */
+function suggestFixes(b: HomeBrief, fit: ("ok" | "tight" | "full")[], alloc: FloorAlloc[], gone: string[][]): Suggestion[] {
+  const F = b.floors, flats = b.floorUse === "flats" && F > 1;
+  const tries: Suggestion[] = [];
+  // the nice-to-have rooms the layout had to leave out, together: often one change that settles a small plot
+  const BY_NAME: Record<string, SpaceKey> = { Puja: "puja", "Sit-out": "sitout", Dining: "dining", Utility: "utility", Store: "store", Study: "study", "Drawing room": "drawing", "Home gym": "gym", "Family lounge": "lounge" };
+  gone.forEach((names, li) => {
+    const keys = [...new Set(names.map((n) => BY_NAME[n]).filter(Boolean))];
+    if (keys.length < 2 || fit[li] !== "full") return;
+    const fix = keys.slice(1).reduce<Fix>((a, k) => ({ kind: "both", a, b: { kind: "drop-space", key: k, li: customOn(b) ? li : undefined } }), { kind: "drop-space", key: keys[0], li: customOn(b) ? li : undefined });
+    const names2 = keys.map((k) => (k === "dining" ? "a separate dining (dining in the living room)" : `the ${SPACE_LABEL[k].toLowerCase()}`));
+    tries.push({ label: `Leave out ${names2.slice(0, -1).join(", ")} and ${names2.at(-1)}${F > 1 ? ` on the ${levelName(li).toLowerCase()}` : ""}`, fix });
+  });
+  const floor = (li: number) => levelName(li).toLowerCase();
+  const full = fit.map((x, li) => (x === "full" ? li : -1)).filter((li) => li >= 0);
+  const MOVABLE: SpaceKey[] = ["gym", "study", "store", "utility", "drawing", "lounge", "hall", "puja", "dining"];
+  if (customOn(b)) {
+    for (const li of full) {
+      const spec = b.custom![li], rooms = spec.rooms ?? [];
+      // the floors with the most room first
+      const others = fit.map((x, j) => ({ j, x, n: b.custom![j].beds + b.custom![j].spaces.length })).filter((o) => o.j !== li && o.x !== "full").sort((a, c) => (a.x === c.x ? a.n - c.n : a.x === "ok" ? -1 : 1));
+      const dress = rooms.filter((r) => r.dressing).length;
+      if (dress) tries.push({ label: dress === 1 ? `Skip the dressing room on the ${floor(li)} and use a wardrobe wall in the bedroom` : `Skip the ${dress} dressing rooms on the ${floor(li)} and use wardrobe walls in the bedrooms`, fix: { kind: "no-dressing", li } });
+      if (rooms.length) {
+        const i = rooms.length - 1, name = alloc[li]?.beds[i] ?? "a bedroom";
+        for (const o of others.slice(0, 2)) tries.push({ label: `Move the ${name.toLowerCase()} to the ${floor(o.j)}`, fix: { kind: "move-bed", from: li, i, to: o.j } });
+        if (F < MAX_FLOORS) tries.push({ label: `Add a ${floor(F)} for the ${name.toLowerCase()}`, fix: { kind: "add-floor", from: li, i } });
+      }
+      for (const k of MOVABLE.filter((k2) => spec.spaces.includes(k2))) {
+        const o = others.find((x) => !(k === "dining" && !b.custom![x.j].spaces.includes("kitchen")));
+        if (o) tries.push({ label: `Move the ${SPACE_LABEL[k].toLowerCase()} to the ${floor(o.j)}`, fix: { kind: "move-space", from: li, key: k, to: o.j } });
+      }
+    }
+    for (const li of full) {
+      const spec = b.custom![li];
+      for (const k of (["study", "gym", "store", "utility", "drawing", "lounge", "hall", "dining", "sitout", "garden", "puja"] as SpaceKey[]).filter((k2) => spec.spaces.includes(k2)))
+        tries.push({ label: k === "dining" ? `Dining in the living room on the ${floor(li)}` : `Leave out the ${SPACE_LABEL[k].toLowerCase()} on the ${floor(li)}`, fix: { kind: "drop-space", key: k, li } });
+      const common = spec.baths - (spec.rooms ?? []).filter((r) => r.attached).length;
+      if (common > 0) tries.push({ label: common === 1 ? `No common bathroom on the ${floor(li)}` : `One common bathroom fewer on the ${floor(li)}`, fix: { kind: "fewer-common", li } });
+    }
+  } else {
+    if (F < MAX_FLOORS && !flats) tries.push({ label: `Spread the rooms over ${floorLabel(F + 1)}`, fix: { kind: "more-floors" } });
+    if (full.includes(0) && b.elderlyGround && F > 1) tries.push({ label: b.lift ? "The elders' bedroom upstairs, since the lift reaches it" : "The elders' bedroom on the first floor", fix: { kind: "elders-up" } });
+    if (b.bedrooms > 1) tries.push({ label: `One bedroom fewer (${b.bedrooms - 1} in all)`, fix: { kind: "fewer-beds" } });
+    const opt: [SpaceKey, boolean][] = [["study", b.study], ["drawing", b.drawingRoom], ["store", b.store], ["utility", b.utility], ["sitout", b.sitout], ["puja", b.puja], ["dining", b.dining]];
+    for (const [k, on] of opt) if (on) tries.push({ label: k === "dining" ? "Dining in the living room instead of a separate dining" : `Leave out the ${SPACE_LABEL[k].toLowerCase()}`, fix: { kind: "drop-space", key: k } });
+  }
+  if (full.includes(0) && b.parking === "two-cars") tries.push({ label: "Parking for one car instead of two on the ground floor", fix: { kind: "parking", to: "car" } });
+  if (full.includes(0) && (b.parking === "car" || b.parking === "two-cars")) tries.push({ label: "Two-wheeler parking instead of a car on the ground floor", fix: { kind: "parking", to: "bike" } });
+  if (b.lift) tries.push({ label: "Leave out the lift (it takes about 3 m² on every floor)", fix: { kind: "no-lift" } });
+  const works = (f: Fix) => { const g = generateHome({ ...fixBrief(b, f), quick: true, tight: undefined, spineW: undefined }); return g.plans.length > 0 && g.report.ok; };
+  const out: Suggestion[] = [];
+  for (const t of tries) {
+    if (out.length >= 4) break;
+    if (works(t.fix)) out.push(t);
+  }
+  if (out.length) return out;
+  // no single change is enough: take the change that leaves the fewest rooms out, then the next, up to three
+  const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+  const left = (f: Fix) => { const g = generateHome({ ...fixBrief(b, f), quick: true, tight: undefined, spineW: undefined }); return g.plans.length && g.report.ok ? 0 : g.report.left ?? 99; };
+  let chain: Suggestion | null = null;
+  for (let step = 0; step < 4; step++) {
+    let best: { t: Suggestion; n: number } | null = null;
+    for (const t of tries) {
+      if (chain && JSON.stringify(chain.fix).includes(JSON.stringify(t.fix))) continue;
+      if (chain && t.fix.kind === "add-floor" && JSON.stringify(chain.fix).includes('"add-floor"')) continue;
+      const fix: Fix = chain ? { kind: "both", a: chain.fix, b: t.fix } : t.fix;
+      const n = left(fix);
+      if (!best || n < best.n) best = { t: { label: chain ? `${chain.label}, and ${lower(t.label)}` : t.label, fix }, n };
+      if (n === 0) break;
+    }
+    if (!best) break;
+    chain = best.t;
+    if (best.n === 0) return [chain];
+  }
+  return out;
 }
 
 /** Built-up area (m²) of one floor: every room except open ground (gardens, setbacks). */
@@ -678,13 +1174,22 @@ function addDoorsAndWindows(plan: Plan, brief: HomeBrief) {
   for (const r of plan.rooms) {
     if (isOutdoor(r) || r.kind === "passage") continue;
     const nb = neighbours(plan, r.id);
-    let target: (typeof nb)[number] | undefined = nb.filter((n) => circulation(n.room) && n.room.id !== r.id && n.shared >= 1000).sort((a, b) => b.shared - a.shared)[0];
+    const small = r.kind === "puja" || r.kind === "store" || r.kind === "utility" || r.kind === "toilet" || r.kind === "wash";
+    let target: (typeof nb)[number] | undefined = nb.filter((n) => circulation(n.room) && n.room.id !== r.id && n.shared >= (small ? 850 : 1000)).sort((a, b) => b.shared - a.shared)[0];
+    const tagOf = (n: string) => n.replace(" Bedroom", "").replace("'s", "");
     if (r.kind === "toilet") {
       const owner = r.name.match(/\(([^)]+)\)/)?.[1];
-      const bed = nb.find((n) => n.room.kind === "bedroom" && owner && n.room.name.includes(owner.replace("'s", "")));
-      target = bed ?? target ?? nb.find((n) => n.room.kind === "bedroom");
+      const bed = nb.find((n) => n.room.kind === "bedroom" && owner && tagOf(n.room.name) === owner);
+      // behind its dressing (bedroom, dressing, bath one after the other): through the dressing
+      const dress = owner ? nb.find((n) => n.room.name === `Dressing (${owner})` && n.shared >= 900) : undefined;
+      target = bed ?? dress ?? target ?? nb.find((n) => n.room.kind === "wash") ?? nb.find((n) => n.room.kind === "bedroom");
+    }
+    if (r.name.startsWith("Dressing (") || r.name.startsWith("Wardrobe (")) {
+      const owner = r.name.match(/\(([^)]+)\)/)?.[1];
+      target = nb.find((n) => n.room.kind === "bedroom" && owner && tagOf(n.room.name) === owner) ?? target;
     }
     if (r.kind === "utility") target = nb.find((n) => n.room.kind === "kitchen") ?? target;
+    if (r.kind === "store" && !target) target = nb.find((n) => n.room.kind === "kitchen" && n.shared >= 850);
     if (r.kind === "living") target = nb.find((n) => isOutdoor(n.room) && (n.room.kind === "sitout" || n.room.kind === "porch")) ?? nb.find((n) => isOutdoor(n.room)) ?? target;
     if ((r.kind === "dining" || r.kind === "kitchen") && !target) target = nb.find((n) => n.room.kind === "living" || n.room.kind === "dining");
     // a room off the stair landing (the linen store beside a lift) opens onto the stair

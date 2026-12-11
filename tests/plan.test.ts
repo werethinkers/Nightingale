@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sampleImagePlan, checkPlan, roomAreaSqft, findGaps, findOverlaps, moveEdge, resizeRoom, placeFurniture, migrate, fitsAt, type Plan } from "../src/lib/plan";
 import { costPlan } from "../src/lib/cost";
-import { generateHome, DEFAULT_BRIEF, briefFromText, type HomeBrief } from "../src/lib/generator";
+import { generateHome, fixBrief, DEFAULT_BRIEF, briefFromText, type HomeBrief } from "../src/lib/generator";
 import { buildComponents, defaultParams, bom, FURNITURE_CATALOG, type FurnitureKind } from "../src/lib/furniture";
 import { MATERIALS, RUGS, PAINTS, FLOOR_MATERIALS, FABRICS, METALS, STONES, CEILINGS, INDIA } from "../src/lib/library";
 import { applyStyle, STYLES } from "../src/lib/styles";
@@ -130,9 +130,17 @@ describe("home generator (form or voice)", () => {
     expect(briefFromText("4BHK G+3 with a lift on a 30 by 40 plot").brief).toMatchObject({ floors: 4, lift: true, bedrooms: 4 });
     expect(briefFromText("a flat on each floor, three floors, 30 x 40 plot").brief).toMatchObject({ floors: 3, floorUse: "flats" });
   });
-  it("a brief that can't fit explains why and what to change", () => {
+  it("a tight brief fits with smaller rooms and says which", () => {
     const g = generateHome({ ...DEFAULT_BRIEF, floors: 1, bedrooms: 3, parking: "car" });
-    expect(g.plans).toEqual([]); expect(g.report.errors[0]).toMatch(/Not enough space .* Try 2 floors/);
+    expect(g.report.ok).toBe(true); expect(g.report.smaller?.length).toBeGreaterThan(0);
+    expect(g.report.warnings[0]).toMatch(/smaller than usual but still above the legal minimum/);
+  });
+  it("a brief that can't fit explains why and offers changes that are tested to fit", () => {
+    const b = { ...DEFAULT_BRIEF, plotW: 6096, plotD: 12192, floors: 1 as const, bedrooms: 3, bathrooms: 3, parking: "car" as const };
+    const g = generateHome(b);
+    expect(g.plans).toEqual([]); expect(g.report.errors[0]).toMatch(/too small for/);
+    expect(g.report.fixes?.length).toBeGreaterThan(0);
+    for (const f of g.report.fixes!) expect(generateHome(fixBrief(b, f.fix)).report.ok).toBe(true);
   });
   it("too-small plot is refused with a reason", () => expect(generateHome({ ...DEFAULT_BRIEF, plotW: 3000, plotD: 5000 }).report.errors[0]).toMatch(/too small/));
   it("voice brief", () => {
