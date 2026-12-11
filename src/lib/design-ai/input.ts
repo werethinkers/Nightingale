@@ -36,6 +36,12 @@ export function layoutInput(b: HomeBrief, opts: { retry?: string[] } = {}) {
   const env = envelopeOf(b);
   const prog = roomProgramme(b);
   const nbc = Object.fromEntries(Object.entries(MIN_ROOM).map(([k, v]) => [k, [v!.area, v!.side]]));
+  // spaciousness, worked out from this plot rather than asserted. A floor plate carries about one room
+  // per 22 sqm before it starts to feel subdivided, and its biggest room should be about a seventh of it.
+  const envArea = env.w * env.h;
+  const roomCap = Math.max(4, Math.round(envArea / 22e6));
+  const bigRoom = Math.max(18, Math.round(envArea / 7e6));
+  const deepPlan = env.h >= 12000 && env.w >= 9000;
   // the engine reads the compass in thirds, so give the same lines the checker uses
   const third = { north_to_y: Math.round(env.H / 3), south_from_y: Math.round((2 * env.H) / 3), west_to_x: Math.round(env.W / 3), east_from_x: Math.round((2 * env.W) / 3) };
   // the rules the engine actually checks come first, so following them shows up in the score
@@ -81,6 +87,23 @@ export function layoutInput(b: HomeBrief, opts: { retry?: string[] } = {}) {
       road_on: SIDE_NAME[b.facing], city: b.city, floors: b.floors, use: b.floorUse,
       buildable: { x: env.x, y: env.y, w: env.w, h: env.h },
       setbacks: { front: env.front, rear: env.rear, side: env.side, status: b.frontSetback ? "given by the client" : "planning default, unverified" },
+    },
+    // what makes a plan feel big, as numbers the drawing can be measured against. A plan feels generous
+    // because a few rooms are large and the circulation is shared with a room, not because the square
+    // footage is high: the same area cut into more rooms, with a corridor down the middle, feels small.
+    spaciousness: {
+      floor_area_sqm: Math.round(envArea / 1e6),
+      max_rooms_per_floor: roomCap,
+      biggest_room_min_sqm: bigRoom,
+      aspect: "no room's long side more than 3 times its short side. This applies to passages too: a 17 m strip 1 m wide is not a passage, it is a mistake",
+      circulation: `all passages on a floor together under ${Math.round(envArea / 1e7)} sqm, about a tenth of the floor`,
+      no_corridor: "do not draw a corridor. Make the circulation an open bay at least 2.4 m wide that doubles as a family lounge, and let the rooms open off it. A space you only walk through is wasted; a space you walk through and sit in is not",
+      service_gang: "put the small service rooms (store, utility, wash, mandir) together in one shallow strip about 1.2 to 1.5 m deep against one wall, so they take depth from nothing else",
+      court: deepPlan
+        ? `this floor plate is ${Math.round(env.h / 100) / 10} m deep, so the middle cannot be lit from the outside walls: put an open-to-sky court of at least 6 sqm (kind "void") in it, on every floor, in the same cells, and open the rooms around it onto it`
+        : "the plate is shallow enough to light from the outside walls, so a court is optional",
+      double_height: b.floors > 1 ? 'over the living or the entrance, a void (kind "void") in the floor above makes that room double height. It costs nothing to build and it is the cheapest openness in the house' : "single storey, so no voids",
+      void_note: 'a room of kind "void" has no floor slab: it is a court or a double-height void. Give it no furniture and no window. It still takes cells, so it is drawn and dimensioned like any other room',
     },
     grid_rules: {
       cols: `between 4 and 14 numbers adding up to exactly ${env.w}`,

@@ -10,6 +10,7 @@ import {
 import { STYLES } from "./styles";
 import { contradictions, rechecksFor } from "./contradictions";
 import { costPlan } from "./cost";
+import { isUnbuilt } from "./plan";
 
 export type IssueKind = "conflict" | "missing" | "verify";
 export type Choice = { id: string; label: string; apply?: (r: Requirements) => Requirements; goTo?: string };
@@ -340,7 +341,7 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
   if (gen?.plans.length) {
     const est = gen.plans.reduce((t, p) => t + costPlan(p).clientTotal, 0) / 1e5;
     const [lo, hi] = r.budget;
-    const sqft = Math.round(gen.plans.reduce((t, p) => t + p.rooms.filter((x) => !x.site).reduce((a, x) => a + (x.w * x.h) / 92903, 0), 0));
+    const sqft = Math.round(gen.plans.reduce((t, p) => t + p.rooms.filter((x) => !isUnbuilt(x)).reduce((a, x) => a + (x.w * x.h) / 92903, 0), 0));
     // the studio estimate is finishes, fittings and furniture; the structure and approvals come on top
     if (est > hi * 0.6) add({
       id: "budget", kind: "conflict", severity: est > hi ? "high" : "medium", title: "The design costs more than the budget allows",

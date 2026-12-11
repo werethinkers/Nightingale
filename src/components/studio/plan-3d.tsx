@@ -8,7 +8,7 @@ import * as THREE from "three";
 import { Canvas, useThree, useFrame } from "@react-three/fiber";
 import { OrbitControls, OrthographicCamera, PerspectiveCamera, Html } from "@react-three/drei";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { FURNITURE_CATALOG, isOutdoor, neighbours, wallMat, floorMat, resolveMaterial, footprintOf, type Plan, type Room, type Furniture, type Side } from "@/lib/plan";
+import { FURNITURE_CATALOG, isOutdoor, neighbours, wallMat, floorMat, resolveMaterial, footprintOf, type Plan, type Room, type Furniture, type Side, isUnbuilt} from "@/lib/plan";
 import { wallSegments, wallPieces, type WallSeg } from "@/lib/walls";
 import { materialCanvas } from "@/lib/textures";
 import { CEILINGS, MATERIAL_BY_ID } from "@/lib/library";
@@ -247,9 +247,9 @@ export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => 
   const pick = onPick;
   return (
     <group>
-      {plan.rooms.map((r) => <Floor key={r.id} plan={plan} r={r} hl={highlightIds.includes(r.id)} onPick={pick} />)}
+      {plan.rooms.filter((r) => !r.voidSpace).map((r) => <Floor key={r.id} plan={plan} r={r} hl={highlightIds.includes(r.id)} onPick={pick} />)}
       {walls.map((s, i) => <Wall key={i} plan={plan} s={s} height={height} roomsById={roomsById} doors={doors} />)}
-      {(plan.level ?? 0) > 0 && plan.rooms.filter((r) => isOutdoor(r) && !r.site && r.kind !== "garden").map((r) => <Railing key={`rail-${r.id}`} plan={plan} r={r} />)}
+      {plan.rooms.filter((r) => isOutdoor(r) && !r.site && r.kind !== "garden" && (r.voidSpace || (plan.level ?? 0) > 0)).map((r) => <Railing key={`rail-${r.id}`} plan={plan} r={r} />)}
       {plan.furniture.map((f) => <FurnitureItem key={f.id} f={f} hl={highlightIds.includes(f.id)} selected={f.id === selectedId} onPick={pick} />)}
       {plan.lights.map((l) => (
         <mesh key={l.id} position={[l.x * S, (Math.min(l.mountH, height) - (l.kind === "pendant" ? 0 : 30)) * S, l.y * S]}>
@@ -276,7 +276,7 @@ function Railing({ plan, r }: { plan: Plan; r: Room }) {
   const nb = React.useMemo(() => neighbours(plan, r.id), [plan, r.id]);
   const H = 1.0, T = 0.05;
   const open = (side: Side, len: number) =>
-    nb.filter((n) => n.side === side && !isOutdoor(n.room) && !n.room.site).reduce((t, n) => t + n.shared, 0) < len * 0.5;
+    nb.filter((n) => n.side === side && !isOutdoor(n.room) && !isUnbuilt(n.room)).reduce((t, n) => t + n.shared, 0) < len * 0.5;
   const x0 = r.x * S, x1 = (r.x + r.w) * S, z0 = r.y * S, z1 = (r.y + r.h) * S;
   const runs: { k: string; cx: number; cz: number; lx: number; lz: number }[] = [];
   if (open("n", r.w)) runs.push({ k: "n", cx: (x0 + x1) / 2, cz: z0, lx: x1 - x0, lz: 0 });

@@ -1,6 +1,6 @@
 // The whole project as one zip, sorted the way a site team looks for things:
 // floor → rooms → that room's details, furniture list and shop drawings.
-import { type Plan, type Room, type Furniture, roomAreaSqm, roomAreaSqft, wallMat, floorMat, isOutdoor } from "./plan";
+import { type Plan, type Room, type Furniture, roomAreaSqm, roomAreaSqft, wallMat, floorMat, isOutdoor, isUnbuilt} from "./plan";
 import { costPlan, formatINR } from "./cost";
 import { FURNITURE_CATALOG } from "./furniture";
 import { CEILINGS } from "./library";
@@ -78,9 +78,9 @@ export function projectEntries(levelsIn: Plan[], parts: ZipParts, extras: ZipExt
     }
     out.push({ path: `${dir}/${lv} room schedule.csv`, make: () => csv([["Room", "Width", "Length", "Width mm", "Length mm", "Area sq ft", "Area m²", "Floor", "Walls"],
       ...plan.rooms.map((r) => [r.name, formatFtIn(r.w), formatFtIn(r.h), Math.round(r.w), Math.round(r.h), +roomAreaSqft(r).toFixed(1), +roomAreaSqm(r).toFixed(2),
-        ...(r.site ? ["Open ground, not built", "—"] : [floorMat(plan, r).name, wallMat(plan, r).name])])]) });
+        ...(isUnbuilt(r) ? [r.voidSpace ? "Open to sky, no slab" : "Open ground, not built", "—"] : [floorMat(plan, r).name, wallMat(plan, r).name])])]) });
     // open ground inside the setbacks is not a room: it gets no folder, no finishes and no furniture list
-    const built = plan.rooms.filter((r) => !r.site);
+    const built = plan.rooms.filter((r) => !isUnbuilt(r));
     const rooms = uniq(built.map((r) => clean(r.name)));
     built.forEach((r, ri) => {
       const rd = `${dir}/Rooms/${pad(ri + 1)} ${rooms[ri]}`;
@@ -100,15 +100,15 @@ export function projectEntries(levelsIn: Plan[], parts: ZipParts, extras: ZipExt
 
   const all = levels.map((p) => costPlan(p, { marginRate: m }));
   out.push({ path: `${root}/Whole building/Area and cost by floor.csv`, make: () => csv([["Floor", "Rooms", "Area sq ft", "Estimate incl. GST"],
-    ...levels.map((p, i) => [floors[i], p.rooms.filter((r) => !r.site).length, Math.round(p.rooms.filter((r) => !r.site).reduce((t, r) => t + roomAreaSqft(r), 0)), Math.round(all[i].total)]),
-    ["Total", levels.reduce((t, p) => t + p.rooms.filter((r) => !r.site).length, 0), Math.round(levels.reduce((t, p) => t + p.rooms.filter((r) => !r.site).reduce((a, r) => a + roomAreaSqft(r), 0), 0)), Math.round(all.reduce((t, c) => t + c.total, 0))]]) });
+    ...levels.map((p, i) => [floors[i], p.rooms.filter((r) => !isUnbuilt(r)).length, Math.round(p.rooms.filter((r) => !isUnbuilt(r)).reduce((t, r) => t + roomAreaSqft(r), 0)), Math.round(all[i].total)]),
+    ["Total", levels.reduce((t, p) => t + p.rooms.filter((r) => !isUnbuilt(r)).length, 0), Math.round(levels.reduce((t, p) => t + p.rooms.filter((r) => !isUnbuilt(r)).reduce((a, r) => a + roomAreaSqft(r), 0), 0)), Math.round(all.reduce((t, c) => t + c.total, 0))]]) });
   if (extras.elevation) { const e = extras.elevation; out.push({ path: `${root}/Whole building/Front elevation.png`, make: () => dataUrlBytes(e) }); }
   (extras.renders ?? []).forEach((u, i) => out.push({ path: `${root}/Renders/Render ${i + 1}.png`, make: () => dataUrlBytes(u) }));
   if (extras.requirements) { const q = extras.requirements; out.push({ path: `${root}/Requirements/${clean(q.fileName.replace(/\.txt$/i, ""))}.txt`, make: () => q.text }); }
 
   const readme = [
     `${root}`, "", "How this folder is arranged", "",
-    ...levels.map((p, i) => `${pad(i + 1)} ${floors[i]}: plan${parts.dxf ? ", DXF" : ""}${parts.boq ? ", BOQ" : ""}, room schedule, and a Rooms folder with one folder for each of its ${p.rooms.filter((r) => !r.site).length} rooms`),
+    ...levels.map((p, i) => `${pad(i + 1)} ${floors[i]}: plan${parts.dxf ? ", DXF" : ""}${parts.boq ? ", BOQ" : ""}, room schedule, and a Rooms folder with one folder for each of its ${p.rooms.filter((r) => !isUnbuilt(r)).length} rooms`),
     "Whole building: area and cost of every floor" + (extras.elevation ? ", and the front elevation" : ""),
     ...(extras.renders?.length ? ["Renders: the 3D pictures"] : []),
     ...(extras.requirements ? ["Requirements: the client's brief"] : []),

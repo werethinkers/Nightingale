@@ -7,7 +7,7 @@
 // finds overlaps and uncovered cells, grows columns and rows until every room meets NBC 2016, and
 // hands finished rooms to the engine, which cuts the doors and windows as it always has.
 import { DEFAULT_BRIEF, MAX_FLOORS, floorLabel, levelName, planFromRooms, roomProgramme, type HomeBrief } from "../generator";
-import { MIN_ROOM, clamp, uid, type Plan, type Room, type RoomKind, type Side } from "../plan";
+import { MIN_ROOM, clamp, isUnbuilt, uid, type Plan, type Room, type RoomKind, type Side } from "../plan";
 import { formatLen } from "../plan";
 import type { CellRoom, LayoutResult } from "./contract";
 
@@ -15,7 +15,9 @@ const ROOM_KIND_SET = new Set<RoomKind>([
   "bedroom", "living", "dining", "kitchen", "toilet", "puja", "stair", "study", "utility", "wash",
   "porch", "sitout", "garden", "passage", "balcony", "store", "office", "other",
 ]);
-const asKind = (k: string): RoomKind => (ROOM_KIND_SET.has(k as RoomKind) ? (k as RoomKind) : "other");
+/** A void has no kind of its own in the drawing model: it is a balcony with no slab. */
+const isVoidKind = (k: string) => k === "void";
+const asKind = (k: string): RoomKind => (isVoidKind(k) ? "balcony" : ROOM_KIND_SET.has(k as RoomKind) ? (k as RoomKind) : "other");
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /** The plot in world coordinates (x east, y south) and the buildable rectangle inside its setbacks. */
@@ -88,7 +90,7 @@ export function normaliseRun(vals: number[], total: number, min = 450): number[]
 
 const runSum = (xs: number[], a: number, b: number) => xs.slice(a, b).reduce((t, v) => t + v, 0);
 
-export type GridRoom = { name: string; kind: RoomKind; c0: number; r0: number; c1: number; r1: number };
+export type GridRoom = { name: string; kind: RoomKind; c0: number; r0: number; c1: number; r1: number; voidSpace?: boolean };
 export type FloorCells = { floor: number; rooms: GridRoom[] };
 export type GridIssue = { floor: number; text: string };
 
@@ -97,7 +99,7 @@ function tidyCell(r: CellRoom, nc: number, nr: number): GridRoom | null {
   const c0 = clamp(Math.round(r.c0), 0, nc - 1), r0 = clamp(Math.round(r.r0), 0, nr - 1);
   const c1 = clamp(Math.round(r.c1), c0 + 1, nc), r1 = clamp(Math.round(r.r1), r0 + 1, nr);
   if (!(c1 > c0 && r1 > r0)) return null;
-  return { name: String(r.name ?? "").trim() || "Room", kind: asKind(r.kind), c0, r0, c1, r1 };
+  return { name: String(r.name ?? "").trim() || "Room", kind: asKind(r.kind), c0, r0, c1, r1, ...(isVoidKind(r.kind) ? { voidSpace: true } : {}) };
 }
 
 /** Lay one floor's rooms on the grid in order, trimming a later room that lands on an earlier one. */
@@ -153,7 +155,7 @@ function holes(own: number[][], nc: number, nr: number): { c0: number; r0: numbe
  * that gets this far is reported so the next attempt can fix it properly.
  */
 function fillHoles(kept: GridRoom[], own: number[][], nc: number, nr: number, issues: string[]) {
-  const fixed = (g: GridRoom) => g.kind === "stair" || /^lift$/i.test(g.name);
+  const fixed = (g: GridRoom) => g.kind === "stair" || g.voidSpace === true || /^lift$/i.test(g.name);
   const area = (g: { c0: number; r0: number; c1: number; r1: number }) => (g.c1 - g.c0) * (g.r1 - g.r0);
   for (const h of holes(own, nc, nr)) {
     const touches = (g: GridRoom) =>
@@ -165,6 +167,11 @@ function fillHoles(kept: GridRoom[], own: number[][], nc: number, nr: number, is
     if (merge) {
       merge.c0 = Math.min(merge.c0, h.c0); merge.r0 = Math.min(merge.r0, h.r0);
       merge.c1 = Math.max(merge.c1, h.c1); merge.r1 = Math.max(merge.r1, h.r1);
+    } else if (h.c1 - h.c0 >= 2 && h.r1 - h.r0 >= 2) {
+      // a block nothing could swallow becomes an open-to-sky court: it needs no light of its own, it
+      // gives light to everything round it, and it costs nothing, which a passage here would not
+      kept.push({ name: "Open to sky", kind: "balcony", voidSpace: true, ...h });
+      issues.push(`cells ${h.c0}-${h.c1} × ${h.r0}-${h.r1} were left empty and became an open-to-sky court — place it yourself next time`);
     } else {
       kept.push({ name: "Passage", kind: "passage", ...h });
       issues.push(`cells ${h.c0}-${h.c1} × ${h.r0}-${h.r1} were left empty and became a passage`);
@@ -208,7 +215,7 @@ function meetMinimums(cols: number[], rows: number[], floors: FloorCells[], env:
     rows.splice(0, rows.length, ...settle(rows, rowMin, env.h));
   }
   for (const f of floors) for (const g of f.rooms) {
-    const m = MIN_ROOM[g.kind];
+    const m = g.voidSpace ? undefined : MIN_ROOM[g.kind];
     if (!m) continue;
     const w = runSum(cols, g.c0, g.c1), h = runSum(rows, g.r0, g.r1);
     if ((w * h) / 1e6 < m.area - 0.01 || Math.min(w, h) < m.side - 10)
@@ -285,7 +292,8 @@ export function buildFromGrid(brief: HomeBrief, layout: LayoutResult): GridResul
       id: uid("r"), name: g.name, kind: g.kind,
       x: env.x + runSum(cols, 0, g.c0), y: env.y + runSum(rows, 0, g.r0),
       w: runSum(cols, g.c0, g.c1), h: runSum(rows, g.r0, g.r1),
-      wallColor: "warm-white", floor: "vitrified-tile",
+      wallColor: "warm-white", floor: g.voidSpace ? "grass" : "vitrified-tile",
+      ...(g.voidSpace ? { voidSpace: true } : {}),
     }));
     const name = b.name ? (b.floors > 1 ? `${b.name} · ${levelName(f.floor)}` : b.name)
       : `${b.bedrooms}BHK · ${formatLen(b.plotW)} × ${formatLen(b.plotD)} ${({ n: "North", s: "South", e: "East", w: "West" } as Record<Side, string>)[b.facing]}-facing${b.floors > 1 ? ` · ${floorLabel(b.floors)} · ${levelName(f.floor)}` : ""}`;
@@ -303,3 +311,46 @@ export function buildFromGrid(brief: HomeBrief, layout: LayoutResult): GridResul
 export const gridProblems = (r: GridResult): string[] =>
   [...r.issues.map((i) => `${levelName(i.floor)}: ${i.text}`), ...r.missing.map((m) => `${levelName(m.floor)}: ${m.name} is missing`)].slice(0, 12);
 
+
+/**
+ * How spacious the laid-out floors actually are, as short lines to send back when asking again.
+ *
+ * These are the four things that separate a plan that feels generous from one that feels subdivided,
+ * and all four are measurable on the drawing: a room no more than three times as long as it is wide,
+ * circulation under a tenth of the floor and never a long thin strip, one room on each floor that is
+ * genuinely big, and the floor not cut into more rooms than it can carry.
+ */
+export const spaceProblems = (plans: Plan[]): string[] => {
+  const out: string[] = [];
+  for (const p of plans) {
+    const fp = p.footprint;
+    if (!fp) continue;
+    const name = levelName(p.level ?? 0);
+    const rooms = p.rooms.filter((r) => !isUnbuilt(r) && r.kind !== "garden" && r.kind !== "porch");
+    if (!rooms.length) continue;
+    const area = fp.w * fp.h;
+    for (const r of rooms) {
+      // circulation is judged by the two rules below instead: an open bay is long by nature, and the
+      // question about it is whether it is wide enough to sit in, not whether it is square
+      if (r.kind === "passage") continue;
+      const lo = Math.min(r.w, r.h), hi = Math.max(r.w, r.h);
+      if (lo > 0 && hi / lo > 3.05 && hi >= 4000)
+        out.push(`${name}: ${r.name} is ${Math.round(hi / 100) / 10} m long and only ${Math.round(lo / 100) / 10} m wide — no room may be more than 3 times as long as it is wide`);
+    }
+    const halls = rooms.filter((r) => r.kind === "passage");
+    const circ = halls.reduce((t, r) => t + r.w * r.h, 0);
+    if (circ > area * 0.12)
+      out.push(`${name}: passages take ${Math.round((circ / area) * 100)}% of the floor — keep all circulation under a tenth of it, and make it an open bay the family sits in, not a corridor`);
+    for (const h of halls)
+      if (Math.max(h.w, h.h) > 8000 && Math.min(h.w, h.h) < 2400)
+        out.push(`${name}: ${h.name} is a ${Math.round(Math.max(h.w, h.h) / 1000)} m corridor only ${Math.round(Math.min(h.w, h.h) / 100) / 10} m wide — replace it with an open bay at least 2.4 m wide that doubles as a lounge`);
+    const big = Math.max(...rooms.map((r) => (r.w * r.h) / 1e6));
+    const want = Math.max(18, Math.round(area / 7e6));
+    if (big < want * 0.8)
+      out.push(`${name}: the biggest room is only ${Math.round(big)} sqm — one room on this floor should reach about ${want} sqm. Make the main rooms bigger rather than adding rooms the brief did not ask for`);
+    const cap = Math.max(4, Math.round(area / 22e6));
+    if (rooms.length > cap + 2)
+      out.push(`${name}: ${rooms.length} rooms on a ${Math.round(area / 1e6)} sqm floor — about ${cap} is what it carries before everything feels small`);
+  }
+  return out.slice(0, 10);
+};

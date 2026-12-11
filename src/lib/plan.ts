@@ -28,6 +28,11 @@ export type Room = {
   /** Open ground the building does not stand on: a setback strip or the plot's own garden. It is drawn
    *  and dimensioned, but it has no finishes, no furniture and no cost, and it gets no room folder. */
   site?: boolean;
+  /** No floor slab here. An open-to-sky court, or a void over the room below that makes it double
+   *  height. It is drawn, dimensioned and railed, but it has no finishes, no furniture and no cost:
+   *  the cheapest square feet in a house are the ones you leave out, and they are what makes it
+   *  feel big. */
+  voidSpace?: boolean;
 };
 
 export type Opening = {
@@ -126,7 +131,9 @@ export const uid = (p: string) => `${p}_${Date.now().toString(36)}${(idSeq++).to
 
 export const roomAreaSqm = (r: { w: number; h: number }) => (r.w * r.h) / 1e6;
 export const roomAreaSqft = (r: { w: number; h: number }) => roomAreaSqm(r) * SQFT_PER_SQM;
-export const isOutdoor = (r: Room) => r.kind === "garden" || r.kind === "porch" || r.kind === "sitout" || r.kind === "balcony";
+export const isOutdoor = (r: Room) => r.voidSpace === true || r.kind === "garden" || r.kind === "porch" || r.kind === "sitout" || r.kind === "balcony";
+/** Nothing is built here: open ground inside the setbacks, or a void with no slab. No finishes, no cost. */
+export const isUnbuilt = (r: Room) => r.site === true || r.voidSpace === true;
 export const isWet = (r: Room) => r.kind === "toilet" || r.kind === "wash" || r.kind === "utility";
 
 // ---------------------------------------------------------------------------

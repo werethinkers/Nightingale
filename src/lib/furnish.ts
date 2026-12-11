@@ -5,7 +5,7 @@
 // Everything is placed through the engine's own anchors and collision rules, so a piece that cannot
 // stand anywhere is simply left out rather than drawn through a door.
 import { FURNITURE_CATALOG, defaultParams, type FurnitureKind } from "./furniture";
-import { clamp, fitsAt, isOutdoor, roomAreaSqm, uid, validAnchors, type Anchor, type Furniture, type Plan, type Room } from "./plan";
+import { clamp, fitsAt, isOutdoor, roomAreaSqm, uid, validAnchors, type Anchor, type Furniture, type Plan, type Room, isUnbuilt} from "./plan";
 
 /** The parts of the client's brief that change what goes into a room. */
 export type FurnishOpts = {
@@ -36,7 +36,7 @@ function seating(seats: number): Want[] {
 /** Everything this room should hold, in the order it should be placed: big pieces first. */
 export function needsFor(room: Room, o: FurnishOpts): Want[] {
   const name = room.name, area = roomAreaSqm(room), side = Math.min(room.w, room.h);
-  if (room.site || room.kind === "stair" || room.kind === "passage" || /^lift$/i.test(name)) return [];
+  if (isUnbuilt(room) || room.kind === "stair" || room.kind === "passage" || /^lift$/i.test(name)) return [];
 
   if (/^dressing/i.test(name)) return [{ kind: "wardrobe", n: 2, w: Math.min(2100, Math.max(room.w, room.h) - 600) }, { kind: "dresser" }, { kind: "mirror" }];
   if (/^home gym|^gym/i.test(name)) {

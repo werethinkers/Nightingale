@@ -3,8 +3,7 @@
 // Every size is checked against NBC 2016 minimums; Vastu and accessibility are scored and reported.
 import {
   type Plan, type Opening, type Room, type RoomKind, type Side, uid, clamp, addOpening, isOutdoor, isWet,
-  neighbours, MIN_ROOM, findGaps, findOverlaps, roomAreaSqm, formatLen, openingGeom,
-} from "./plan";
+  neighbours, MIN_ROOM, findGaps, findOverlaps, roomAreaSqm, formatLen, openingGeom, isUnbuilt,} from "./plan";
 import { applyStyle, type StyleId } from "./styles";
 import { furnishPlan, type FurnishOpts } from "./furnish";
 
@@ -282,6 +281,8 @@ export function fixBrief(b: HomeBrief, fix: Fix): HomeBrief {
 }
 
 type Cell = {
+  /** no slab: an open-to-sky court carved out of the leftover */
+  voidSpace?: boolean;
   name: string; kind: RoomKind; area: number; minW: number; minD: number;
   split?: { name: string; kind: RoomKind; depth: number }[];
   /** A bedroom with its own toilet and dressing, laid out together (bedroom first). */
@@ -289,7 +290,7 @@ type Cell = {
   /** Two rooms side by side across the side (the first by the passage, the second opening into it), e.g. dining and kitchen. */
   row?: Cell[];
 };
-type LRect = { name: string; kind: RoomKind; x: number; y: number; w: number; h: number; site?: boolean };
+type LRect = { name: string; kind: RoomKind; x: number; y: number; w: number; h: number; site?: boolean; voidSpace?: boolean };
 
 const r10 = (v: number) => Math.round(v / 10) * 10;
 const up10 = (v: number) => Math.ceil(v / 10) * 10;
@@ -797,7 +798,7 @@ function emit(c: Cell, x: number, y: number, w: number, h: number, wingAtX: bool
     return wingAtX ? [{ name: far.name, kind: far.kind, x, y, w: wf, h }, { name: near.name, kind: near.kind, x: x + wf, y, w: w - wf, h }]
       : [{ name: near.name, kind: near.kind, x, y, w: w - wf, h }, { name: far.name, kind: far.kind, x: x + w - wf, y, w: wf, h }];
   }
-  if (!c.group) return [{ name: c.name, kind: c.kind, x, y, w, h }];
+  if (!c.group) return [{ name: c.name, kind: c.kind, x, y, w, h, ...(c.voidSpace ? { voidSpace: true } : {}) }];
   const g = c.group, [bed, ...parts] = g;
   const fs = forms(g, w, T);
   const f = fs.find((x2) => x2.min <= h + 1) ?? [...fs].sort((a, b) => a.min - b.min)[0];
@@ -896,7 +897,9 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
     if (!lens) { dropped.push(...kept.map((c) => c.name)); return []; }
     // toilets, stores and parking don't balloon to fill a long side, and the rooms you live in grow to about
     // twice their usual size at most: the spare length goes to the living rooms first, then to open space
-    const service = (c: Cell) => !c.group && !c.row && ((["toilet", "store", "utility", "puja", "porch"].includes(c.kind) && !BIG_PARK.test(c.name)) || c.name.startsWith("Dressing ("));
+    // a store, a toilet or a dressing never swells to fill a long side, grouped with something or not:
+    // the spare length belongs to the rooms the family actually lives in
+    const service = (c: Cell) => (["toilet", "store", "utility", "wash", "puja", "porch"].includes(c.kind) && !BIG_PARK.test(c.name)) || c.name.startsWith("Dressing (");
     let spare = 0;
     const most = (c: Cell, i: number) => r10(Math.max(mins[i], Math.min((absArea(c) * 1e6) / w, (c.kind === "bedroom" ? 1.5 : 2) * wants[i])));
     kept.forEach((c, i) => { const cap = service(c) ? r10(Math.max(mins[i], 1.3 * c.area * 1e6 / w)) : most(c, i); if (lens[i] > cap) { spare += lens[i] - cap; lens[i] = cap; } });
@@ -909,8 +912,19 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
       grow.forEach((i, k) => { const add = k === grow.length - 1 ? take - given : r10(take * room[k] / tot); lens[i] += add; given += add; });
       spare -= take;
     }
-    // space left at the end of the stack is a terrace or a garden with a name, never a blank
-    if (spare >= 1500) { kept.push({ name: label.name, kind: label.kind, area: spare * w / 1e6, minW: 0, minD: 0 }); lens.push(spare); spare = 0; }
+    // space left at the end of the stack is a terrace or a garden with a name, never a blank.
+    // A big leftover upstairs becomes an open-to-sky court instead of a room nobody asked for: it costs
+    // nothing to build, it lights and airs the rooms around it, and it is what makes a deep plan breathe.
+    if (spare >= 1500) {
+      // between about 8 and 18 sqm a leftover is court-sized: big enough to light the rooms round it,
+      // small enough that the floor still has a floor. Anything larger is real open space — a terrace or
+      // a garden the family uses — and turning 80 sqm into a void would just delete a storey.
+      const sq = (spare * w) / 1e6;
+      const court = li > 0 && !b.basementLevel && sq >= 8 && sq <= 18;
+      const lab = court ? { name: "Open to sky", kind: "balcony" as RoomKind } : label;
+      kept.push({ name: lab.name, kind: lab.kind, area: spare * w / 1e6, minW: 0, minD: 0, ...(court ? { voidSpace: true } : {}) });
+      lens.push(spare); spare = 0;
+    }
     else if (spare > 0) {
       const to = grow.length ? grow : kept.map((_, i) => i);
       let given = 0;
@@ -1273,7 +1287,7 @@ function generateHomeOnce(input: HomeBrief): { plans: Plan[]; report: GenReport 
   if (linkMoves.length) warnings.push(`To put the rooms you linked together, the design ${linkMoves.join(", ")}.`);
   const world = (rs: LRect[], mirror: boolean): Room[] => rs.map((r) => ({
     ...toWorld({ ...r, name: r.name.replace(/ \(more\)$/, "") }, brief.plotW, brief.plotD, brief.facing, mirror),
-    id: uid("r"), wallColor: "warm-white", floor: r.site || r.kind === "garden" ? "grass" : "vitrified-tile",
+    id: uid("r"), wallColor: "warm-white", floor: r.site || r.kind === "garden" ? "grass" : "vitrified-tile", ...(r.voidSpace ? { voidSpace: true } : {}),
   }));
   const variants = [false, true].map((mirror) => {
     const floorsRooms: Room[][] = laid.map((l) => world(l.local, mirror));
@@ -1720,7 +1734,7 @@ function addDoorsAndWindows(plan: Plan, brief: HomeBrief) {
     // a room off the stair landing (the linen store beside a lift) opens onto the stair
     if (!target) target = nb.find((n) => n.room.kind === "stair" && n.shared >= 1000);
     // nothing is left sealed: open it onto whichever neighbour shares the most wall, a dry room first
-    if (!target) target = [...nb].filter((n) => !n.room.site && n.shared >= 800)
+    if (!target) target = [...nb].filter((n) => !isUnbuilt(n.room) && n.shared >= 800)
       .sort((a, b) => Number(isWet(a.room)) - Number(isWet(b.room)) || b.shared - a.shared)[0];
     if (target) {
       const len = target.side === "n" || target.side === "s" ? r.w : r.h;
@@ -2053,11 +2067,11 @@ export function reportFor(plans: Plan[], input: HomeBrief): GenReport {
     checks.push({ label: `${p.name}: rooms tile the plot`, ok: !gaps.length && !overlaps.length, detail: gaps.length || overlaps.length ? `${gaps.length} gaps, ${overlaps.length} overlaps` : "no gaps, no overlaps" });
     for (const r of p.rooms) {
       const m = MIN_ROOM[r.kind];
-      if (!m || isOutdoor(r) || r.kind === "passage" || r.site) continue;
+      if (!m || isOutdoor(r) || r.kind === "passage" || isUnbuilt(r)) continue;
       const ok = roomAreaSqm(r) >= m.area - 0.005 && Math.min(r.w, r.h) >= m.side - 1;
       if (!ok) checks.push({ label: `${r.name} meets NBC minimum`, ok, detail: `${roomAreaSqm(r).toFixed(2)} m², ${formatLen(Math.min(r.w, r.h))} across (needs ${m.area} m², ${formatLen(m.side)})` });
     }
-    const unreached = p.rooms.filter((r) => !isOutdoor(r) && r.kind !== "passage" && !r.site && !p.openings.some((o) => (o.kind === "door" || o.kind === "opening") && o.roomId === r.id));
+    const unreached = p.rooms.filter((r) => !isOutdoor(r) && r.kind !== "passage" && !isUnbuilt(r) && !p.openings.some((o) => (o.kind === "door" || o.kind === "opening") && o.roomId === r.id));
     checks.push({ label: `${p.name}: every room has a door`, ok: !unreached.length, detail: unreached.length ? unreached.map((r) => r.name).join(", ") : "all rooms reachable" });
     // a habitable room with no window has no light or air
     const dark = p.rooms.filter((r) => ["bedroom", "living", "dining", "kitchen", "study"].includes(r.kind) && !p.openings.some((o) => o.kind === "window" && o.roomId === r.id));

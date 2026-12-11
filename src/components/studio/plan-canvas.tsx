@@ -254,6 +254,10 @@ export function PlanCanvas({
       preserveAspectRatio="xMidYMid meet"
     >
       <defs>
+        {/* open to sky: the hatch an architect draws over a court or a void */}
+        <pattern id="ng-void" width="260" height="260" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <line x1="0" y1="0" x2="0" y2="260" stroke="hsl(205 25% 60%)" strokeWidth="26" />
+        </pattern>
         <pattern id="grid" width={1000} height={1000} patternUnits="userSpaceOnUse"><path d="M1000 0H0V1000" fill="none" stroke="hsl(240 8% 16%)" strokeWidth={px} /></pattern>
         <pattern id="hatch" width={120} height={120} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V120" stroke="hsl(240 8% 30%)" strokeWidth={20} /></pattern>
       </defs>
@@ -275,7 +279,14 @@ export function PlanCanvas({
         const hl = highlightIds.includes(r.id);
         return (
           <g key={r.id} data-room={r.id} onPointerDown={(e) => down(e, { roomId: r.id })} className="cursor-pointer">
-            <rect x={r.x} y={r.y} width={r.w} height={r.h} fill={floorMat(plan, r).hex} fillOpacity={plan.underlay ? 0.3 : isOutdoor(r) ? 0.35 : 0.7} />
+            <rect x={r.x} y={r.y} width={r.w} height={r.h} fill={r.voidSpace ? "hsl(200 30% 92%)" : floorMat(plan, r).hex} fillOpacity={plan.underlay ? 0.3 : r.voidSpace ? 0.5 : isOutdoor(r) ? 0.35 : 0.7} />
+            {r.voidSpace && (
+              <g pointerEvents="none" opacity={0.75}>
+                <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="url(#ng-void)" />
+                <line x1={r.x} y1={r.y} x2={r.x + r.w} y2={r.y + r.h} stroke="hsl(205 25% 55%)" strokeWidth={30} />
+                <line x1={r.x + r.w} y1={r.y} x2={r.x} y2={r.y + r.h} stroke="hsl(205 25% 55%)" strokeWidth={30} />
+              </g>
+            )}
             {!isOutdoor(r) && <rect x={r.x + 60} y={r.y + 60} width={Math.max(r.w - 120, 0)} height={Math.max(r.h - 120, 0)} fill="none" stroke={wallMat(plan, r).hex} strokeWidth={70} strokeOpacity={0.9} pointerEvents="none" />}
             {(hl || r.id === selectedId || badRooms.has(r.id)) && (
               <rect x={r.x} y={r.y} width={r.w} height={r.h} fill={hl ? "hsl(330 90% 60% / 0.18)" : "none"} stroke={badRooms.has(r.id) ? "hsl(0 80% 60%)" : hl ? "hsl(330 90% 65%)" : "hsl(254 89% 72%)"} strokeWidth={2.5} vectorEffect="non-scaling-stroke" className={hl ? "ng-pulse" : undefined} pointerEvents="none" />

@@ -7,7 +7,7 @@ import { DEFAULT_BRIEF, furnishOptsOf, generateHome, hasBasement, reportFor, roo
 import { furnishPlan } from "../furnish";
 import { DEFAULT_MODEL, QUALITY_MODEL, SCHEMA_VERSION, TASKS, type Task } from "./contract";
 import type { Conflict, Recommendation, ElevationResult, Envelope, InteriorResult, LayoutResult, PaletteItem, PlanningResult, RepairResult, ObjectItem } from "./contract";
-import { buildFromGrid, gridProblems } from "./grid";
+import { buildFromGrid, gridProblems, spaceProblems } from "./grid";
 import { addToLedger, costOf, formatInr, type CallRecord, type Usage } from "./cost";
 import { logError } from "../error-log";
 import { designable, elevationInput, frontOpenings, interiorInput, layoutInput, planningInput, repairInput } from "./input";
@@ -115,8 +115,9 @@ const hardProblems = (r: GenReport, b: HomeBrief) => [
 ];
 /** How bad a set of floors is: a failed check counts once, a Vastu miss by how much they care, a room
  *  the brief asked for and never got counts five. */
-const penalty = (r: GenReport, b: HomeBrief, missing = 0) =>
-  r.checks.filter((c) => !c.ok && !c.soft).length + missing * 5 + r.vastu.filter((v) => !v.ok).length * vastuWeight(b);
+const penalty = (r: GenReport, b: HomeBrief, missing = 0, plans: Plan[] = []) =>
+  r.checks.filter((c) => !c.ok && !c.soft).length + missing * 5 + r.vastu.filter((v) => !v.ok).length * vastuWeight(b)
+  + spaceProblems(plans).length;
 
 /**
  * Ask for the whole building as a grid, build it, and if the answer does not hold up, say exactly what
@@ -138,8 +139,9 @@ export async function layoutHouse(brief: HomeBrief, o: Opts = {}): Promise<Layou
     const g = buildFromGrid(brief, res.env.result);
     if (!g.plans.length) { problems = gridProblems(g); if (attempt) { out.error = problems[0] ?? "the grid could not be built"; out.problems = problems; } continue; }
     const report = reportFor(g.plans, brief);
-    const found = [...gridProblems(g), ...hardProblems(report, brief)];
-    out.plans = g.plans; out.report = report; out.problems = found;
+    const found = [...gridProblems(g), ...spaceProblems(g.plans), ...hardProblems(report, brief)];
+    // a second answer is not automatically a better one: keep whichever has less wrong with it
+    if (!out.plans || found.length < out.problems.length) { out.plans = g.plans; out.report = report; out.problems = found; }
     // good enough on the first go, or out of attempts: keep it and let the caller weigh it against the engine
     if (!found.length || attempt) return out;
     problems = found;
@@ -259,7 +261,7 @@ export async function designHouse(brief: HomeBrief, plans: Plan[], report: GenRe
   // 2. keep whichever plan holds up better: the one it laid out, or the engine's own
   o.onStep?.("engine", run.levels, run.report);
   if (laid.plans && laid.report) {
-    const theirs = penalty(laid.report, brief), ours = penalty(report, brief);
+    const theirs = penalty(laid.report, brief, 0, laid.plans ?? []), ours = penalty(report, brief, 0, plans);
     if (theirs <= ours) { run.levels = laid.plans; run.report = laid.report; run.done.push("layout"); run.builtFrom = "gemini"; run.concept = laid.concept; }
     else run.failed.push({ step: "layout", error: `the layout it drew failed ${theirs} checks against the engine's ${ours}, so the engine's plan is shown` });
   } else run.failed.push({ step: "layout", error: laid.error ?? "the layout could not be used" });

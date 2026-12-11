@@ -66,7 +66,12 @@ export const LINKS = ["direct", "near", "apart"] as const;
 /** Room kinds the engine draws. The layout task may only use these. */
 export const ROOM_KINDS = [
   "bedroom", "living", "dining", "kitchen", "toilet", "puja", "stair", "study", "utility", "wash",
-  "porch", "sitout", "garden", "passage", "balcony", "store", "office", "other",
+  "porch", "sitout", "garden", "passage", "balcony", "store", "office",
+  // no floor slab: an open-to-sky court, or a void over the room below that makes it double height.
+  // It costs nothing to build, it lights and airs every room around it, and it is the main thing that
+  // makes a deep plan feel open. Use it.
+  "void",
+  "other",
 ] as const;
 export type RoomKindName = (typeof ROOM_KINDS)[number];
 

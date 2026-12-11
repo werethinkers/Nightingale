@@ -5,7 +5,7 @@
 //   then GST (18 %) and the firm margin (shown to the firm, folded into client prices).
 import { MATERIAL_BY_ID, RATE_CARDS, GST_RATE, RATES_UPDATED, rateCard, rugById, type Trade } from "./library";
 import { buildComponents, FURNITURE_CATALOG } from "./furniture";
-import { type Plan, type Room, roomAreaSqm, isOutdoor, wallMat, floorMat, resolveMaterial, openingGeom } from "./plan";
+import { type Plan, type Room, roomAreaSqm, isOutdoor, wallMat, floorMat, resolveMaterial, openingGeom, isUnbuilt} from "./plan";
 
 export type CostLine = {
   id: string; scope: "room" | "furniture" | "lighting" | "openings";
@@ -53,7 +53,7 @@ export function costPlan(plan: Plan, opts: { marginRate?: number } = {}): CostSu
 
   for (const r of plan.rooms) {
     // open ground inside the setbacks is not built: it gets no finishes and no cost
-    if (r.site) continue;
+    if (isUnbuilt(r)) continue;
     const area = roomAreaSqm(r);
     const f = floorMat(plan, r);
     if (f.pricePerSqm[1] > 0) {
