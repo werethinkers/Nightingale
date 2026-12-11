@@ -38,14 +38,30 @@ export function layoutInput(b: HomeBrief, opts: { retry?: string[] } = {}) {
   const nbc = Object.fromEntries(Object.entries(MIN_ROOM).map(([k, v]) => [k, [v!.area, v!.side]]));
   // the engine reads the compass in thirds, so give the same lines the checker uses
   const third = { north_to_y: Math.round(env.H / 3), south_from_y: Math.round((2 * env.H) / 3), west_to_x: Math.round(env.W / 3), east_from_x: Math.round((2 * env.W) / 3) };
-  const vastu = b.vastu ? [
+  // the rules the engine actually checks come first, so following them shows up in the score
+  const core = [
     "mandir in the north-east, and never under a toilet or a bedroom on the floor above",
     "kitchen in the south-east; the cook faces east at the hob",
     "master bedroom in the south-west, and the heaviest storage on the south and west walls",
-    "no toilet in the north-east, and none in the middle of the plan",
-    "the middle of the plan (the brahmasthan) stays open: circulation or a light well, never a toilet or a stair",
-    "water (sump, overhead tank, borewell) to the north-east; staircase clockwise, in the south or west",
-  ] : null;
+    "no toilet in the north-east",
+    "no toilet in the middle of the plan: the brahmasthan stays open, as circulation or a light well",
+    "staircase in the south or west, turning clockwise",
+  ];
+  const more = [
+    "water (sump, overhead tank, borewell) to the north-east",
+    "dining to the west of the kitchen, living to the north or east",
+    "children's and guest bedrooms north-west; the heaviest walls south and west",
+    "the main door in the auspicious part of the road-facing side, never in the corner",
+  ];
+  const vastu = !b.vastu ? null : {
+    level: b.vastuLevel ?? "balanced",
+    rules: b.vastuLevel === "basic" ? core.slice(0, 3) : b.vastuLevel === "strict" ? [...core, ...more] : core,
+    how: b.vastuLevel === "strict"
+      ? "The family asked for Vastu strictly. Treat every rule as a requirement; if one cannot be met, return a conflict and say which rule and why."
+      : b.vastuLevel === "basic"
+      ? "The family wants Vastu for the main rooms only. Follow these three; plan the rest for light and flow."
+      : "The family wants Vastu with flexibility. Follow these where they do not cost daylight or a sensible plan, and say in a conflict where you traded one off.",
+  };
   return {
     legend: {
       must: "the rooms this floor must hold: [name, kind, target area m², smallest width mm, smallest depth mm]. Place every one of them, with these exact names",

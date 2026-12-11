@@ -53,13 +53,16 @@ describe("contract matches the app", () => {
     expect([...LIGHT_KINDS]).toEqual(["ceiling", "downlight", "pendant", "floor-lamp", "table-lamp", "wall-light"]);
     for (const p of PRODUCT_KINDS) expect(typeof productsFor(p as never)).toBe("object");
   });
-  it("defaults to the newest Flash-Lite model, which new keys can call, with light thinking; older ones follow as fallbacks", () => {
+  it("defaults to the newest Flash-Lite model, with the cheap ones first so a fallback never costs more", () => {
     const d = MODELS.find((m) => m.id === DEFAULT_MODEL)!;
     expect(d.id).toBe("gemini-3.5-flash-lite");
     expect(MODELS[0].id).toBe(DEFAULT_MODEL);
-    expect(MODELS.every((m) => /flash-lite/.test(m.id))).toBe(true);
+    expect(d.tier).toBe("fast");
     expect(["minimal", "low"]).toContain(d.thinking.level);
-    expect(MODELS.every((m) => !/pro/.test(m.id))).toBe(true);
+    // every fast model comes before every best one, and the default is the cheapest tier
+    const first = MODELS.findIndex((m) => m.tier === "best");
+    expect(MODELS.slice(0, first < 0 ? MODELS.length : first).every((m) => m.tier === "fast")).toBe(true);
+    expect(MODELS.filter((m) => m.tier === "best").every((m) => m.input > d.input)).toBe(true);
     expect(SYSTEM_INSTRUCTION).toMatch(/Nightingale/);
     expect(Object.keys(SCHEMAS).sort()).toEqual(["elevation", "interior", "layout", "planning", "repair"]);
   });

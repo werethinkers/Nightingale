@@ -103,7 +103,8 @@ Deno.serve(async (req) => {
     // Try the model asked for, then the others newest first. For each key: with the thinking setting and the schema,
     // then without thinking (some models refuse the setting), then without the schema (a schema Google finds too
     // complex is refused with 400; the app checks every answer against the contract anyway).
-    const chain = [model, ...MODELS.filter((m) => m.id !== model.id)];
+    // a fallback never costs more than what was asked for: a fast request stays on the fast models
+    const chain = [model, ...MODELS.filter((m) => m.id !== model.id && (model.tier === "best" || m.tier === "fast"))];
     const VARIANTS = [{ thinking: true, schema: true }, { thinking: false, schema: true }, { thinking: false, schema: false }];
     const t0 = Date.now();
     let attempts = 0, lastErr = "";

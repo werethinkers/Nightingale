@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildFromGrid, envelopeOf, normaliseRun } from "../src/lib/design-ai/grid";
-import { roomProgramme, type HomeBrief } from "../src/lib/generator";
+import { reportFor, roomProgramme, type HomeBrief } from "../src/lib/generator";
+import { layoutInput } from "../src/lib/design-ai/input";
 import { findGaps, findOverlaps, MIN_ROOM, isOutdoor, roomAreaSqm } from "../src/lib/plan";
 import { DEFAULT_REQUIREMENTS, syncFloorPlan, toBrief, type Requirements } from "../src/lib/requirements";
 import type { CellRoom, LayoutResult } from "../src/lib/design-ai/contract";
@@ -118,6 +119,31 @@ describe("the grid the design layer plans", () => {
     expect(Math.min(...cols)).toBeGreaterThanOrEqual(450);
     const one = normaliseRun([5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000], 3000);
     expect(one.reduce((a, c) => a + c, 0)).toBe(3000);
+  });
+
+  it("tells the design layer the Vastu rules at the level the family asked for", () => {
+    const strict = layoutInput({ ...b, vastu: true, vastuLevel: "strict" });
+    expect(strict.vastu?.rules.length).toBeGreaterThan(6);
+    expect(strict.vastu?.how).toMatch(/strictly/);
+    const basic = layoutInput({ ...b, vastu: true, vastuLevel: "basic" });
+    expect(basic.vastu?.rules).toHaveLength(3);
+    expect(layoutInput({ ...b, vastu: false }).vastu).toBeNull();
+    // the compass lines it is given are the ones the check uses
+    expect(strict.compass.north_to_y).toBeGreaterThan(0);
+    expect(strict.compass.east_from_x).toBeGreaterThan(strict.compass.west_to_x);
+  });
+
+  it("catches a toilet in the north-east and one in the middle of the plan", () => {
+    const g = buildFromGrid(b, packed(b));
+    const p = g.plans[0];
+    const W = p.width, H = p.height;
+    const put = (name: string, x: number, y: number) => ({ id: name, name, kind: "toilet" as const, x, y, w: 1500, h: 1500, wallColor: "warm-white", floor: "ceramic-antiskid" });
+    const ne = reportFor([{ ...p, rooms: [put("Toilet", W - 2000, 500)] }], { ...b, vastu: true });
+    expect(ne.vastu.find((v) => /No toilet in the north-east/.test(v.label))?.ok).toBe(false);
+    const mid = reportFor([{ ...p, rooms: [put("Toilet", W / 2, H / 2)] }], { ...b, vastu: true });
+    expect(mid.vastu.find((v) => /middle of the plan/.test(v.label))?.ok).toBe(false);
+    const clear = reportFor([{ ...p, rooms: [put("Toilet", 500, H - 2000)] }], { ...b, vastu: true });
+    expect(clear.vastu.filter((v) => /toilet/i.test(v.label)).every((v) => v.ok)).toBe(true);
   });
 
   it("puts the building inside its setbacks, with the road side left open", () => {

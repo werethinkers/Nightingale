@@ -37,7 +37,7 @@ import type { Plan, Side } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { useStudio } from "@/lib/store";
-import { designHouse, houseNote, type HouseStep } from "@/lib/design-ai/client";
+import { designHouse, houseNote, modelsFor, QUALITIES, type HouseStep, type Quality } from "@/lib/design-ai/client";
 import { logError } from "@/lib/error-log";
 import { readRequirementsFile } from "@/lib/requirements-file";
 import { clientBrief } from "@/lib/design-ai/client-brief";
@@ -139,7 +139,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
       const report = { ...gen.report, brief };
       latest.report = report;
       const run = await designHouse(brief, gen.plans, report, {
-        project: studio.cloudId ?? gen.plans[0]?.name, stopped,
+        project: studio.cloudId ?? gen.plans[0]?.name, stopped, models: modelsFor(readQuality()),
         onStep: (s, levels, report) => { latest.levels = levels; latest.report = report; step(s); },
       });
       latest.levels = run.levels; latest.report = run.report;
@@ -1483,6 +1483,7 @@ function Review({ req: r, goTo, gen, setReq }: BodyProps) {
     <div className="space-y-3">
       {!fits && <FitPanel r={r} gen={gen} setReq={setReq} ok="" testId="gen-errors" />}
       {fits && !!(gen.report.smaller?.length || gen.report.advice?.length) && <FitPanel r={r} gen={gen} setReq={setReq} ok="" testId="gen-smaller" />}
+      <div className="rounded-xl border border-border bg-background/60 p-4"><QualityPicker /></div>
       <article className="rounded-xl border border-border bg-background/60 p-5" data-testid="requirements-doc">
         <header className="border-b border-border pb-4 text-center">
           <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-primary">Nightingale · Design brief</p>
@@ -1508,6 +1509,31 @@ function Review({ req: r, goTo, gen, setReq }: BodyProps) {
         ))}
       </article>
       <p className="text-[11px] text-muted-foreground">The download is a formatted brief that opens in any browser and prints well, with all of this, the room schedule and a drawing of every floor.</p>
+    </div>
+  );
+}
+
+/** How hard Gemini should think, remembered between designs so the two can be compared on the same brief. */
+const QUALITY_KEY = "nightingale:ai-quality";
+export function readQuality(): Quality {
+  try { return localStorage.getItem(QUALITY_KEY) === "best" ? "best" : "fast"; } catch { return "fast"; }
+}
+function QualityPicker() {
+  const [q, setQ] = React.useState<Quality>("fast");
+  React.useEffect(() => setQ(readQuality()), []);
+  const pick = (v: Quality) => { setQ(v); try { localStorage.setItem(QUALITY_KEY, v); } catch { /* private mode */ } };
+  return (
+    <div data-testid="ai-quality">
+      <p className="mb-1.5 text-xs font-medium text-muted-foreground">How hard should Gemini think?</p>
+      <div className="grid gap-2 @sm:grid-cols-2">
+        {QUALITIES.map((x) => (
+          <button key={x.id} type="button" onClick={() => pick(x.id)} data-testid={`quality-${x.id}`}
+            className={cn("rounded-lg border p-2.5 text-left text-xs", q === x.id ? "border-pink-500 bg-pink-500/10" : "border-border hover:bg-secondary")}>
+            <b className="text-sm">{x.label}</b>
+            <span className="block text-muted-foreground">{x.note}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

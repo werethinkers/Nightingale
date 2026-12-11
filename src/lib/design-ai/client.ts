@@ -5,7 +5,7 @@ import { supabase } from "../supabase";
 import type { Plan } from "../plan";
 import { DEFAULT_BRIEF, furnishOptsOf, generateHome, hasBasement, reportFor, roomProgramme, type GenReport, type HomeBrief } from "../generator";
 import { furnishPlan } from "../furnish";
-import { DEFAULT_MODEL, SCHEMA_VERSION, type Task } from "./contract";
+import { DEFAULT_MODEL, QUALITY_MODEL, SCHEMA_VERSION, TASKS, type Task } from "./contract";
 import type { Conflict, Recommendation, ElevationResult, Envelope, InteriorResult, LayoutResult, PaletteItem, PlanningResult, RepairResult, ObjectItem } from "./contract";
 import { buildFromGrid, gridProblems } from "./grid";
 import { addToLedger, costOf, formatInr, type CallRecord, type Usage } from "./cost";
@@ -50,12 +50,26 @@ export function googleReason(detail: string): string {
   return text ? `Google said: ${text}${status ? ` (${status})` : ""}.` : status ? `Google answered ${status}.` : "";
 }
 
-export type Opts = { call?: Caller; model?: string; project?: string; ledger?: (r: CallRecord) => void; maxRetries?: number };
+export type Opts = {
+  call?: Caller; model?: string; project?: string; ledger?: (r: CallRecord) => void; maxRetries?: number;
+  /** A model for a particular stage, so the thinking can be paid for only where it changes the design. */
+  models?: Partial<Record<Task, string>>;
+};
+
+/** How hard the design layer should think. "fast" is the cheap model everywhere; "best" is the quality
+ *  tier, which costs several times as much per house and is there to be compared against it. */
+export type Quality = "fast" | "best";
+export const QUALITIES: { id: Quality; label: string; note: string }[] = [
+  { id: "fast", label: "Fast", note: "Flash-Lite on every stage. A few rupees a house." },
+  { id: "best", label: "Best", note: "The quality model on every stage, thinking hard. Slower, and several times the cost." },
+];
+export const modelsFor = (q: Quality): Partial<Record<Task, string>> =>
+  q === "best" ? Object.fromEntries(TASKS.map((t) => [t, QUALITY_MODEL])) : {};
 export type Outcome<T> = { env: Envelope<T> | null; errors: string[]; records: CallRecord[]; error?: string };
 
 /** One task: call, check, and ask once more if the answer was unusable. */
 export async function runTask<T>(task: Task, input: unknown, ctx: Ctx, scope: string, o: Opts = {}): Promise<Outcome<T>> {
-  const call = o.call ?? edgeCaller, model = o.model ?? DEFAULT_MODEL, records: CallRecord[] = [];
+  const call = o.call ?? edgeCaller, model = o.models?.[task] ?? o.model ?? DEFAULT_MODEL, records: CallRecord[] = [];
   const maxRetries = Math.max(0, Math.min(o.maxRetries ?? 1, 2));
   let last: Outcome<T> = { env: null, errors: [], records };
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -92,10 +106,17 @@ export type LayoutRun = {
   recommendations: Recommendation[]; conflicts: Conflict[];
 };
 
+/** What a missed Vastu rule is worth, by how strictly the family asked for it. */
+const vastuWeight = (b: HomeBrief) => (!b.vastu ? 0 : b.vastuLevel === "strict" ? 2 : b.vastuLevel === "basic" ? 0.5 : 1);
 /** Failed checks that matter, as short lines the next attempt is told about. */
-const hardProblems = (r: GenReport) => r.checks.filter((c) => !c.ok && !c.soft).map((c) => `${c.label}: ${c.detail}`);
-/** How bad a set of floors is: a failed check counts once, a room the brief asked for and never got counts five. */
-const penalty = (r: GenReport, missing = 0) => r.checks.filter((c) => !c.ok && !c.soft).length + missing * 5;
+const hardProblems = (r: GenReport, b: HomeBrief) => [
+  ...r.checks.filter((c) => !c.ok && !c.soft).map((c) => `${c.label}: ${c.detail}`),
+  ...(vastuWeight(b) >= 1 ? r.vastu.filter((v) => !v.ok).map((v) => `Vastu: ${v.label.toLowerCase()} — the family asked for Vastu ${b.vastuLevel ?? "with flexibility"}`) : []),
+];
+/** How bad a set of floors is: a failed check counts once, a Vastu miss by how much they care, a room
+ *  the brief asked for and never got counts five. */
+const penalty = (r: GenReport, b: HomeBrief, missing = 0) =>
+  r.checks.filter((c) => !c.ok && !c.soft).length + missing * 5 + r.vastu.filter((v) => !v.ok).length * vastuWeight(b);
 
 /**
  * Ask for the whole building as a grid, build it, and if the answer does not hold up, say exactly what
@@ -117,7 +138,7 @@ export async function layoutHouse(brief: HomeBrief, o: Opts = {}): Promise<Layou
     const g = buildFromGrid(brief, res.env.result);
     if (!g.plans.length) { problems = gridProblems(g); if (attempt) { out.error = problems[0] ?? "the grid could not be built"; out.problems = problems; } continue; }
     const report = reportFor(g.plans, brief);
-    const found = [...gridProblems(g), ...hardProblems(report)];
+    const found = [...gridProblems(g), ...hardProblems(report, brief)];
     out.plans = g.plans; out.report = report; out.problems = found;
     // good enough on the first go, or out of attempts: keep it and let the caller weigh it against the engine
     if (!found.length || attempt) return out;
@@ -238,7 +259,7 @@ export async function designHouse(brief: HomeBrief, plans: Plan[], report: GenRe
   // 2. keep whichever plan holds up better: the one it laid out, or the engine's own
   o.onStep?.("engine", run.levels, run.report);
   if (laid.plans && laid.report) {
-    const theirs = penalty(laid.report), ours = penalty(report);
+    const theirs = penalty(laid.report, brief), ours = penalty(report, brief);
     if (theirs <= ours) { run.levels = laid.plans; run.report = laid.report; run.done.push("layout"); run.builtFrom = "gemini"; run.concept = laid.concept; }
     else run.failed.push({ step: "layout", error: `the layout it drew failed ${theirs} checks against the engine's ${ours}, so the engine's plan is shown` });
   } else run.failed.push({ step: "layout", error: laid.error ?? "the layout could not be used" });

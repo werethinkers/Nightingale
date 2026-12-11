@@ -39,6 +39,8 @@ export type HomeBrief = {
   elderlyGround: boolean;     // a ground-floor bedroom with attached bath for elderly members
   wheelchair: boolean;        // 1000 mm doors, and a lift is suggested when there are stairs
   vastu: boolean;
+  /** How strictly the client wants Vastu followed, when they asked for it at all. */
+  vastuLevel?: "strict" | "balanced" | "basic";
   /** How the client wants spaces to sit together, checked on the finished plan. */
   connections?: { a: string; b: string; how: "direct" | "near" | "apart" }[];
   /** No toilet or bedroom right above the mandir (asked for, or part of Vastu). */
@@ -395,11 +397,15 @@ function quadrant(r: Room, W: number, H: number) {
 function vastuScore(rooms: Room[], W: number, H: number) {
   const find = (pred: (r: Room) => boolean) => rooms.find(pred);
   const master = find((r) => r.name === "Master Bedroom"), kitchen = find((r) => r.kind === "kitchen"), puja = find((r) => r.kind === "puja");
+  const stair = find((r) => r.kind === "stair");
   const checks = [
     { label: "Master bedroom in the south-west", ok: !!master && quadrant(master, W, H).includes("S") && quadrant(master, W, H).includes("W") },
     { label: "Kitchen in the south-east", ok: !!kitchen && quadrant(kitchen, W, H).includes("S") && quadrant(kitchen, W, H).includes("E") },
     { label: "Puja in the north-east", ok: !puja || (quadrant(puja, W, H).includes("N") && quadrant(puja, W, H).includes("E")) },
     { label: "No toilet in the north-east", ok: !rooms.some((r) => r.kind === "toilet" && quadrant(r, W, H) === "NE") },
+    // the brahmasthan, the middle of the plan, stays free of wet rooms
+    { label: "No toilet in the middle of the plan", ok: !rooms.some((r) => r.kind === "toilet" && quadrant(r, W, H) === "") },
+    { label: "Staircase in the south or west", ok: !stair || /[SW]/.test(quadrant(stair, W, H)) },
   ];
   return { checks, score: checks.filter((c) => c.ok).length };
 }

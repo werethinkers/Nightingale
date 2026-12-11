@@ -397,7 +397,7 @@ function baseBrief(r: Requirements): HomeBrief {
     adults: Math.max(1, h.adults), kids: h.children, elderly: h.elders,
     elderlyGround: h.elders > 0 && multi && r.members.some((m) => (m.kind === "elders" || m.kind === "grandparent") && m.groundFloor),
     wheelchair: r.needs.wheelchair,
-    vastu: r.vastu !== "none",
+    vastu: r.vastu !== "none", vastuLevel: r.vastu === "none" ? undefined : r.vastu,
     staffBelow: staffBelow(r) || undefined,
     basement: r.basement || undefined,
     connections: r.connections, pujaClear: r.mandir && (r.mandirPrefs.nothingAbove || r.vastu !== "none"),

@@ -33,18 +33,25 @@ export type ModelSpec = {
   id: string; label: string;
   input: number; output: number; cached: number;
   /** thinkingBudget for 2.5 models (0 = off), thinkingLevel for 3.x models. */
-  thinking: { budget?: number; level?: "minimal" | "low" };
+  thinking: { budget?: number; level?: "minimal" | "low" | "high" };
   maxOutput: number;
+  /** "fast" is the cheap default; "best" is the quality tier, used only when the client asks for it. */
+  tier: "fast" | "best";
 };
-/** Newest first: when a model can't answer, the function falls back down this list. Gemini 2.5 Flash-Lite only
- *  serves keys that used it before, so a new key gets 404 from it; Google points new projects to 3.5 Flash-Lite. */
+/** The cheap models first: when a model can't answer, the function falls back down this list, and the
+ *  fallback should never cost more than what was asked for. Gemini 2.5 Flash-Lite only serves keys that
+ *  used it before, so a new key gets 404 from it; Google points new projects to 3.5 Flash-Lite. */
 export const MODELS: ModelSpec[] = [
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", input: 0.30, output: 2.50, cached: 0.03, thinking: { level: "low" }, maxOutput: 16000 },
-  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", input: 0.25, output: 1.50, cached: 0.025, thinking: { level: "low" }, maxOutput: 16000 },
-  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite", input: 0.10, output: 0.40, cached: 0.01, thinking: { budget: 0 }, maxOutput: 12000 },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", input: 0.30, output: 2.50, cached: 0.03, thinking: { level: "low" }, maxOutput: 16000, tier: "fast" },
+  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", input: 0.25, output: 1.50, cached: 0.025, thinking: { level: "low" }, maxOutput: 16000, tier: "fast" },
+  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite", input: 0.10, output: 0.40, cached: 0.01, thinking: { budget: 0 }, maxOutput: 12000, tier: "fast" },
+  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", input: 1.50, output: 9.00, cached: 0.15, thinking: { level: "high" }, maxOutput: 32000, tier: "best" },
+  { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro", input: 2.00, output: 12.00, cached: 0.20, thinking: { level: "high" }, maxOutput: 32000, tier: "best" },
 ];
 export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
-export const PRICES_CHECKED = "2026-12-11";
+/** What the quality tier uses for the stages where thinking actually changes the design. */
+export const QUALITY_MODEL = "gemini-3.5-flash";
+export const PRICES_CHECKED = "2026-12-12";
 export const PRICES_SOURCE = "https://ai.google.dev/gemini-api/docs/pricing";
 
 export const TASKS = ["layout", "planning", "interior", "elevation", "repair"] as const;
