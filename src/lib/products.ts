@@ -4,10 +4,11 @@
 // "price when checked" and links out. Sizes are only given where the listing published them:
 // a product without a size can't be fit-checked, and the UI says so instead of guessing.
 import type { FurnitureKind } from "./furniture";
+import { BRANDED } from "./catalog";
 
 export const CHECKED_ON = "2026-12-04";
 
-export type ProductCategory = FurnitureKind | "fan" | "light" | "ac" | "paint" | "tile" | "geyser" | "exhaust" | "chimney" | "switch" | "curtain" | "mattress";
+export type ProductCategory = FurnitureKind | "water-purifier" | "recliner" | "diwan" | "fan" | "light" | "ac" | "paint" | "tile" | "geyser" | "exhaust" | "chimney" | "switch" | "curtain" | "mattress";
 /** How the price is quoted: per piece (default), per litre, per sq ft or per pair. */
 export type PriceUnit = "piece" | "litre" | "sqft" | "pair";
 
@@ -34,7 +35,7 @@ const IN = 25.4;
 const inch = (n: number) => Math.round(n * IN);
 const cm = (n: number) => Math.round(n * 10);
 
-export const PRODUCTS: Product[] = [
+const BASE: Product[] = [
   // ── Sofas ────────────────────────────────────────────────────────────────
   { id: "ikea-klippan-2", brand: "IKEA", name: "KLIPPAN 2-seat sofa, Vissle grey", category: "sofa", w: cm(180), d: cm(88), h: cm(66), price: 24990, seller: "IKEA India", url: "https://www.ikea.com/in/en/p/klippan-2-seat-sofa-vissle-grey-s49010615/", note: "Washable cover" },
   { id: "ul-oxford-3", brand: "Urban Ladder", name: "Oxford 3-seater fabric sofa, Pebble Grey", category: "sofa", w: null, d: null, h: null, price: 42999, seller: "Urban Ladder", url: "https://www.urbanladder.com/product/oxford-sofa-8132524-9481274", note: "Size on the product page" },
@@ -141,6 +142,9 @@ export const PRODUCTS: Product[] = [
   { id: "sleepyhead-sense-q", brand: "Sleepyhead", name: "Sense orthopedic memory foam, queen 78×60×8 in", category: "mattress", w: inch(60), d: inch(78), h: inch(8), price: 12759, mrp: 21999, seller: "PharmEasy", url: "https://pharmeasy.in/health-care/products/sleepyhead-sense---3-zoned-bodyiq-orthopedic-memory-foam-mattress-78x60x8-inches-queen-size--4247918" },
   { id: "wakefit-shapesense-q", brand: "Wakefit", name: "ShapeSense orthopedic memory foam, queen 78×60×8 in", category: "mattress", w: inch(60), d: inch(78), h: inch(8), price: 14825, mrp: 21655, seller: "PriceBefore", url: "https://www.pricebefore.com/wakefit-orthopedic-memory-foam-8-inch-queen-size-mattress-78x60x8-m14070.html" },
 ];
+
+/** Hand-checked picks first, then the branded catalog. */
+export const PRODUCTS: Product[] = [...BASE, ...BRANDED];
 
 export const BRANDS = [...new Set(PRODUCTS.map((p) => p.brand))];
 
