@@ -2,7 +2,7 @@
 // Right-hand panel: what's selected (room / furniture) or the whole project.
 // Every control edits the same Plan object, so 3D, drawings, BOM, BOQ and cost follow at once.
 import * as React from "react";
-import { AlertTriangle, Box, Lock, LockOpen, RotateCw, Ruler, Trash2, Wrench } from "lucide-react";
+import { AlertTriangle, Box, Download, FileText, Lock, LockOpen, RotateCw, Ruler, Trash2, Wrench } from "lucide-react";
 import { useStudio } from "@/lib/store";
 import {
   checkPlan, roomAreaSqft, roomAreaSqm, resizeRoom, neighbours, placeFurniture, fitsAt, fillGaps, resolveMaterial, wallMat, floorMat,
@@ -15,6 +15,7 @@ import { RUG_SIZES } from "@/lib/library";
 import { STYLES, applyStyle, type StyleId } from "@/lib/styles";
 import { luxGrid } from "@/lib/lighting";
 import { formatFtIn, parseLength } from "@/lib/units";
+import { downloadText } from "@/lib/requirements";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -162,7 +163,7 @@ function Configurator({ fid }: { fid: string }) {
 }
 
 export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => void }) {
-  const { plan, selectedId, update, select, marginRate, setMargin, levels, levelIndex } = useStudio();
+  const { plan, selectedId, update, select, marginRate, setMargin, levels, levelIndex, requirements } = useStudio();
   const room = plan.rooms.find((r) => r.id === selectedId);
   const furn = plan.furniture.find((f) => f.id === selectedId);
   const cost = React.useMemo(() => costPlan(plan, { marginRate }), [plan, marginRate]);
@@ -337,6 +338,16 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
             <span className="font-semibold">Client price</span><span className="text-right font-semibold">{formatINR(building.client)}</span>
           </div>
           <p className="text-[11px] text-muted-foreground">Live cost below is for the floor you are on.</p>
+        </Section>
+      )}
+
+      {requirements && (
+        <Section title="Requirements">
+          <div className="flex items-center gap-3 rounded-lg border border-border bg-background/50 p-3" data-testid="requirements-card">
+            <FileText className="size-5 shrink-0 text-primary" />
+            <span className="min-w-0 flex-1 text-xs"><b className="block truncate text-sm font-medium">{requirements.fileName}</b><span className="text-muted-foreground">The client&apos;s brief and the floors generated from it</span></span>
+            <Button size="sm" variant="outline" onClick={() => downloadText(requirements.text, requirements.fileName)} data-testid="panel-download-requirements"><Download className="size-3.5" />Download</Button>
+          </div>
         </Section>
       )}
 

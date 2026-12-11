@@ -305,8 +305,9 @@ export default function StudioPage() {
         onPlan={(p) => { s.setPlan(p, { newDesign: true }); s.setCloudId(null); setViewIdx(0); setTool("select"); }}
         onImageLoaded={(p) => { s.setPlan(p, { newDesign: true }); s.setCloudId(null); setTool("calibrate"); }} />
       <NewProjectDialog open={dlg === "new"} onClose={() => setDlg(null)}
-        onLevels={(l, r) => { s.setLevels(l, r); s.setCloudId(null); s.setView("3d"); say(`Generated ${l.length > 1 ? `${l.length} floors` : "the plan"}: every room tiles the plot exactly.`); }}
-        onPlan={(p) => { s.setPlan(p, { label: "New room", newDesign: true }); s.setCloudId(null); s.setView("3d"); }} />
+        onLevels={(l, r, req) => { s.setLevels(l, r, req); s.setCloudId(null); s.setView("3d"); say(`Generated ${l.length > 1 ? `${l.length} floors` : "the plan"}: every room tiles the plot exactly.`); }}
+        onPlan={(p) => { s.setPlan(p, { label: "New room", newDesign: true }); s.setCloudId(null); s.setView("3d"); }}
+        onImport={() => setDlg("import")} />
       <ShareDialog open={dlg === "share"} onClose={() => setDlg(null)} plan={plan} marginRate={s.marginRate} projectId={s.cloudId} />
       <ExportMenu open={dlg === "export"} onClose={() => setDlg(null)} tier={tier} onGate={gateTo} referralCode={referral} />
       <RevisionsDialog open={dlg === "revisions"} onClose={() => setDlg(null)} tier={tier} onGate={gateTo} />
