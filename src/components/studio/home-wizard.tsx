@@ -101,7 +101,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
   if (generating) return <Generating floors={req.floors} onDone={finished} />;
 
   return (
-    <div className="flex h-[min(76vh,680px)] flex-col" data-testid="guided-flow" data-step={cur.id}>
+    <div className="flex min-h-[22rem] flex-1 flex-col" data-testid="guided-flow" data-step={cur.id}>
       <div className="shrink-0" role="progressbar" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={step + 1} aria-valuetext={`Step ${step + 1} of ${STEPS.length}, ${cur.label}`}>
         <div aria-hidden className="flex gap-1">
           {STEPS.map((s, i) => <span key={s.id} className={cn("h-1 flex-1 rounded-full transition-colors", i <= step ? "bg-primary" : "bg-secondary")} />)}
@@ -110,7 +110,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
           <button onClick={back} aria-label="Back" className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid="wizard-back"><ChevronLeft className="size-4" /></button>
           <span className="text-[11px] tabular-nums text-muted-foreground">Step {step + 1} of {STEPS.length} · {cur.label}</span>
         </div>
-        <h3 className="mt-2 text-xl font-semibold tracking-tight">{cur.title}</h3>
+        <h3 className="mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{cur.title}</h3>
         {SUBTITLE[cur.id] && <p className="mt-0.5 text-sm text-muted-foreground">{SUBTITLE[cur.id]}</p>}
       </div>
 
@@ -127,14 +127,14 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
         </AnimatePresence>
       </div>
 
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border pt-4">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border pt-3 sm:pt-4">
         <Button variant="ghost" onClick={back}>Back</Button>
         {cur.id === "review"
           ? <span className="flex gap-2">
-              <Button variant="outline" onClick={() => downloadText(requirementsText(req, { generated: gen }), requirementsFileName(req))} data-testid="download-requirements"><Download className="size-4" />Download</Button>
+              <Button variant="outline" onClick={() => downloadText(requirementsText(req, { generated: gen }), requirementsFileName(req))} data-testid="download-requirements"><Download className="size-4" /><span className="hidden sm:inline">Download</span></Button>
               <Button onClick={() => setGenerating(true)} disabled={!fits} data-testid="generate">Generate plan and 3D</Button>
             </span>
-          : <Button onClick={next} data-testid="wizard-next">{cur.id === "understood" ? "Looks good, continue" : cur.id === "surroundings" ? "Yes, correct" : "Continue"}</Button>}
+          : <Button onClick={next} className="min-w-32 sm:min-w-40" data-testid="wizard-next">{cur.id === "understood" ? "Looks good, continue" : cur.id === "surroundings" ? "Yes, correct" : "Continue"}</Button>}
       </div>
     </div>
   );
@@ -467,7 +467,7 @@ function FloorEditor({ req: r, set, gen }: BodyProps) {
               {on && (
                 <div className="border-t border-border p-2.5" data-testid={`floor-grid-${li}`}>
                   <p className="mb-2 text-[11px] text-muted-foreground">Select the spaces you need on this floor.</p>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
                     <CountCard testId={`floor-${li}-beds`} art="bedroom" title="Bedrooms" value={f.beds} min={0} max={MAX_PER_FLOOR} onChange={(v) => edit(li, (x) => ({ ...x, beds: v }))} />
                     <CountCard testId={`floor-${li}-baths`} art="bath" title="Bathrooms" sub="Attached or common" value={Math.max(1, f.baths)} min={1} max={MAX_PER_FLOOR + 1} onChange={(v) => edit(li, (x) => ({ ...x, baths: v }))} />
                     {cards.map((c) => (
@@ -524,7 +524,7 @@ function Spaces({ req: r, set, setReq, gen }: BodyProps) {
         {fits ? `✓ Everything fits on your ${Math.round(r.plotW / MM_PER_FT)} × ${Math.round(r.plotD / MM_PER_FT)} ft plot over ${floorLabel(r.floors)}.` : `This is more than the plot holds: ${gen.report.errors[0] ?? "try fewer rooms or another floor"}`}
       </div>
       {byFloor && <Tip testId="spaces-by-floor">You chose the rooms floor by floor. A change here goes on the floor where that space usually sits, and you can move it on the Floors step.</Tip>}
-      <div className={cn("grid grid-cols-3 gap-2", byFloor && "mt-3")}>
+      <div className={cn("grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4", byFloor && "mt-3")}>
         <PictureCard testId="space-bedrooms" picture={<RoomArt kind="bedroom" />} title={`Bedrooms (${r.bedrooms})`} sub={flats ? "Per flat" : `${r.bathrooms} bathrooms`} selected onClick={() => undefined}>
           <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-black/55 p-0.5">
             <button type="button" aria-label="Fewer bedrooms" disabled={r.bedrooms <= 1} onClick={() => beds(-1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid="beds-minus"><Minus className="size-3" /></button>
@@ -569,7 +569,7 @@ function KeySpaces({ req: r, set }: BodyProps) {
       <div className="mt-4">
         {tab === "kitchen" && <>
           <p className="mb-2 text-sm font-medium">What kind of kitchen do you prefer?</p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             {kitchens.map((k) => <PictureCard key={k} testId={`kitchen-${k}`} picture={<RoomArt kind={`kitchen-${k}`} />} title={KITCHEN[k].label} sub={KITCHEN[k].sub} selected={r.kitchen === k} onClick={() => set("kitchen", k)} />)}
           </div>
           <button type="button" onClick={() => set("kitchen", "architect")} aria-pressed={r.kitchen === "architect"} data-testid="kitchen-architect"
@@ -582,7 +582,7 @@ function KeySpaces({ req: r, set }: BodyProps) {
         </>}
         {tab === "living" && <>
           <p className="mb-2 text-sm font-medium">What should the living room be like?</p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {(Object.keys(LIVING) as LivingType[]).map((k) => <PictureCard key={k} testId={`living-${k}`} picture={<RoomArt kind={`living-${k}`} />} title={LIVING[k].label} sub={LIVING[k].sub} selected={r.livingType === k} onClick={() => set("livingType", k)} />)}
           </div>
           {r.livingType === "formal" && <Tip>A formal living adds a drawing room for guests, apart from the family area.</Tip>}
@@ -631,8 +631,8 @@ function Connections({ r, set }: { r: Requirements; set: Setter }) {
         {!r.connections.length && <p className="text-sm text-muted-foreground">No preferences yet.</p>}
       </div>
       <Label>Add a preference</Label>
-      <div className="grid grid-cols-[1fr_auto] gap-2">
-        <div className="grid grid-cols-3 gap-2">
+      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+        <div className="grid gap-2 sm:grid-cols-3">
           <select className={sel} value={a} onChange={(e) => setA(e.target.value)} aria-label="First space">{SPACE_NAMES.map((n) => <option key={n}>{n}</option>)}</select>
           <select className={sel} value={how} onChange={(e) => setHow(e.target.value as Connection["how"])} aria-label="How">{(Object.keys(HOW) as Connection["how"][]).map((h) => <option key={h} value={h}>{HOW[h]}</option>)}</select>
           <select className={sel} value={b} onChange={(e) => setB(e.target.value)} aria-label="Second space">{SPACE_NAMES.map((n) => <option key={n}>{n}</option>)}</select>
@@ -736,7 +736,7 @@ function Generating({ floors, onDone }: { floors: number; onDone: () => void }) 
     return () => { clearInterval(t); clearTimeout(g); };
   }, [lines.length]);
   return (
-    <div className="flex h-[min(76vh,680px)] flex-col items-center justify-center gap-6 text-center" data-testid="generating">
+    <div className="flex min-h-[22rem] flex-1 flex-col items-center justify-center gap-6 text-center" data-testid="generating">
       <div className="grid size-20 place-items-center rounded-full bg-primary/15"><Logo className="size-10 animate-pulse" /></div>
       <p className="text-lg font-semibold">Designing your home</p>
       <div className="w-full max-w-xs space-y-2 text-left text-sm">

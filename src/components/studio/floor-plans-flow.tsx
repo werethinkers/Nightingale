@@ -89,14 +89,14 @@ export function FloorPlansFlow({ onExit, onDone }: { onExit: () => void; onDone:
 
   const canNext = cur.id === "place" ? filled : true;
   return (
-    <div className="flex h-[min(76vh,680px)] flex-col" data-testid="floor-plans-flow" data-step={cur.id}>
+    <div className="flex min-h-[22rem] flex-1 flex-col" data-testid="floor-plans-flow" data-step={cur.id}>
       <div className="shrink-0" role="progressbar" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={step + 1} aria-valuetext={`Step ${step + 1} of ${steps.length}, ${cur.label}`}>
         <div aria-hidden className="flex gap-1">{steps.map((s, i) => <span key={s.id} className={cn("h-1 flex-1 rounded-full transition-colors", i <= step ? "bg-primary" : "bg-secondary")} />)}</div>
         <div className="mt-3 flex items-center gap-2">
           <button onClick={back} aria-label="Back" className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"><ChevronLeft className="size-4" /></button>
           <span className="text-[11px] tabular-nums text-muted-foreground">Step {step + 1} of {steps.length} · {cur.label}</span>
         </div>
-        <h3 className="mt-2 text-xl font-semibold tracking-tight">{cur.title}</h3>
+        <h3 className="mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{cur.title}</h3>
         <p className="mt-0.5 text-sm text-muted-foreground">{cur.sub}</p>
       </div>
 
@@ -133,7 +133,7 @@ export function FloorPlansFlow({ onExit, onDone }: { onExit: () => void; onDone:
         )}
       </div>
 
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border pt-4">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border pt-3 sm:pt-4">
         <Button variant="ghost" onClick={back}>Back</Button>
         {cur.id === "build"
           ? <Button disabled={!built || "error" in built} data-testid="fp-build" onClick={() => built && !("error" in built) && onDone(built.levels, built.results, mmPerPx != null)}><Layers className="size-4" />Build the model</Button>
