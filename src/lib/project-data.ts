@@ -21,11 +21,12 @@ export function projectData(r: Requirements, gen?: Generated | null) {
   const plan = r.floors > 1 && r.floorUse === "flats" ? [] : planOf(r);
   const base = r.parkingAt === "basement" && toBrief(r).parkingAt === "basement" ? -1 : 0;
   const floors = [
-    ...(base < 0 ? [{ id: "L-1", level: -1, name: levelName(-1), spaces: ["parking"] as SpaceKey[], bedrooms: [] as { id: string; type: string; attached: boolean; dressing: boolean }[] }] : []),
+    ...(base < 0 ? [{ id: "L-1", level: -1, name: levelName(-1), spaces: ["parking"] as SpaceKey[], bedrooms: [] as { id: string; type: string; attached: boolean; dressing: boolean; balcony: boolean; studyTable: boolean }[] }] : []),
     ...plan.map((f, li) => ({
       id: `L${li}`, level: li, name: levelName(li),
       spaces: f.spaces,
-      bedrooms: (f.rooms ?? []).map((b, i) => ({ id: `L${li}-B${i}`, type: BED_TYPES[b.type].label, attached: b.attached, dressing: b.dressing })),
+      bedrooms: (f.rooms ?? []).map((b, i) => ({ id: `L${li}-B${i}`, type: BED_TYPES[b.type].label, attached: b.attached, dressing: b.dressing, balcony: !!b.balcony, studyTable: !!b.study })),
+      ...(f.own?.length ? { ownSpaces: f.own } : {}),
     })),
   ];
   const slots = bedSlots(r);

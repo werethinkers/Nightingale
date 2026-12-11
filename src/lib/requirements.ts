@@ -245,6 +245,15 @@ export function suggestedBedrooms(r: Pick<Requirements, "members" | "guests" | "
   return Math.max(1, Math.min(beds, maxBedrooms(r.floors, r.floorUse)));
 }
 
+/** Until the client sets the bedroom count or plans the floors, the count follows the family: one per couple,
+ *  adult or elder unit, one per two children, a guest room if guests stay often. It is not marked as theirs. */
+export function autoBedrooms(next: Requirements, prev: Requirements): Requirements {
+  if (next.touched.includes("bedrooms") || next.floorPlan) return next;
+  if (next.members === prev.members && next.guests === prev.guests && next.floors === prev.floors && next.floorUse === prev.floorUse) return next;
+  const beds = suggestedBedrooms(next);
+  return beds === next.bedrooms ? next : { ...next, bedrooms: beds };
+}
+
 /** Space left at the sides and back of the plot, from what is next to it. */
 export function setbacks(r: Pick<Requirements, "left" | "right" | "rear"> & Partial<Pick<Requirements, "setbackMm">>) {
   const side = r.setbackMm?.side ?? (r.left === "house" && r.right === "house" ? 0 : 600);
@@ -541,7 +550,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
       ],
       groups: [
         { title: "What goes on each floor", rows: floorSummary(toBrief(r)).map((f) => [f.level, f.text] as [string, string]) },
-        ...(flats ? [] : [{ title: "Bedrooms", rows: bedroomsByFloor(toBrief(r)).flatMap((f) => f.rooms.map((b) => [`${b.name}${multi ? ` (${f.level.toLowerCase()})` : ""}`, list([b.attached ? "attached bathroom" : "uses the common bathroom", b.dressing && "dressing area"])] as [string, string])) }]),
+        ...(flats ? [] : [{ title: "Bedrooms", rows: bedroomsByFloor(toBrief(r)).flatMap((f) => f.rooms.map((b) => [`${b.name}${multi ? ` (${f.level.toLowerCase()})` : ""}`, list([b.attached ? "attached bathroom" : "uses the common bathroom", b.dressing && "dressing area or walk-in wardrobe", b.balcony && "its own balcony", b.study && "a study table"])] as [string, string])) }]),
       ],
     },
     {
@@ -565,7 +574,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
         [`Bedrooms${perFlat}`, `${r.bedrooms}${r.attachedMaster ? ", master with attached bath" : ""}`],
         [`Bathrooms${perFlat}`, String(r.bathrooms)],
         ...(elderUnits.length && multi && !flats ? [["Elders' bedroom", elderUnits.some((m) => m.groundFloor) ? "On the ground floor, with its own bath" : "Upstairs"] as [string, string]] : []),
-        ["Bedroom extras", r.bedroomExtras.length ? r.bedroomExtras.join(", ") : "None asked for"],
+        ...(r.bedroomExtras.length ? [["Bedroom extras", r.bedroomExtras.join(", ")] as [string, string]] : []),
         ["Living", `${LIVING[r.livingType].label} (${lc(LIVING[r.livingType].sub)})`],
         ["Drawing room", r.drawingRoom || r.livingType === "formal" ? "Yes, for guests, apart from the family living" : "No"],
         ["Dining", r.dining ? (r.diningSeats ? `Yes, a table for ${r.diningSeats}` : "Yes, table size not given") : "No"],
@@ -581,7 +590,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
         ["Utility and wash", yes(r.utility || r.kitchen === "dual")],
         ["Store", yes(r.store)],
         ["Sit-out", yes(r.sitout)],
-        ["Garden", yes(r.garden)],
+        ["Garden", [r.garden && "On the ground floor", ...(r.floorPlan ?? []).flatMap((f, li) => (f.own ?? []).filter((n) => /garden|lawn|terrace|green/i.test(n)).map((n) => `${n} (${levelName(li).toLowerCase()})`)), ...(r.floorPlan?.some((f) => f.spaces.includes("terrace")) ? ["Terrace garden"] : [])].filter(Boolean).join("; ") || "No"],
         ["Parking", `${PARK[r.parking]}${r.ev && r.parking !== "none" ? ", with an EV charging point" : ""}`],
         ...(r.customSpaces.length ? [["Also wanted", r.customSpaces.join(", ")] as [string, string]] : []),
       ],
