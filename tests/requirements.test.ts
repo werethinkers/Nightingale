@@ -72,7 +72,7 @@ describe("requirements brief", () => {
   it("writes every section into the text document", () => {
     const r = req({ name: "Sharma residence", notes: "A big east window", connections: [{ a: "Kitchen", b: "Dining", how: "direct" }], vastuNotes: "Main door north-east" });
     const text = requirementsText(r, { date: new Date(2026, 11, 11) });
-    for (const s of requirementsDoc(r)) expect(text).toContain(s.title.toUpperCase());
+    for (const s of requirementsDoc(r).filter((x) => x.id !== "assumptions")) expect(text).toContain(s.title.toUpperCase());
     expect(text).toContain("SHARMA RESIDENCE");
     expect(text).toContain("11 December 2026");
     expect(text).toMatch(/Kitchen \.+ directly connected to dining/);

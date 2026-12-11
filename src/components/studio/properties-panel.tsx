@@ -346,7 +346,7 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
           <div className="flex items-center gap-3 rounded-lg border border-border bg-background/50 p-3" data-testid="requirements-card">
             <FileText className="size-5 shrink-0 text-primary" />
             <span className="min-w-0 flex-1 text-xs"><b className="block truncate text-sm font-medium">{requirements.fileName}</b><span className="text-muted-foreground">The client&apos;s brief and the floors generated from it</span></span>
-            <Button size="sm" variant="outline" onClick={() => downloadText(requirements.text, requirements.fileName)} data-testid="panel-download-requirements"><Download className="size-3.5" />Download</Button>
+            <Button size="sm" variant="outline" onClick={() => downloadText(requirements.text, requirements.fileName, requirements.type)} data-testid="panel-download-requirements"><Download className="size-3.5" />Download</Button>
           </div>
         </Section>
       )}

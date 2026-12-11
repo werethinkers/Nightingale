@@ -66,6 +66,9 @@ export type HomeBrief = {
   quick?: boolean;
   /** Internal: this layout is the basement parking level. */
   basementLevel?: boolean;
+  /** The staff room (with its toilet) goes on the parking level: in the basement beside the cars, or on part of
+   *  the stilt floor. The number of cars stays the same; the rest of that level is divided for the staff. */
+  staffBelow?: boolean;
 };
 export type ParkingAt = "ground" | "stilt" | "basement";
 /** The ground floor is all parking: stilt flats, or a home whose client chose stilt parking. */
@@ -127,11 +130,18 @@ export function groundPlan(plan: FloorSpec[]): FloorSpec[] {
 }
 
 /** A one-home brief with stilt parking: the home is planned on the floors above, the ground floor holds the cars. */
-function withParking(b: HomeBrief): HomeBrief {
-  if (!(b.parkingAt === "stilt" && b.floors > 1 && b.floorUse !== "flats")) return b;
-  if (customOn(b)) return { ...b, custom: b.custom!.map((f, li) => (li === 0 ? stiltSpec(f, b) : f)) };
-  const upper = floorSpecs({ ...b, floors: (b.floors - 1) as FloorCount, parkingAt: "ground", parking: "none", sitout: false, garden: false, custom: undefined });
-  return { ...b, custom: [stiltSpec(null, b), ...upper.map((f) => ({ ...f, spaces: f.spaces.filter((k) => !GROUND_ONLY.includes(k)) }))] };
+function withParking(input: HomeBrief): HomeBrief {
+  let b = input;
+  const basement = b.parkingAt === "basement" && (b.parking === "car" || b.parking === "two-cars");
+  const stilt = b.parkingAt === "stilt" && b.floors > 1 && b.floorUse !== "flats";
+  if (b.staffBelow && !basement && !stilt) b = { ...b, staffBelow: false };
+  // the staff room moves down to the parking level: off every floor of the home
+  if (b.staffBelow && customOn(b)) b = { ...b, custom: b.custom!.map((f, li) => (stilt && li === 0 ? f : { ...f, spaces: f.spaces.filter((k) => k !== "staff") })) };
+  if (!stilt) return b;
+  const down = (f: FloorSpec): FloorSpec => (b.staffBelow ? { ...f, spaces: [...new Set([...f.spaces, "staff" as SpaceKey])] } : f);
+  if (customOn(b)) return { ...b, custom: b.custom!.map((f, li) => (li === 0 ? down(stiltSpec(f, b)) : f)) };
+  const upper = floorSpecs({ ...b, floors: (b.floors - 1) as FloorCount, parkingAt: "ground", parking: "none", sitout: false, garden: false, custom: undefined, staffBelow: false });
+  return { ...b, custom: [down(stiltSpec(null, b)), ...upper.map((f) => ({ ...f, spaces: f.spaces.filter((k) => !GROUND_ONLY.includes(k)) }))] };
 }
 
 export const MAX_FLOORS = 5;
@@ -157,6 +167,8 @@ export type GenReport = {
   floorFit?: ("ok" | "tight" | "full")[];
   /** Rooms made smaller than usual to fit, with their sizes. */
   smaller?: string[];
+  /** The same rooms as numbers: floor, size now, and the usual narrowest side for that kind of room (mm). */
+  narrow?: { li: number; name: string; kind: RoomKind; w: number; h: number; usualSide: number }[];
   /** The same rooms with numbers: their usual size and the size they got, in m², floor by floor. */
   shrunk?: { li: number; name: string; usual: number; now: number }[];
   /** Each connection the client asked for, and whether the plan does it. */
@@ -166,7 +178,15 @@ export type GenReport = {
   /** How many rooms didn't fit. */
   left?: number;
   /** Where the cars go and about how many fit. */
-  parking?: { at: ParkingAt; cars: number; note: string };
+  parking?: {
+    at: ParkingAt; cars: number; note: string;
+    /** The staff room on the parking level: placed with the same number of cars, placed with fewer, or no room for it. */
+    staff?: "same" | "fewer" | "none";
+    /** Cars that fit on that level without the staff room. */
+    carsWithout?: number;
+    /** The parking areas on that level, with their sizes in mm. */
+    bays?: { name: string; w: number; h: number; cars: number }[];
+  };
 };
 /** A change to the brief that makes a full floor fit. */
 export type Fix =
@@ -483,7 +503,8 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
     // the basement: cars around a drive aisle, a car lift up to the road, a pump and electrical room, and the stair core
     return {
       front: [{ name: "Car lift", kind: "porch" as RoomKind, area: 18, minW: 3000, minD: 6000 }],
-      pub: [{ name: "Basement parking", kind: "porch" as RoomKind, area: 30, minW: 2600, minD: 5000 }, { name: "Pump and electrical room", kind: "utility" as RoomKind, area: 6, minW: 2000, minD: 2400 }],
+      pub: [{ name: "Basement parking", kind: "porch" as RoomKind, area: 30, minW: 2600, minD: 5000 }, { name: "Pump and electrical room", kind: "utility" as RoomKind, area: 6, minW: 2000, minD: 2400 },
+        ...(b.staffBelow ? [{ name: "Staff room", kind: "other" as RoomKind, area: 7.5, minW: 2400, minD: 2700 }, { name: "Staff toilet", kind: "toilet" as RoomKind, area: 2.2, minW: 1200, minD: 1500 }] : [])],
       priv: [{ name: "Basement parking (more)", kind: "porch" as RoomKind, area: 30, minW: 2600, minD: 5000 }] as Cell[],
     };
   }
@@ -1195,14 +1216,28 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   const atP: ParkingAt = brief.parkingAt === "basement" && brief.parking !== "none" ? "basement" : stiltAt(brief) ? "stilt" : "ground";
   const parkRooms = (atP === "basement" ? res.base?.local ?? [] : laid[0].local).filter((r) => r.kind === "porch" && !/car lift|drive-in/i.test(r.name));
   const cars = brief.parking === "none" || brief.parking === "bike" ? 0 : atP === "basement" ? Math.max(1, Math.floor(parkRooms.reduce((t, r) => t + r.w * r.h, 0) / 25e6)) : atP === "stilt" ? parkRooms.reduce((t, r) => t + bays(r), 0) : brief.parking === "two-cars" ? 2 : 1;
-  const parking = {
+  const parking: NonNullable<GenReport["parking"]> = {
     at: atP, cars,
+    // as named on the drawing
+    bays: ((atP === "basement" ? basePlan : plans[0])?.rooms ?? []).filter((r) => r.kind === "porch" && !/car lift|drive-in/i.test(r.name)).map((r) => ({ name: r.name, w: r.w, h: r.h, cars: atP === "ground" ? (brief.parking === "two-cars" ? 2 : brief.parking === "car" ? 1 : 0) : bays(r as LRect) })),
     note: brief.parking === "none" ? "No parking" : brief.parking === "bike" && atP === "ground" ? "Two-wheelers in a porch at the front"
       : atP === "basement" ? `About ${cars} car${cars === 1 ? "" : "s"} in the basement, by a car lift at the front`
       : atP === "stilt" ? `About ${cars} car${cars === 1 ? "" : "s"} on the stilt ground floor${parkRooms.some(deepBay) ? ", some parked one behind another" : ""}`
       : `${cars} car${cars === 1 ? "" : "s"} in the porch at the front`,
   };
 
+  // the staff room on the parking level: it may only use the room the cars don't need
+  if (brief.staffBelow && atP !== "ground") {
+    const level = atP === "basement" ? basePlan : plans[0];
+    const placed = !!level?.rooms.some((r) => r.name === "Staff room");
+    const without = input.quick ? cars : generateHome({ ...input, staffBelow: false, quick: true }).report.parking?.cars ?? cars;
+    const where = atP === "basement" ? "basement" : "stilt floor";
+    parking.carsWithout = without;
+    parking.staff = !placed ? "none" : cars >= without ? "same" : "fewer";
+    if (!placed) warnings.push(`The staff room doesn't fit on the ${where} beside the cars, so it needs a place in the home.`);
+    else if (cars < without) warnings.push(`With the staff room on the ${where}, about ${cars} car${cars === 1 ? "" : "s"} fit instead of ${without}.`);
+    else parking.note += `, with the staff room and its toilet on the same level`;
+  }
   // ---- checks ----
   const checks: GenReport["checks"] = [];
   for (const p of all) {
@@ -1276,7 +1311,8 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   }
   // rooms that went under their usual size to fit
   const USUAL: Partial<Record<RoomKind, number>> = { bedroom: 3000, living: 3000, dining: 2400, kitchen: 2100, toilet: 1500, study: 2400 };
-  const smaller = tight ? plans.flatMap((p, li) => p.rooms.filter((r) => (USUAL[r.kind] ?? 0) - 1 > Math.min(r.w, r.h)).map((r) => `${r.name}${F > 1 ? ` (${levelName(li).toLowerCase()})` : ""} ${formatLen(r.w)} × ${formatLen(r.h)}`)) : [];
+  const narrow = tight ? plans.flatMap((p, li) => p.rooms.filter((r) => (USUAL[r.kind] ?? 0) - 1 > Math.min(r.w, r.h)).map((r) => ({ li, name: r.name, kind: r.kind, w: r.w, h: r.h, usualSide: USUAL[r.kind]! }))) : [];
+  const smaller = narrow.map((r) => `${r.name}${F > 1 ? ` (${levelName(r.li).toLowerCase()})` : ""} ${formatLen(r.w)} × ${formatLen(r.h)}`);
   if (smaller.length) warnings.unshift(`To fit everything you asked for, ${smaller.length === 1 ? "one room is" : `${smaller.length} rooms are`} smaller than usual but still above the legal minimum: ${smaller.join(", ")}.`);
   // the same, with numbers: each room's usual size against the size it got, on every floor planned smaller
   const shrunkOn = levels.filter((li) => tight || (customOn(brief) && brief.custom![li]?.compact));
@@ -1294,7 +1330,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
       fixes: [{ label: "Apply the smaller rooms", fix: { kind: "accept-smaller" } }, ...others],
     });
   }
-  return { plans: all, report: { ok, errors, floorFit, smaller, shrunk: shrunk.length ? shrunk : undefined, connections, parking, advice: advice.length ? advice : undefined, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
+  return { plans: all, report: { ok, errors, floorFit, smaller, narrow: narrow.length ? narrow : undefined, shrunk: shrunk.length ? shrunk : undefined, connections, parking, advice: advice.length ? advice : undefined, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
 }
 
 const SQFT = 10.7639;
@@ -1323,7 +1359,7 @@ function called(n: string): (r: Named) => boolean {
     "Family lounge": (r) => r.name.startsWith("Family lounge"), Hall: (r) => /hall$/i.test(r.name) && r.kind === "living",
     "Home gym": (r) => r.name.startsWith("Home gym"), "Home theatre": (r) => r.name.startsWith("Home theatre"), "Play room": (r) => r.name.startsWith("Play room"),
     "Staff room": (r) => r.name.startsWith("Staff room"), "Swimming pool": (r) => r.name.startsWith("Swimming pool"), "Terrace garden": (r) => r.name.startsWith("Terrace garden"),
-    Garden: (r) => r.kind === "garden" && !/open space/i.test(r.name), Parking: (r) => r.kind === "porch", "Sit-out": (r) => r.kind === "sitout",
+    Garden: (r) => (r.kind === "garden" && !/open space|setback|not dug/i.test(r.name)) || (r.kind === "balcony" && /^Garden/.test(r.name)), Parking: (r) => r.kind === "porch", "Sit-out": (r) => r.kind === "sitout",
     Staircase: (r) => r.kind === "stair", Lift: (r) => r.name === "Lift",
   };
   return by[n] ?? ((r) => r.name === n || r.name.replace(/ \d+$/, "") === n);
@@ -1341,7 +1377,12 @@ type Links = { a: Cell; b: Cell; w: number }[];
 function cellLinks(b: HomeBrief, cells: Cell[]): Links {
   const parts = (c: Cell) => c.group ?? c.row ?? [c];
   const out: Links = [];
-  for (const k of b.connections ?? []) {
+  // how good Indian plans sit the service rooms: the kitchen by the dining, the utility and store off the kitchen,
+  // and the dining open to the living. These pull gently; the client's own links pull harder.
+  const own = b.connections ?? [];
+  const mentioned = (x: string, y: string) => own.some((c) => (c.a === x && c.b === y) || (c.a === y && c.b === x));
+  const usual = ([["Kitchen", "Dining"], ["Kitchen", "Utility"], ["Kitchen", "Store"], ["Dining", "Living room"]] as const).filter(([x, y]) => !mentioned(x, y)).map(([x, y]) => ({ a: x, b: y, how: "near" as const }));
+  for (const k of [...own, ...usual]) {
     if (k.how === "apart" || k.a === "Entrance" || k.b === "Entrance") continue;
     const A = called(k.a), B = called(k.b);
     for (const x of cells) for (const y of cells) if (x !== y && parts(x).some(A) && parts(y).some(B)) out.push({ a: x, b: y, w: k.how === "direct" ? 2 : 1 });

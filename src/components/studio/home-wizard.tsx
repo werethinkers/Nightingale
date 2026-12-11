@@ -23,15 +23,16 @@ import {
   CREATING, KITCHEN, LIVING, VASTU, PREFS, PRIORITIES, INCLUDE, TIMELINES, HOW, MEMBER_KINDS,
   BEDROOM_EXTRAS, KITCHEN_EXTRAS, FACADES, FLOORING, lakhs, household, suggestedBedrooms, autoBedrooms, daylight, newMember, studioEstimate,
   HALL_USES, GYM_USES, FACADE_LIKES, ROAD_WIDTHS, setParkingAt,
-  toBrief, customFloors, startFloorPlan, applyFix, amenityFloor, connectionSpaces, connectionIdeas, syncFloorPlan, tidyFloor, toggleSpace, changeBeds, requirementsDoc, requirementsText, requirementsFileName, downloadText,
+  toBrief, customFloors, startFloorPlan, applyFix, amenityFloor, connectionSpaces, connectionIdeas, connectionFloors, sameFloor, syncFloorPlan, tidyFloor, toggleSpace, changeBeds, requirementsDoc, requirementsFileName, downloadText,
   type Requirements, type Creating, type KitchenType, type VastuLevel, type Neighbour, type Rear, type Connection, type LivingType, type MemberKind, type Generated,
 } from "@/lib/requirements";
 import { formatINR } from "@/lib/cost";
 import { reviewIssues, resolveIssue, readiness, bedSlots, sleepers, suggestSleeps, MANDIR_ABOVE, type Issue } from "@/lib/discovery";
 import { projectData, projectFileName } from "@/lib/project-data";
+import { requirementsHtml } from "@/lib/requirements-html";
 import { STYLES } from "@/lib/styles";
 import { RATE_CARDS } from "@/lib/library";
-import { MM_PER_FT } from "@/lib/units";
+import { MM_PER_FT, formatFtIn } from "@/lib/units";
 import type { Plan, Side } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 
@@ -87,7 +88,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
   setReq: React.Dispatch<React.SetStateAction<Requirements>>;
   startAt?: number;
   onExit: () => void;
-  onDone: (levels: Plan[], report: GenReport, requirements: { text: string; fileName: string }) => void;
+  onDone: (levels: Plan[], report: GenReport, requirements: { text: string; fileName: string; type?: string }) => void;
 }) {
   const [step, setStep] = React.useState(startAt);
   const [dir, setDir] = React.useState<1 | -1>(1);
@@ -114,7 +115,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
   const finished = React.useCallback(() => {
     setGenerating(false);
     if (!fits) return;
-    onDone(gen.plans, gen.report, { text: requirementsText(req, { generated: gen }), fileName: requirementsFileName(req) });
+    onDone(gen.plans, gen.report, { text: requirementsHtml(req, { generated: gen }), fileName: requirementsFileName(req, "html"), type: "text/html;charset=utf-8" });
   }, [req, gen, fits, onDone]);
 
   if (generating) return <Generating floors={req.floors} onDone={finished} />;
@@ -150,7 +151,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
         <Button variant="ghost" onClick={back}>Back</Button>
         {cur.id === "review"
           ? <span className="flex gap-2">
-              <Button variant="outline" onClick={() => downloadText(requirementsText(req, { generated: gen }), requirementsFileName(req))} data-testid="download-requirements"><Download className="size-4" /><span className="hidden sm:inline">Download</span></Button>
+              <Button variant="outline" onClick={() => downloadText(requirementsHtml(req, { generated: gen }), requirementsFileName(req, "html"), "text/html;charset=utf-8")} data-testid="download-requirements"><Download className="size-4" /><span className="hidden sm:inline">Download</span></Button>
               <Button variant="outline" onClick={() => downloadText(JSON.stringify(projectData(req, gen), null, 2), projectFileName(req), "application/json")} data-testid="download-json" aria-label="Download the project data"><Download className="size-4" /><span className="hidden sm:inline">Data</span></Button>
               <Button onClick={() => setGenerating(true)} disabled={!fits} data-testid="generate">Generate plan and 3D</Button>
             </span>
@@ -769,6 +770,38 @@ function SizeTable({ rows, testId }: { rows: NonNullable<GenReport["shrunk"]>; t
   );
 }
 
+/** Rooms made narrower than usual to fit, floor by floor: each room's size now, its area, and how its narrowest
+ *  side compares with the usual one for that kind of room. */
+function NarrowTable({ rows, testId }: { rows: NonNullable<GenReport["narrow"]>; testId: string }) {
+  const floors = [...new Set(rows.map((x) => x.li))];
+  return (
+    <div className="space-y-2" data-testid={testId}>
+      {floors.map((li) => {
+        const here = rows.filter((x) => x.li === li);
+        return (
+          <div key={li} className="overflow-x-auto rounded-lg border border-border/60">
+            <p className="flex items-center justify-between bg-background/40 px-2.5 py-1 text-[11px] font-semibold text-foreground"><span>{levelName(li)}</span><span className="font-normal text-muted-foreground">{here.length === 1 ? "1 room" : `${here.length} rooms`}</span></p>
+            <table className="w-full text-[11px]">
+              <thead><tr className="text-muted-foreground"><th className="px-2.5 py-1 text-left font-normal">Room</th><th className="px-1 py-1 text-right font-normal">Size now</th><th className="px-1 py-1 text-right font-normal">Area</th><th className="px-2.5 py-1 text-right font-normal">Narrow side, usual</th></tr></thead>
+              <tbody>
+                {here.map((x) => (
+                  <tr key={x.name} className="border-t border-border/40">
+                    <td className="px-2.5 py-1 text-foreground">{x.name}</td>
+                    <td className="whitespace-nowrap px-1 py-1 text-right tabular-nums">{formatFtIn(x.w)} × {formatFtIn(x.h)}</td>
+                    <td className="whitespace-nowrap px-1 py-1 text-right tabular-nums">{sqft((x.w * x.h) / 1e6)} sq ft</td>
+                    <td className="whitespace-nowrap px-2.5 py-1 text-right tabular-nums"><span className="text-amber-200">{formatFtIn(Math.min(x.w, x.h))}</span><span className="text-muted-foreground">, {formatFtIn(x.usualSide)}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+      <p className="text-[11px] text-muted-foreground">Every room stays above the legal minimum (NBC 2016).</p>
+    </div>
+  );
+}
+
 function FitPanel({ r, gen, setReq, ok, testId = "floor-fit" }: { r: Requirements; gen: Generated; setReq: BodyProps["setReq"]; ok: string; testId?: string }) {
   const fits = gen.plans.length > 0 && gen.report.ok;
   const smaller = gen.report.smaller ?? [];
@@ -813,7 +846,7 @@ function FitPanel({ r, gen, setReq, ok, testId = "floor-fit" }: { r: Requirement
           <span className="flex-1">✓ Everything fits, with {n === 1 ? "one room" : `${n} rooms`} smaller than usual{lost ? ` (${lost} sq ft less in all)` : ""}. Every room stays above the legal minimum.</span>
           <ChevronDown className="mt-0.5 size-3.5 shrink-0 transition-transform group-open:rotate-180" />
         </summary>
-        <div className="mt-2">{shrunk.length ? <SizeTable rows={shrunk} testId={`${testId}-size-table`} /> : <p className="text-emerald-100/80" data-testid={`${testId}-smaller`}>{smaller.join(" · ")}</p>}</div>
+        <div className="mt-2">{shrunk.length ? <SizeTable rows={shrunk} testId={`${testId}-size-table`} /> : gen.report.narrow?.length ? <NarrowTable rows={gen.report.narrow} testId={`${testId}-smaller`} /> : <ul className="list-disc space-y-0.5 pl-4 text-emerald-100/80" data-testid={`${testId}-smaller`}>{smaller.map((x) => <li key={x}>{x}</li>)}</ul>}</div>
         {r.smallerOk && <button type="button" onClick={() => setReq((x) => ({ ...x, smallerOk: false }))} className="mt-2 text-[11px] text-muted-foreground underline" data-testid={`${testId}-undo-smaller`}>Ask me again before making rooms smaller</button>}
       </details>
     );
@@ -1278,8 +1311,14 @@ function KeySpaces({ req: r, set, setReq, goTo }: BodyProps) {
 function Connections({ r, set, gen }: { r: Requirements; set: Setter; gen: Generated }) {
   // only the spaces this house will have, so a study shows only if you chose one
   const names = React.useMemo(() => connectionSpaces(r), [r]);
+  const floorsOf = React.useMemo(() => connectionFloors(r), [r]);
   const [a, setA] = React.useState(names[1] ?? names[0]);
-  const [b, setB] = React.useState(names[2] ?? names[0]);
+  // the second space comes only from the floor (or floors) the first one is on
+  const partners = names.filter((n) => n !== a && sameFloor(floorsOf, a, n));
+  const [pickB, setB] = React.useState(names[2] ?? names[0]);
+  const b = partners.includes(pickB) ? pickB : partners[0] ?? pickB;
+  const aFloors = floorsOf[a] ?? [];
+  const onFloor = aFloors.length === 1 ? levelName(aFloors[0]).toLowerCase() : null;
   const met = (c: Connection) => gen.report.connections?.find((x) => x.a === c.a && x.b === c.b && x.how === c.how);
   const [how, setHow] = React.useState<Connection["how"]>("direct");
   const key = (c: Connection) => `${c.a}|${c.b}|${c.how}`;
@@ -1293,6 +1332,7 @@ function Connections({ r, set, gen }: { r: Requirements; set: Setter; gen: Gener
           <p key={key(c)} className="flex items-center gap-2 rounded-lg border border-border bg-background/50 px-3 py-2 text-sm">
             <span className="flex-1"><b className="font-medium">{c.a}</b> <span className="text-muted-foreground">{HOW[c.how]}</span> <b className="font-medium">{c.b}</b>
               {(!names.includes(c.a) || !names.includes(c.b)) ? <span className="block text-[11px] text-amber-300">Not in your plan any more</span>
+                : c.how !== "apart" && !sameFloor(floorsOf, c.a, c.b) ? <span className="block text-[11px] text-amber-300">These are on different floors, so they can&apos;t sit together</span>
                 : met(c) && <span className={cn("block text-[11px]", met(c)!.ok ? "text-emerald-300" : "text-amber-300")}>{met(c)!.ok ? "✓ The plan does this" : `Not yet: ${met(c)!.detail}`}</span>}
             </span>
             <button aria-label={`Remove ${c.a} and ${c.b}`} onClick={() => set("connections", r.connections.filter((x) => key(x) !== key(c)))} className="rounded p-1 text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>
@@ -1305,10 +1345,11 @@ function Connections({ r, set, gen }: { r: Requirements; set: Setter; gen: Gener
         <div className="grid gap-2 @md:grid-cols-3">
           <select className={sel} value={a} onChange={(e) => setA(e.target.value)} aria-label="First space">{names.map((n) => <option key={n}>{n}</option>)}</select>
           <select className={sel} value={how} onChange={(e) => setHow(e.target.value as Connection["how"])} aria-label="How">{(Object.keys(HOW) as Connection["how"][]).map((h) => <option key={h} value={h}>{HOW[h]}</option>)}</select>
-          <select className={sel} value={b} onChange={(e) => setB(e.target.value)} aria-label="Second space">{names.map((n) => <option key={n}>{n}</option>)}</select>
+          <select className={sel} value={b} onChange={(e) => setB(e.target.value)} aria-label="Second space" data-testid="connection-b">{partners.map((n) => <option key={n}>{n}</option>)}</select>
         </div>
-        <Button variant="outline" onClick={() => add({ a, b, how })} disabled={a === b} data-testid="add-connection"><Plus className="size-4" />Add</Button>
+        <Button variant="outline" onClick={() => add({ a, b, how })} disabled={a === b || !partners.includes(b)} data-testid="add-connection"><Plus className="size-4" />Add</Button>
       </div>
+      {onFloor && <p className="mt-1.5 text-[11px] text-muted-foreground" data-testid="connection-floor">{a} is on the {onFloor}, so only the rooms on that floor are listed.</p>}
       {!!ideas.length && <>
         <Label>Suggestions</Label>
         <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
@@ -1388,7 +1429,7 @@ function Review({ req: r, goTo, gen, setReq }: BodyProps) {
           </section>
         ))}
       </article>
-      <p className="text-[11px] text-muted-foreground">The download is a plain-text file with all of this, including the room schedule of the generated plan.</p>
+      <p className="text-[11px] text-muted-foreground">The download is a formatted brief that opens in any browser and prints well, with all of this, the room schedule and a drawing of every floor.</p>
     </div>
   );
 }

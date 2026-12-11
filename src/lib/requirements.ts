@@ -83,6 +83,8 @@ export type Requirements = {
   /** Setbacks the client gave from the approved plan or bye-laws, in mm (null = not known). */
   setbackMm: { front: number | null; side: number | null; rear: number | null; verified: boolean };
   staffToilet: StaffToilet;
+  /** Where the staff room goes: in the home, or on the parking level (the basement, or part of the stilt floor). */
+  staffAt?: "home" | "parking";
   diningSeats: number | null;
   drawingSeats: number | null;
   loungeSeats: number | null;
@@ -166,6 +168,20 @@ export function connectionSpaces(r: Requirements): string[] {
     ...(r.floors > 1 ? ["Staircase"] : []), ...(r.floors > 1 && r.lift ? ["Lift"] : []),
   ];
 }
+/** The floors each connectable space is on (by its name in connectionSpaces): the entrance on the ground floor,
+ *  the stair and lift on every floor, a bedroom on its own floor, any other space on each floor that has it. */
+export function connectionFloors(r: Requirements): Record<string, number[]> {
+  const b = toBrief(r);
+  const specs = floorSpecs(b);
+  const out: Record<string, number[]> = { Entrance: [0] };
+  const all = specs.map((_, i) => i);
+  if (r.floors > 1) { out.Staircase = all; if (r.lift) out.Lift = all; }
+  specs.forEach((f, li) => f.spaces.forEach((k) => { const n = SPACE_CONN_NAME[k]; if (n) out[n] = [...new Set([...(out[n] ?? []), li])]; }));
+  bedroomsByFloor(b).forEach((f, li) => f.rooms.forEach((x) => { out[x.name] = [...new Set([...(out[x.name] ?? []), li])]; }));
+  return out;
+}
+/** Two spaces can sit together only on a floor they share. */
+export const sameFloor = (at: Record<string, number[]>, a: string, b: string) => !at[a] || !at[b] || at[a].some((li) => at[b].includes(li));
 /** Suggested connections that only name spaces this house has. */
 export function connectionIdeas(r: Requirements): Connection[] {
   const names = connectionSpaces(r);
@@ -182,7 +198,8 @@ export function connectionIdeas(r: Requirements): Connection[] {
     { a: "Home gym", b: "Terrace garden", how: "near" },
     { a: "Parking", b: "Entrance", how: "direct" },
   ];
-  return ideas.filter((c): c is Connection => !!c && names.includes(c.a) && names.includes(c.b));
+  const at = connectionFloors(r);
+  return ideas.filter((c): c is Connection => !!c && names.includes(c.a) && names.includes(c.b) && (c.how === "apart" || sameFloor(at, c.a, c.b)));
 }
 export const CONNECTION_IDEAS: Connection[] = [
   { a: "Kitchen", b: "Dining", how: "direct" },
@@ -286,10 +303,32 @@ export function daylight(r: Pick<Requirements, "facing" | "left" | "right" | "re
   return { open, names, text };
 }
 
+/** The level that holds only cars: a basement, or the whole ground floor as stilt parking. null when the cars are in a porch. */
+export function parkingLevel(r: Pick<Requirements, "parking" | "parkingAt" | "floors" | "floorUse">): "basement" | "stilt" | null {
+  if (r.parking !== "car" && r.parking !== "two-cars") return null;
+  if (r.parkingAt === "basement") return "basement";
+  if (r.parkingAt === "stilt" && r.floors > 1 && r.floorUse !== "flats") return "stilt";
+  return null;
+}
+/** The staff room sits on the parking level. */
+export const staffBelow = (r: Requirements) => r.staffAt === "parking" && !!parkingLevel(r);
+
 /** What the floor-plan generator needs from the answers. */
 export const customFloors = (r: Requirements) => !!r.floorPlan && r.floorPlan.length === r.floors && !(r.floors > 1 && r.floorUse === "flats");
 
 export function toBrief(r: Requirements): HomeBrief {
+  const b = baseBrief(r);
+  // a mandir that should sit by a garden: ask the layout to put them side by side, when both are on one floor
+  if (r.mandir && r.mandirPrefs.nearGarden) {
+    const specs = floorSpecs(b);
+    const at = specs.findIndex((f) => f.spaces.includes("puja"));
+    const f = specs[at];
+    const green = !f ? null : at === 0 ? (f.spaces.includes("garden") ? "Garden" : f.spaces.includes("sitout") ? "Sit-out" : null) : f.spaces.includes("terrace") ? "Terrace garden" : f.spaces.includes("garden") ? "Garden" : null;
+    if (green && !r.connections.some((c) => [c.a, c.b].includes("Mandir") && [c.a, c.b].includes(green))) b.connections = [...r.connections, { a: "Mandir", b: green, how: "direct" }];
+  }
+  return b;
+}
+function baseBrief(r: Requirements): HomeBrief {
   const multi = r.floors > 1;
   const h = household(r);
   const custom = customFloors(r) ? r.floorPlan! : undefined;
@@ -311,6 +350,7 @@ export function toBrief(r: Requirements): HomeBrief {
     elderlyGround: h.elders > 0 && multi && r.members.some((m) => (m.kind === "elders" || m.kind === "grandparent") && m.groundFloor),
     wheelchair: r.needs.wheelchair,
     vastu: r.vastu !== "none",
+    staffBelow: staffBelow(r) || undefined,
     connections: r.connections, pujaClear: r.mandir && (r.mandirPrefs.nothingAbove || r.vastu !== "none"),
     style: r.style,
     acceptSmaller: r.smallerOk || undefined,
@@ -483,7 +523,7 @@ const neighbourNote = (r: Requirements, side: SideKey) => {
 const ROAD = (ft: number | null) => (ft == null ? "Not known yet" : `${ft} ft wide`);
 const SETBACK = (mm: number | null, def: number, verified: boolean) =>
   mm == null ? `Not known yet (${def ? formatFtIn(def) : "none"} used as a planning default)` : `${formatFtIn(mm)}${verified ? ", checked against local rules" : ", as told by the client, not yet checked"}`;
-const PARK_AT = { ground: "On the ground floor, beside the home", stilt: "The whole ground floor is parking (stilt), the home starts on the first floor", basement: "In a basement, with a ramp from the road" } as const;
+const PARK_AT = { ground: "On the ground floor, beside the home", stilt: "The whole ground floor is parking (stilt), the home starts on the first floor", basement: "In a basement, reached by a car lift at the front" } as const;
 const BED_SIZE = { queen: "Queen beds", king: "King beds", mixed: "A king bed in the master, queen beds elsewhere" } as const;
 
 export function requirementsDoc(r: Requirements, g?: Generated | null): DocSection[] {
@@ -498,7 +538,6 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
   const provisional = r.setbackMm.front == null || r.setbackMm.side == null || r.setbackMm.rear == null || !r.setbackMm.verified;
   const fpSqft = sqftOf(fw, fd);
   const perFlat = flats ? " per flat" : "";
-  const elderUnits = r.members.filter((m) => m.kind === "elders" || m.kind === "grandparent");
   const mandirWhere = list([r.mandirPrefs.lowFloor && "on the ground or first floor", r.mandirPrefs.nothingAbove && "no toilet or bedroom above it", r.mandirPrefs.nearGarden && "next to a garden or sit-out"]);
   const ok = g && g.plans.length && g.report.ok ? g : null;
 
@@ -554,19 +593,20 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
         ...(customFloors(r) && multi ? [["Rooms on each floor", "Chosen floor by floor by the client"] as [string, string]] : []),
         ...(multi ? [["Staircase", "At the same place on every floor"] as [string, string], ["Lift", r.lift ? "Yes, beside the stair, stopping at every floor" : "No"] as [string, string]] : []),
         ...(!flats && (r.parking === "car" || r.parking === "two-cars") ? [["Where the cars go", PARK_AT[r.parkingAt]] as [string, string]] : []),
-        ...(g?.report.parking ? [["Cars that fit", `About ${plural(g.report.parking.cars, "car")}${g.report.parking.note ? `. ${g.report.parking.note}` : ""}`] as [string, string]] : []),
+        ...(g?.report.parking?.cars ? [["Cars that fit", `About ${plural(g.report.parking.cars, "car")}`] as [string, string]] : []),
       ],
       groups: [
         { title: "What goes on each floor", rows: floorSummary(toBrief(r)).map((f) => [f.level, f.text] as [string, string]) },
         ...(flats ? [] : [{ title: "Bedrooms", rows: bedroomsByFloor(toBrief(r)).flatMap((f) => f.rooms.map((b) => [`${b.name}${multi ? ` (${f.level.toLowerCase()})` : ""}`, list([b.attached ? "attached bathroom" : "uses the common bathroom", b.dressing && "dressing area or walk-in wardrobe", b.balcony && "its own balcony", b.study && "a study table"])] as [string, string])) }]),
       ],
     },
+    ...parkingSection(r, ok),
     {
       id: "family", step: "household", title: "Who lives here",
       rows: [
         ["Family type", h.type],
         ["People living together", `${h.total}${h.total ? `: ${list([h.elders && plural(h.elders, "elder"), h.adults && plural(h.adults, "adult"), h.children && plural(h.children, "child", "children")])}` : ""}`],
-        ...(h.help ? [["Live-in help", `${h.help}, needs a staff room with its own toilet`] as [string, string]] : []),
+        ...(h.help ? [["Live-in help", `${h.help}, with a staff room${r.staffToilet === "own" ? " and its own toilet" : r.staffToilet === "shared" ? ", sharing a common toilet" : ""}${staffBelow(r) ? (parkingLevel(r) === "basement" ? ", in the basement beside the cars" : ", on the stilt floor beside the cars") : ""}`] as [string, string]] : []),
         ["Guests stay over", GUESTS[r.guests]],
         ["Pets", yes(r.pets)],
         ["Bedrooms the family needs", `${suggestedBedrooms(r)}, one per couple, adult or elder unit and one per two children${r.guests === "often" ? ", plus a guest room" : ""}`],
@@ -581,7 +621,6 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
       rows: [
         [`Bedrooms${perFlat}`, `${r.bedrooms}${r.attachedMaster ? ", master with attached bath" : ""}`],
         [`Bathrooms${perFlat}`, String(r.bathrooms)],
-        ...(elderUnits.length && multi && !flats ? [["Elders' bedroom", elderUnits.some((m) => m.groundFloor) ? "On the ground floor, with its own bath" : "Upstairs"] as [string, string]] : []),
         ...(r.bedroomExtras.length ? [["Bedroom extras", r.bedroomExtras.join(", ")] as [string, string]] : []),
         ["Living", `${LIVING[r.livingType].label} (${lc(LIVING[r.livingType].sub)})`],
         ["Drawing room", r.drawingRoom || r.livingType === "formal" ? "Yes, for guests, apart from the family living" : "No"],
@@ -682,7 +721,42 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
   ].filter(Boolean) as string[];
   s.push(...reviewSections(r, g, confirm));
   if (r.notes.trim()) s.push({ id: "notes", step: "budget", title: "Client's notes", rows: [], notes: [r.notes.trim()] });
-  return s;
+  // only what the client asked for: rows that say no, none or not given are left out
+  return s.map((x) => ({ ...x, rows: wanted(x.rows), groups: x.groups?.map((gr) => ({ ...gr, rows: wanted(gr.rows) })).filter((gr) => gr.rows.length) })).filter((x) => x.rows.length || x.groups?.length || x.notes?.length);
+}
+
+const FILLER = /^(No|None|None given|Not given|Not said|Nothing specific|Nothing else|Not chosen|Nothing)$/;
+const wanted = (rows: DocRows): DocRows => rows.filter(([, v]) => !FILLER.test(v.trim()));
+
+/** Where the cars go, how they get in, each parking area with its size and the cars it holds, and what else shares that level. */
+function parkingSection(r: Requirements, g: Generated | null): DocSection[] {
+  const flats = r.floors > 1 && r.floorUse === "flats";
+  if (flats || r.parking === "none") return [];
+  if (r.parking === "bike") return [{ id: "parking", step: "floors", title: "Parking plan", rows: [["Parking", "Two-wheelers in a porch at the front"], ...(r.ev ? [["EV charging", "A charging point by the porch, on its own circuit"] as [string, string]] : [])] }];
+  const p = g?.report.parking;
+  const lvl = parkingLevel(r);
+  const levelPlan = g?.plans.find((x) => x.level === (lvl === "basement" ? -1 : 0));
+  const LIFT = levelPlan?.rooms.find((x) => /car lift/i.test(x.name)) ?? g?.plans.find((x) => x.level === 0)?.rooms.find((x) => /car lift|drive-in/i.test(x.name));
+  const others = lvl ? (levelPlan?.rooms ?? []).filter((x) => x.kind !== "porch" && x.kind !== "passage" && x.kind !== "garden" && x.kind !== "balcony").map((x) => x.name) : [];
+  const rows: DocRows = [
+    ["Cars wanted", `${PARK[r.parking]}${r.ev ? ", with an EV charging point" : ""}`],
+    ["Where", lvl === "basement" ? "In a basement under the house" : lvl === "stilt" ? "The whole ground floor is stilt parking, the home starts on the first floor" : "In a porch on the ground floor, at the front"],
+    ...(p?.cars ? [["Cars that fit", `About ${plural(p.cars, "car")}${p.bays?.some((b) => b.cars > 1 && Math.min(b.w, b.h) < 5200) ? ", some one behind another" : ""}`] as [string, string]] : []),
+    ["Getting in", lvl === "basement" ? `A car lift at the front${LIFT ? `, ${formatFtIn(LIFT.w)} × ${formatFtIn(LIFT.h)}` : ""}. A ramp instead needs about 8 m to 10 m of the plot` : lvl === "stilt" ? `Drive straight in from the road${LIFT ? ` through a ${formatFtIn(Math.min(LIFT.w, LIFT.h))} wide drive-in` : ""}` : "Through the gate into the porch"],
+    ...(r.roadFt != null ? [["Road in front", `${r.roadFt} ft wide${r.roadFt <= 20 ? ", so the gate needs to be wide for turning in" : ""}`] as [string, string]] : []),
+    ...(staffBelow(r) ? [["Staff room", p?.staff === "same" ? `On this level with its toilet, in the space the cars don't need. Still ${plural(p.cars, "car")}` : p?.staff === "fewer" ? `On this level, but about ${plural(p.cars, "car")} fit instead of ${p.carsWithout}` : p?.staff === "none" ? "Wanted on this level, but there is no room beside the cars" : "On this level, with its toilet"] as [string, string]] : []),
+    ...(others.length ? [["Also on this level", others.join(", ")] as [string, string]] : []),
+    ...(r.ev ? [["EV charging", "A charging point by the parking, on its own circuit"] as [string, string]] : []),
+  ];
+  const bays = (p?.bays ?? []).filter((b) => b.cars > 0 || lvl);
+  return [{
+    id: "parking", step: "floors", title: "Parking plan", rows,
+    groups: bays.length ? [{ title: "Parking areas in the plan", rows: bays.map((b) => [b.name, `${formatFtIn(b.w)} × ${formatFtIn(b.h)}${lvl === "stilt" ? `, about ${plural(b.cars, "car")}` : ""}`] as [string, string]) }] : undefined,
+    notes: [
+      lvl === "basement" ? "Basement depth, waterproofing, retaining walls and a sump pump need a structural engineer's design." : "",
+      "A car takes about 2.6 m × 5.2 m with room to open the doors.",
+    ].filter(Boolean),
+  }];
 }
 
 const WIDTH = 76;
@@ -697,7 +771,7 @@ const wrap = (text: string, width: number) => {
 
 /** The requirements as a plain-text document: a title block, then one numbered section each. */
 export function requirementsText(r: Requirements, opts: { generated?: Generated | null; date?: Date } = {}) {
-  const sections = requirementsDoc(r, opts.generated);
+  const sections = requirementsDoc(r, opts.generated).filter((s) => s.id !== "assumptions");
   const date = (opts.date ?? new Date()).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
   const title = r.name.trim() || "Home requirements";
   const centre = (t: string) => " ".repeat(Math.max(0, Math.floor((WIDTH - t.length) / 2))) + t;
@@ -737,9 +811,9 @@ export function requirementsText(r: Requirements, opts: { generated?: Generated 
   return L.join("\n");
 }
 
-export function requirementsFileName(r: Requirements) {
+export function requirementsFileName(r: Requirements, ext: "txt" | "html" = "txt") {
   const base = (r.name.trim() || "home").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "home";
-  return `${base}-requirements.txt`;
+  return `${base}-requirements.${ext}`;
 }
 
 /** Save the text as a .txt file in the browser. */

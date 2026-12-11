@@ -4,7 +4,7 @@
 // Nothing here is assumed for the client: a missing fact stays missing until they answer it.
 import { MAX_FLOORS, SPACE_LABEL, bedroomsByFloor, floorSpecs, levelName, type FloorSpec, type SpaceKey } from "./generator";
 import {
-  KITCHEN, LIVING, SPACE_CONN_NAME, VASTU, amenityFloor, lakhs, applyFix, customFloors, household, setParkingAt, syncFloorPlan, toBrief, toggleSpace,
+  KITCHEN, LIVING, SPACE_CONN_NAME, VASTU, amenityFloor, lakhs, applyFix, customFloors, household, parkingLevel, setParkingAt, staffBelow, syncFloorPlan, toBrief, toggleSpace,
   type DocRows, type DocSection, type Generated, type MandirAbove, type Member, type Requirements, type SideKey,
 } from "./requirements";
 import { STYLES } from "./styles";
@@ -152,31 +152,107 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
       affects: ["Upper-floor plans", "Roof and terrace", "Plumbing routes"], blocks: true,
       choices: (Object.keys(MANDIR_ABOVE) as (keyof typeof MANDIR_ABOVE)[]).map((k) => ({ id: k, label: MANDIR_ABOVE[k].label, apply: (x: Requirements) => ({ ...x, mandirAbove: k, mandirPrefs: { ...x.mandirPrefs, nothingAbove: k !== "custom" } }) })),
     });
-    if (r.mandirPrefs.nearGarden && (!hasSpace("garden") || at > 0) && !hasSpace("terrace")) add({
+    // a garden beside the mandir has to be on the mandir's own floor, and a terrace garden has to be open to the sky
+    const F = plan.length;
+    const on = (li: number, k: SpaceKey) => !!plan[li]?.spaces.includes(k);
+    const ownGreen = (li: number) => (plan[li]?.own ?? []).some((n) => /garden|lawn|terrace|green/i.test(n));
+    const green = (li: number) => (li === 0 ? on(0, "garden") || on(0, "sitout") : on(li, "terrace") || on(li, "garden") || ownGreen(li));
+    const floorN = (li: number) => levelName(li).toLowerCase();
+    const dropLink = { id: "drop", label: "The garden link isn't needed", apply: (x: Requirements) => ({ ...x, mandirPrefs: { ...x.mandirPrefs, nearGarden: false } }) };
+    const toTop = { id: "top", label: `Move the mandir to the ${floorN(F - 1)} with a terrace garden beside it, open to the sky`, apply: (x: Requirements) => editPlan({ ...x, mandirPrefs: { ...x.mandirPrefs, lowFloor: false } }, (p) => p.map((f, i) => ({ ...f, spaces: i === F - 1 ? [...new Set([...f.spaces, "puja" as SpaceKey, "terrace" as SpaceKey])] : f.spaces.filter((k) => k !== "puja" && !(k === "terrace" && i === at)) }))) };
+    const toGround = { id: "down", label: "Move the mandir to the ground floor, beside the garden", apply: (x: Requirements) => moveSpace({ ...x, garden: true }, "puja", 0) };
+    if (at >= 0 && r.mandirPrefs.nearGarden && !green(at)) add({
       id: "mandir-garden", kind: "conflict", severity: "medium", title: "Mandir next to a garden",
-      question: at > 0 ? `You want the mandir next to a garden, but the mandir is on the ${levelName(at).toLowerCase()} and the garden is on the ground. How should they meet?` : "You want the mandir next to a garden, but there is no garden in the plan yet. Should I add one?",
-      why: "A garden beside the mandir only works if both are on the same floor, or a terrace garden is planned next to it.",
-      affects: ["Ground-floor layout", "Terrace use"], blocks: false,
-      choices: [
-        ...(at > 0 ? [{ id: "terrace", label: `A terrace garden next to the mandir on the ${levelName(at).toLowerCase()}`, apply: (x: Requirements) => editPlan(x, (p) => p.map((f, i) => (i === at ? { ...f, spaces: [...new Set([...f.spaces, "terrace" as SpaceKey])] } : f))) },
-          { id: "down", label: "Move the mandir to the ground floor by the garden", apply: (x: Requirements) => moveSpace({ ...x, garden: true }, "puja", 0) }]
-          : [{ id: "garden", label: "Add a garden on the ground floor", apply: (x: Requirements) => editPlan(x, (p) => toggleSpace(p, "garden", true)) }]),
-        { id: "drop", label: "The garden link isn't needed", apply: (x) => ({ ...x, mandirPrefs: { ...x.mandirPrefs, nearGarden: false } }) },
-      ],
+      question: at > 0 ? `You want the mandir next to a garden, but the mandir is on the ${floorN(at)} and there is no garden on that floor. How should they meet?` : "You want the mandir next to a garden, but there is no garden in the plan yet. Should I add one?",
+      why: "A garden beside the mandir only works when both are on the same floor.",
+      affects: ["Floor allocation", "Terrace use"], blocks: false,
+      choices: at === 0 ? [{ id: "garden", label: "Add a garden on the ground floor", apply: (x: Requirements) => editPlan(x, (p) => toggleSpace(p, "garden", true)) }, dropLink]
+        : at === F - 1 ? [{ id: "terrace", label: `A terrace garden next to the mandir on the ${floorN(at)}, open to the sky`, apply: (x: Requirements) => editPlan(x, (p) => p.map((f, i) => (i === at ? { ...f, spaces: [...new Set([...f.spaces, "terrace" as SpaceKey])] } : f))) }, toGround, dropLink]
+        : [toTop, toGround, dropLink],
     });
+    // a terrace garden with floors built over it is a covered balcony, not a garden open to the sky
+    const coveredGreen = at > 0 && at < F - 1 && green(at) && !on(at, "garden");
+    if (r.mandirPrefs.nearGarden && coveredGreen) add({
+      id: "mandir-terrace-sky", kind: "conflict", severity: "high", title: "Terrace garden under other floors",
+      question: `The terrace garden beside the mandir is on the ${floorN(at)}, with ${F - 1 - at === 1 ? "a floor" : `${F - 1 - at} floors`} built over it, so it can't be open to the sky. Which do you prefer?`,
+      why: "A terrace garden needs sun and rain. Under the floors above it becomes a covered balcony with planters, and the area over the mandir would have to stay open on every floor above.",
+      affects: ["Mandir floor", "Upper-floor plans", "Terrace use"], blocks: true,
+      choices: [toTop, { id: "covered", label: "Keep it as a covered balcony garden on this floor" }, toGround, dropLink],
+    });
+    // the plan itself: is the garden really next to the mandir?
+    const link = gen?.report.connections?.find((c) => c.a === "Mandir" && /garden|sit-out/i.test(c.b) && c.how === "direct");
+    if (r.mandirPrefs.nearGarden && green(at) && !coveredGreen && link && !link.ok) add({
+      id: "mandir-garden-plan", kind: "conflict", severity: "medium", title: "Garden not beside the mandir yet",
+      question: `The ${link.b.toLowerCase()} and the mandir are both on the ${floorN(at)}, but in the plan ${link.detail}. Should the architect place them together?`,
+      why: "The layout tries to put them side by side, but the rooms around them can leave them apart on this plot.",
+      affects: ["Floor layout"], blocks: false,
+      choices: [{ id: "architect", label: "Yes, the architect places them together" }, dropLink],
+    });
+    // the plan puts a bedroom or toilet over the mandir, against the rule the family set
+    const over = gen?.report.warnings.find((w) => w.startsWith("Above the mandir"));
+    if (over && r.floors > 1 && r.mandirAbove !== "custom") {
+      const fixes = gen?.report.advice?.find((a) => a.id === "mandir")?.fixes ?? [];
+      add({
+        id: "mandir-above-plan", kind: "conflict", severity: "high", title: "A room above the mandir",
+        question: `${over.replace(/^Above the mandir: /, "").replace(/\. The architect.*$/, "")} ${over.includes(", ") ? "sit" : "sits"} right above the mandir. ${r.mandirAbove !== "undecided" ? `You asked for ${lower(MANDIR_ABOVE[r.mandirAbove].label)} over it.` : r.mandirPrefs.nothingAbove ? "You asked for no toilet or bedroom over it." : "Vastu keeps toilets and bedrooms off the mandir."} How should I fix it?`,
+        why: "The rule for the mandir decides what can be planned on the floors above it.",
+        affects: ["Upper-floor plans", "Mandir floor"], blocks: true,
+        choices: [
+          ...fixes.slice(0, 2).map((f, i) => ({ id: `fix${i}`, label: f.label, apply: (x: Requirements) => applyFix(x, f.fix) })),
+          { id: "swap", label: "Keep the floors, the architect swaps rooms so nothing sits over it" },
+          { id: "allow", label: "A room above it is fine", apply: (x: Requirements) => ({ ...x, mandirAbove: "custom" as MandirAbove, mandirPrefs: { ...x.mandirPrefs, nothingAbove: false } }) },
+        ],
+      });
+    }
   }
 
+  // ---- parking ----
+  if (!flats && r.parkingAt !== "ground" && r.parking !== "car" && r.parking !== "two-cars") add({
+    id: "parking-level", kind: "conflict", severity: "high", title: r.parkingAt === "basement" ? "A basement with no cars" : "Stilt parking with no cars",
+    question: `You chose ${r.parkingAt === "basement" ? "a basement" : "stilt parking"} for the cars, but parking is set to ${r.parking === "bike" ? "two-wheelers only" : "none"}. Which is right?`,
+    why: r.parkingAt === "basement" ? "A basement costs the most of any floor and needs a car lift or ramp, so it is only planned when cars go there." : "Stilt parking gives the whole ground floor to the cars, so it is only planned when there are cars.",
+    affects: ["Parking", "Floors", "Cost"], blocks: true,
+    choices: [
+      { id: "two", label: `Two cars ${r.parkingAt === "basement" ? "in the basement" : "on the stilt floor"}`, apply: (x) => ({ ...x, parking: "two-cars" }) },
+      { id: "one", label: `One car ${r.parkingAt === "basement" ? "in the basement" : "on the stilt floor"}`, apply: (x) => ({ ...x, parking: "car" }) },
+      { id: "none", label: r.parkingAt === "basement" ? "No basement, no car parking" : "No stilt, no car parking", apply: (x) => ({ ...setParkingAt(x, "ground"), parking: x.parking }) },
+    ],
+  });
+
   // ---- live-in help ----
+  const below = parkingLevel(r);
+  const belowName = below === "basement" ? "In the basement, beside the cars" : "On the stilt floor, sharing it with the cars";
+  const toParking = (x: Requirements): Requirements => ({ ...x, staffAt: "parking" });
   if (h.help) {
-    if (!flats && !hasSpace("staff")) add({
+    if (!flats && !hasSpace("staff") && !staffBelow(r)) add({
       id: "staff-room", kind: "conflict", severity: "high", title: "Room for live-in help",
       question: "Your live-in help needs a room, but none is on a floor yet. Where should it go?",
       why: "A staff room with its own entry keeps the family's privacy and adds about 8 m² and a toilet to the plan.",
       affects: ["Ground-floor layout", "Bathroom count", "Cost"], blocks: true,
       choices: [
-        { id: "ground", label: "A service area on the ground floor", apply: (x) => editPlan(x, (p) => p.map((f, i) => (i === 0 ? { ...f, spaces: [...f.spaces, "staff"] } : f))) },
+        ...(below ? [{ id: "below", label: belowName, apply: toParking }] : []),
+        { id: "ground", label: "A service area on the ground floor", apply: (x) => editPlan({ ...x, staffAt: "home" }, (p) => p.map((f, i) => (i === 0 ? { ...f, spaces: [...f.spaces, "staff"] } : f))) },
         { id: "best", label: "Put it where it fits best", apply: (x) => { const a = amenityFloor(x, "staff"); return a ? editPlan(x, (p) => p.map((f, i) => (i === a.li ? { ...f, spaces: [...new Set([...f.spaces, "staff" as SpaceKey])] } : f))) : x; } },
         LATER,
+      ],
+    });
+    // a parking level can hold the staff room, keeping the home's floors for the family
+    if (!flats && below && hasSpace("staff") && !r.staffAt) add({
+      id: "staff-below", kind: "missing", severity: "low", title: "Staff room on the parking level",
+      question: below === "basement" ? "The basement has room beside the cars. Should the staff room and its toilet go there?" : "The stilt floor can be divided, with the cars on one part and the staff room on the other. Should the staff room go there?",
+      why: "It frees a room in the home for the family. The number of cars stays the same where the parking level has room to spare, and the plan says so if it doesn't.",
+      affects: ["Parking level", "Home floors"], blocks: false,
+      choices: [{ id: "below", label: belowName, apply: toParking }, { id: "home", label: "Keep it in the home", apply: (x) => ({ ...x, staffAt: "home" }) }],
+    });
+    const ps = gen?.report.parking;
+    if (staffBelow(r) && ps?.staff && ps.staff !== "same") add({
+      id: "staff-cars", kind: "conflict", severity: "medium", title: ps.staff === "none" ? "Staff room doesn't fit by the cars" : "Staff room takes a car's space",
+      question: ps.staff === "none" ? `The ${below === "basement" ? "basement" : "stilt floor"} has no room left for the staff room beside the cars. Where should it go?` : `With the staff room on the ${below === "basement" ? "basement" : "stilt floor"}, about ${ps.cars} car${ps.cars === 1 ? "" : "s"} fit instead of ${ps.carsWithout}. Which do you prefer?`,
+      why: "You asked to keep the same number of cars, so the staff room can only use the space the cars don't need.",
+      affects: ["Parking", "Home floors"], blocks: ps.staff === "none",
+      choices: [
+        ...(ps.staff === "fewer" ? [{ id: "keep", label: `Keep it there, with ${ps.cars} car${ps.cars === 1 ? "" : "s"}` }] : []),
+        { id: "home", label: "Move it into the home, keeping all the cars", apply: (x: Requirements) => { const a = amenityFloor({ ...x, staffAt: "home" }, "staff"); return editPlan({ ...x, staffAt: "home" }, (p) => p.map((f, i) => (i === (a?.li ?? 0) ? { ...f, spaces: [...new Set([...f.spaces, "staff" as SpaceKey])] } : f))); } },
       ],
     });
     if (r.staffToilet === "undecided") add({
@@ -186,7 +262,7 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
       affects: ["Bathroom count", "Plumbing"], blocks: false,
       choices: [{ id: "own", label: "Their own toilet", apply: (x) => ({ ...x, staffToilet: "own" }) }, { id: "shared", label: "Share a common toilet", apply: (x) => ({ ...x, staffToilet: "shared" }) }],
     });
-    else if (r.staffToilet === "own" && !flats && !hasSpace("staff")) add({
+    else if (r.staffToilet === "own" && !flats && !hasSpace("staff") && !staffBelow(r)) add({
       id: "staff-toilet", kind: "conflict", severity: "medium", title: "Staff toilet",
       question: "The live-in help's own toilet isn't on any floor yet. Should it go with the staff room?",
       why: "The staff toilet sits next to the staff room, off the service side, so it is placed together with that room.",
@@ -459,7 +535,7 @@ export function reviewSections(r: Requirements, gen: Generated | null | undefine
     const sug = suggestSleeps(r);
     out.push({
       id: "sleeps", step: "perfloor", title: "Who sleeps where",
-      rows: r.members.map((m) => [m.label, m.kind === "help" ? (planOf(r).some((f) => f.spaces.includes("staff")) ? "Staff room" : "Needs a staff room, not on a floor yet") : r.sleeps[m.id] ? where(r.sleeps[m.id]) : sug[m.id] ? `${where(sug[m.id])} (suggested, not confirmed)` : "No bedroom yet"]),
+      rows: r.members.map((m) => [m.label, m.kind === "help" ? (staffBelow(r) ? `Staff room, ${parkingLevel(r) === "basement" ? "in the basement" : "on the stilt floor"}` : planOf(r).some((f) => f.spaces.includes("staff")) ? `Staff room, ${levelName(planOf(r).findIndex((f) => f.spaces.includes("staff"))).toLowerCase()}` : "Needs a staff room, not on a floor yet") : r.sleeps[m.id] ? where(r.sleeps[m.id]) : sug[m.id] ? `${where(sug[m.id])} (suggested, not confirmed)` : "No bedroom yet"]),
       notes: slots.filter((s) => s.type === "guest").length ? ["The guest room is kept for guests unless the family says otherwise."] : undefined,
     });
   }
@@ -482,13 +558,24 @@ export function reviewSections(r: Requirements, gen: Generated | null | undefine
     const at = plan.findIndex((f) => f.spaces.includes("puja"));
     if (r.mandir && at >= 0) {
       const above = plan[at + 1];
-      rows.push(["Mandir", `${levelName(at)}. ${r.mandirAbove === "undecided" ? "What may sit above it is not decided yet" : MANDIR_ABOVE[r.mandirAbove].label}`]);
-      if (above) rows.push(["Above the mandir", `${levelName(at + 1)} keeps the area over the mandir ${r.mandirAbove === "no-rooms" ? "free of bedrooms and toilets" : r.mandirAbove === "undecided" ? "to be decided" : "clear"}`]);
+      rows.push(["Mandir", `${levelName(at)}. ${r.mandirAbove === "undecided" ? "What may sit above it is not decided yet" : `Rule above it: ${lower(MANDIR_ABOVE[r.mandirAbove].label)}`}`]);
+      // what the generated plan really puts over it, room by room
+      const floorPlan = (li: number) => gen?.plans.find((p) => p.level === li);
+      const pj = floorPlan(at)?.rooms.find((x) => x.kind === "puja");
+      const up = pj && floorPlan(at + 1);
+      if (above && up) {
+        const over = up.rooms.filter((x) => x.x < pj.x + pj.w - 50 && x.x + x.w > pj.x + 50 && x.y < pj.y + pj.h - 50 && x.y + x.h > pj.y + 50);
+        const bad = over.filter((x) => x.kind === "bedroom" || x.kind === "toilet");
+        rows.push(["Above the mandir", over.length ? `${levelName(at + 1)}: ${over.map((x) => x.name).join(", ")}${bad.length && r.mandirAbove !== "custom" ? ". This goes against the rule, see the conflicts" : ""}` : `${levelName(at + 1)}: nothing built over it`]);
+      } else if (above) rows.push(["Above the mandir", `${levelName(at + 1)} keeps the area over the mandir ${r.mandirAbove === "no-rooms" ? "free of bedrooms and toilets" : r.mandirAbove === "undecided" ? "to be decided" : "clear"}`]);
+      const link = gen?.report.connections?.find((c) => c.a === "Mandir" && /garden|sit-out/i.test(c.b));
+      if (r.mandirPrefs.nearGarden) rows.push(["Garden by the mandir", link ? `${link.b}, ${link.ok ? "beside it in the plan" : `not beside it yet (${link.detail})`}` : "Wanted, but there is no garden on the mandir's floor"]);
     }
     const sug = suggestSleeps(r);
     for (const m of r.members.filter((x) => x.kind === "elders" || x.kind === "grandparent")) rows.push([m.label, r.sleeps[m.id] ? where(r.sleeps[m.id]) : sug[m.id] ? `${where(sug[m.id])} (suggested)` : "No bedroom yet"]);
-    if (r.parkingAt === "stilt") rows.push(["Ground floor", "Parking only, the home starts on the first floor"]);
-    if (r.parkingAt === "basement") rows.push(["Basement", "Parking, with the stair and lift coming down to it"]);
+    const lvl = parkingLevel(r);
+    if (lvl === "stilt") rows.push(["Ground floor", `Stilt parking${staffBelow(r) ? " and the staff room" : ""}, the home starts on the first floor`]);
+    if (lvl === "basement") rows.push(["Basement", `Parking${staffBelow(r) ? " and the staff room" : ""}, with the stair${r.lift ? " and lift" : ""} coming down to it`]);
     rows.push(["Staircase and lift", `Stacked at the same place on every floor${r.lift ? ", with a lift" : ""}`]);
     out.push({ id: "vertical", step: "perfloor", title: "Above and below", rows });
   }
@@ -496,9 +583,16 @@ export function reviewSections(r: Requirements, gen: Generated | null | undefine
   if (r.decisions?.length) out.push({ id: "decisions", step: "check", title: "Decisions made in the final check", rows: r.decisions.map((d) => [d.title, d.answer]) });
 
   const open = issues.filter((i) => !i.answer || i.answer === "later");
+  const conflicts = open.filter((i) => i.kind === "conflict");
+  if (conflicts.length) out.push({
+    id: "conflicts", step: "check", title: "Conflicts to settle",
+    rows: [],
+    groups: conflicts.map((i) => ({ title: `${i.title}${i.blocks ? " (needed before the first concept)" : ""}`, rows: [["The conflict", i.question], ["Why it matters", i.why], ...(i.choices.length ? [["Options", i.choices.map((c) => c.label).join("; ")] as [string, string]] : [])] })),
+  });
+  const asks = open.filter((i) => i.kind !== "conflict");
   out.push({
-    id: "open", step: "check", title: "Still open",
-    rows: open.length ? open.map((i) => [i.title, `${i.question}${i.blocks ? " (needed before the first concept)" : ""}`]) : [["Nothing", "Every check has an answer"]],
+    id: "open", step: "check", title: "Questions still open",
+    rows: asks.length ? asks.map((i) => [i.title, `${i.question}${i.blocks ? " (needed before the first concept)" : ""}`]) : [["Nothing", conflicts.length ? "Only the conflicts above are left" : "Every check has an answer"]],
     notes: [st.ready ? "The first concept can be drawn. Open items stay listed here until they are answered." : `${st.blocking} item${st.blocking === 1 ? "" : "s"} must be settled before the first concept is drawn.`],
   });
 
@@ -533,7 +627,7 @@ export function reviewSections(r: Requirements, gen: Generated | null | undefine
   const plan = flats ? [] : planOf(r);
   const brief = [
     `A ${r.floors === 1 ? "single-storey" : `G + ${r.floors - 1}`} ${flats ? "building with a flat on each floor" : "home"} on a ${Math.round(r.plotW / 304.8)} × ${Math.round(r.plotD / 304.8)} ft plot.`,
-    !flats && (r.parking === "car" || r.parking === "two-cars") && `Parking ${r.parkingAt === "ground" ? "on the ground floor" : r.parkingAt === "stilt" ? "on a stilt ground floor" : "in a basement"}${gen?.report.parking ? ` for about ${gen.report.parking.cars} car${gen.report.parking.cars === 1 ? "" : "s"}` : ""}.`,
+    !flats && (r.parking === "car" || r.parking === "two-cars") && `Parking ${r.parkingAt === "ground" ? "on the ground floor" : r.parkingAt === "stilt" ? "on a stilt ground floor" : "in a basement"}${gen?.report.parking ? ` for about ${gen.report.parking.cars} car${gen.report.parking.cars === 1 ? "" : "s"}` : ""}${staffBelow(r) ? ", with the staff room on the same level" : ""}.`,
     ...plan.map((f, i) => `${levelName(i)}: ${f.beds} bedroom${f.beds === 1 ? "" : "s"}${f.spaces.length ? `, ${f.spaces.map((k) => SPACE_LABEL[k] ?? k).join(", ")}` : ""}.`),
     r.connections.length > 0 && `Keep: ${r.connections.map((c) => `${c.a.toLowerCase()} ${c.how === "direct" ? "opening to" : c.how === "near" ? "near" : "away from"} ${c.b.toLowerCase()}`).join("; ")}.`,
     st.ready ? "Ready for the first concept." : `Not ready: ${st.blocking} open item${st.blocking === 1 ? "" : "s"} must be answered first.`,

@@ -31,7 +31,7 @@ type State = {
   levelIndex: number;
   genReport: GenReport | null;
   /** The client's requirements brief from New design, as a plain-text file to download. */
-  requirements: { text: string; fileName: string } | null;
+  requirements: { text: string; fileName: string; type?: string } | null;
   lastChange: Change | null;
   marginRate: number;
   overlays: { clearance: boolean; lux: boolean; dims: boolean };
@@ -48,7 +48,7 @@ type State = {
   redo: () => void;
   runVoice: (r: Extract<ParseResult, { ok: true }>) => string;
   setCloudId: (id: string | null) => void;
-  setLevels: (levels: Plan[], report: GenReport | null, requirements?: { text: string; fileName: string } | null) => void;
+  setLevels: (levels: Plan[], report: GenReport | null, requirements?: { text: string; fileName: string; type?: string } | null) => void;
   switchLevel: (i: number) => void;
   setMargin: (m: number) => void;
   toggleOverlay: (k: keyof State["overlays"]) => void;

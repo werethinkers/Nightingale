@@ -33,7 +33,7 @@ export function NewProjectDialog({ open, onClose, onLevels, onPlan, onFloorPlans
   open: boolean; onClose: () => void;
   /** Open straight on one way of starting (the import dialog sends multi-floor plans here). */
   startWith?: "plans";
-  onLevels: (levels: Plan[], report: GenReport, requirements?: { text: string; fileName: string }) => void;
+  onLevels: (levels: Plan[], report: GenReport, requirements?: { text: string; fileName: string; type?: string }) => void;
   onPlan: (p: Plan) => void;
   /** The client's own floor plans, one per floor, stacked into a model. */
   onFloorPlans?: (levels: Plan[], results: FloorResult[], scaled: boolean) => void;
