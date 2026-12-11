@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { FileImage, FileCode2, Home, Square } from "lucide-react";
+import { FileImage, FileCode2, Home, Layers, Square } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { FileDropzone } from "@/components/ui/file-dropzone";
 import { Button } from "@/components/ui/button";
@@ -17,8 +17,10 @@ function Card({ icon: Icon, title, body, onClick, testId }: { icon: React.Elemen
   );
 }
 
-export function ImportDialog({ open, onClose, onPlan, onImageLoaded }: {
+export function ImportDialog({ open, onClose, onPlan, onImageLoaded, onMultiFloor }: {
   open: boolean; onClose: () => void;
+  /** Plans for several floors: open the floor-by-floor flow instead. */
+  onMultiFloor?: () => void;
   onPlan: (p: Plan) => void;
   onImageLoaded: (p: Plan) => void;
 }) {
@@ -30,6 +32,7 @@ export function ImportDialog({ open, onClose, onPlan, onImageLoaded }: {
           <Card testId="import-sample" icon={Home} title="Sample: 3BHK 50′×48′" body="The south-facing plan image, traced room by room. Good for trying voice edits." onClick={() => { onPlan(sampleImagePlan("/samples/3bhk-50x48.jpg")); onClose(); }} />
           <Card testId="import-image" icon={FileImage} title="Floor plan image" body="JPG/PNG. You set the scale with two clicks, then draw rooms over it." onClick={() => setTab("image")} />
           <Card testId="import-cad" icon={FileCode2} title="AutoCAD DWG / DXF" body="Read directly in the browser at true scale (mm). Walls become 3D." onClick={() => setTab("cad")} />
+          {onMultiFloor && <Card testId="import-floors" icon={Layers} title="Plans for every floor" body="A plan per floor (G to G+4), or one DWG with all floors. Put each on its floor and we stack them into 3D." onClick={() => { onClose(); onMultiFloor(); }} />}
           <Card testId="import-blank" icon={Square} title="Blank room" body="One 4.8 m × 3.6 m room to start from." onClick={() => { onPlan(blankPlan()); onClose(); }} />
         </div>
       )}

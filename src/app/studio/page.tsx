@@ -50,6 +50,7 @@ export default function StudioPage() {
   const { plan, view, selectedId, highlightIds, overlays } = s;
   const { tier, user, setTier } = useTier();
   const [tool, setTool] = React.useState<Tool>("select");
+  const [newWith, setNewWith] = React.useState<"plans" | undefined>(undefined);
   const [dlg, setDlg] = React.useState<null | "import" | "share" | "new" | "export" | "revisions">(null);
   const [gate, setGate] = React.useState<Feature | null>(null);
   const [upgradeOpen, setUpgradeOpen] = React.useState(false);
@@ -303,8 +304,16 @@ export default function StudioPage() {
       <OptionsPage />
       <ImportDialog open={dlg === "import"} onClose={() => setDlg(null)}
         onPlan={(p) => { s.setPlan(p, { newDesign: true }); s.setCloudId(null); setViewIdx(0); setTool("select"); }}
-        onImageLoaded={(p) => { s.setPlan(p, { newDesign: true }); s.setCloudId(null); setTool("calibrate"); }} />
-      <NewProjectDialog open={dlg === "new"} onClose={() => setDlg(null)}
+        onImageLoaded={(p) => { s.setPlan(p, { newDesign: true }); s.setCloudId(null); setTool("calibrate"); }}
+        onMultiFloor={() => { setNewWith("plans"); setDlg("new"); }} />
+      <NewProjectDialog open={dlg === "new"} onClose={() => { setDlg(null); setNewWith(undefined); }} startWith={newWith}
+        onFloorPlans={(l, results, scaled) => {
+          s.setLevels(l, null); s.setCloudId(null); setViewIdx(0);
+          const ready = results[0]?.ready;
+          s.setView(ready ? "3d" : "2d"); setTool(ready ? "select" : l[0].underlay && !scaled ? "calibrate" : l[0].underlay ? "room" : "select");
+          const todo = results.filter((r) => !r.ready).length;
+          say(`${floorLabel(l.length)} built from your plans${todo ? `. ${todo === l.length ? "Trace the rooms on each floor" : `${todo} floor${todo > 1 ? "s" : ""} still need${todo > 1 ? "" : "s"} rooms traced`}; switch floors at the top left.` : ": every floor is in 3D."}`);
+        }}
         onLevels={(l, r, req) => { s.setLevels(l, r, req); s.setCloudId(null); s.setView("3d"); say(`Generated ${l.length > 1 ? `${l.length} floors` : "the plan"}: every room tiles the plot exactly.`); }}
         onPlan={(p) => { s.setPlan(p, { label: "New room", newDesign: true }); s.setCloudId(null); s.setView("3d"); }}
         onImport={() => setDlg("import")} />

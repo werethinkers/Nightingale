@@ -1,15 +1,18 @@
 "use client";
-// Start a design four ways: (1) guided setup, one question at a time, ending in a written
+// Start a design five ways (the fifth: floor plans the client already has, arranged floor by
+// floor and stacked into a model, floor-plans-flow.tsx): (1) guided setup, one question at a time, ending in a written
 // requirements brief (home-wizard.tsx), (2) say or type a brief, which fills those answers in for
 // the client to check, (3) a site plan or drawing (the import dialog), (4) a 5-step single room.
 // Everything generated is checked: rooms tile the plot exactly, NBC minimums, a door into every room.
 import * as React from "react";
-import { FileImage, ListChecks, Mic, Sofa } from "lucide-react";
+import { FileImage, Layers, ListChecks, Mic, Sofa } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DEFAULT_BRIEF, briefFromText, type HomeBrief, type GenReport } from "@/lib/generator";
 import { GuidedFlow, STEPS } from "@/components/studio/home-wizard";
+import { FloorPlansFlow } from "@/components/studio/floor-plans-flow";
+import type { FloorResult } from "@/lib/floorplans";
 import { OptionCard } from "@/components/studio/wizard-controls";
 import { DEFAULT_REQUIREMENTS, fromBrief, type Requirements } from "@/lib/requirements";
 import { STYLES, applyStyle, type StyleId } from "@/lib/styles";
@@ -18,7 +21,7 @@ import { parseLength, formatFtIn } from "@/lib/units";
 import { ColourDetect } from "@/components/studio/material-picker";
 import { cn } from "@/lib/utils";
 
-type Mode = "start" | "guided" | "talk" | "room";
+type Mode = "start" | "guided" | "talk" | "room" | "plans";
 
 const Row = ({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) => (
   <label className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-3 py-1.5 text-sm">
@@ -26,10 +29,14 @@ const Row = ({ label, hint, children }: { label: string; hint?: string; children
     <span>{children}</span>
   </label>
 );
-export function NewProjectDialog({ open, onClose, onLevels, onPlan, onImport }: {
+export function NewProjectDialog({ open, onClose, onLevels, onPlan, onFloorPlans, onImport, startWith }: {
   open: boolean; onClose: () => void;
+  /** Open straight on one way of starting (the import dialog sends multi-floor plans here). */
+  startWith?: "plans";
   onLevels: (levels: Plan[], report: GenReport, requirements?: { text: string; fileName: string }) => void;
   onPlan: (p: Plan) => void;
+  /** The client's own floor plans, one per floor, stacked into a model. */
+  onFloorPlans?: (levels: Plan[], results: FloorResult[], scaled: boolean) => void;
   /** Open the import dialog to start from a site plan, PDF or photo. */
   onImport?: () => void;
 }) {
@@ -37,19 +44,22 @@ export function NewProjectDialog({ open, onClose, onLevels, onPlan, onImport }: 
   const [req, setReq] = React.useState<Requirements>(DEFAULT_REQUIREMENTS);
   const [startAt, setStartAt] = React.useState(0);
   const close = () => { onClose(); setMode("start"); };
-  const title = mode === "talk" ? "Talk to your architect" : mode === "room" ? "Start with one room" : "New design";
+  React.useEffect(() => { if (open && startWith) setMode(startWith); }, [open, startWith]);
+  const title = mode === "talk" ? "Talk to your architect" : mode === "room" ? "Start with one room" : mode === "plans" ? "Your floor plans" : "New design";
   return (
     <Dialog open={open} onClose={close} title={title} description={mode === "start" ? "How would you like to begin?" : undefined} className="max-w-xl">
       {mode === "start" && (
         <div className="space-y-2" data-testid="new-start">
           <OptionCard testId="new-guided" icon={<ListChecks className="size-4.5" />} title="Guided setup" description="One question at a time, then a requirements brief to check and download" selected={false} onClick={() => { setStartAt(0); setMode("guided"); }} />
           <OptionCard testId="new-voice" icon={<Mic className="size-4.5" />} title="Talk to my architect" description="Say or type what you need. I fill in the answers for you to check." selected={false} onClick={() => setMode("talk")} />
+          {onFloorPlans && <OptionCard testId="new-plans" icon={<Layers className="size-4.5" />} title="I already have floor plans" description="One plan per floor, or one DWG with every floor. Arrange them floor by floor and we build the model" selected={false} onClick={() => setMode("plans")} />}
           {onImport && <OptionCard testId="new-drawing" icon={<FileImage className="size-4.5" />} title="Use a site plan or drawing" description="Upload a plan, PDF or photo and trace it" selected={false} onClick={() => { close(); onImport(); }} />}
           <OptionCard testId="new-room" icon={<Sofa className="size-4.5" />} title="Start with one room" description="Pick a room, its size and a style" selected={false} onClick={() => setMode("room")} />
         </div>
       )}
       {mode === "guided" && <GuidedFlow key={startAt} req={req} setReq={setReq} startAt={startAt} onExit={() => setMode("start")} onDone={(l, r, text) => { onLevels(l, r, text); close(); }} />}
       {mode === "talk" && <VoiceBrief onBack={() => setMode("start")} onUnderstood={(b) => { setReq((x) => fromBrief(b, x)); setStartAt(STEPS.findIndex((s) => s.id === "review")); setMode("guided"); }} />}
+      {mode === "plans" && onFloorPlans && <FloorPlansFlow onExit={() => setMode("start")} onDone={(l, r, scaled) => { onFloorPlans(l, r, scaled); close(); }} />}
       {mode === "room" && <RoomWizard onExit={() => setMode("start")} onDone={(p) => { onPlan(p); close(); }} />}
     </Dialog>
   );
