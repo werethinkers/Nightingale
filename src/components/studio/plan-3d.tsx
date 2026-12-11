@@ -15,6 +15,7 @@ import { CEILINGS } from "@/lib/library";
 import { FurnitureMesh } from "@/components/three/furniture-mesh";
 import { FacadeDressing, FACADE_STYLES, elevationFrame, facadeOf, frontCamera, type ElevationFrame } from "@/components/studio/elevation-3d";
 import { levelName } from "@/lib/generator";
+import { canStand, nearestDoor } from "@/lib/walk";
 
 const S = 0.001;
 export type Mode3D = "iso" | "3d" | "walk" | "elevation";
@@ -47,7 +48,37 @@ function Floor({ plan, r, hl, onPick }: { plan: Plan; r: Room; hl: boolean; onPi
   );
 }
 
-function Wall({ plan, s, height, roomsById }: { plan: Plan; s: WallSeg; height: number; roomsById: Map<string, Room> }) {
+/** Which doors are shut in this view, and how to open or close one. Doors start open. */
+export type DoorState = { shut: ReadonlySet<string>; toggle: (id: string) => void };
+
+/** A door leaf on its hinge that swings smoothly between shut and open; click it to open or close. */
+function DoorLeaf({ id, w, h, into, doors }: { id: string; w: number; h: number; into: number; doors?: DoorState }) {
+  const hinge = React.useRef<THREE.Group>(null!);
+  const open = !doors?.shut.has(id);
+  const target = open ? -into * 1.5 : 0;
+  useFrame((_, dt) => {
+    const g = hinge.current; if (!g) return;
+    const d = target - g.rotation.y;
+    g.rotation.y = Math.abs(d) < 0.002 ? target : g.rotation.y + d * Math.min(1, dt * 8);
+  });
+  const click = (e: { stopPropagation: () => void; delta: number }) => {
+    if (!doors) return;
+    e.stopPropagation();
+    if (e.delta > 6) return; // a drag to look around, not a click
+    doors.toggle(id);
+  };
+  return (
+    <group ref={hinge} position={[-w / 2, 0, 0]} rotation={[0, target, 0]}>
+      <mesh position={[w / 2, h / 2, 0]} castShadow onClick={click} onPointerOver={() => { if (doors) document.body.style.cursor = "pointer"; }} onPointerOut={() => { document.body.style.cursor = ""; }}>
+        <boxGeometry args={[w - 0.01, h - 0.01, 0.035]} /><meshStandardMaterial color="#8A5E3B" roughness={0.6} />
+      </mesh>
+      <mesh position={[w - 0.08, h * 0.48, 0.03 * into]}><sphereGeometry args={[0.02, 10, 8]} /><meshStandardMaterial color="#C9A46A" metalness={0.8} roughness={0.3} /></mesh>
+      <mesh position={[w - 0.08, h * 0.48, -0.03 * into]}><sphereGeometry args={[0.02, 10, 8]} /><meshStandardMaterial color="#C9A46A" metalness={0.8} roughness={0.3} /></mesh>
+    </group>
+  );
+}
+
+function Wall({ plan, s, height, roomsById, doors }: { plan: Plan; s: WallSeg; height: number; roomsById: Map<string, Room>; doors?: DoorState }) {
   // which room sits on each face: "after" = +z (horizontal) / +x (vertical)
   const faceColor = (after: boolean) => {
     const r = s.rooms.map((id) => roomsById.get(id)!).find((rm) => rm && (s.horiz ? Math.abs(rm.y - s.y1) < 1 === after : Math.abs(rm.x - s.x1) < 1 === after));
@@ -89,14 +120,11 @@ function Wall({ plan, s, height, roomsById }: { plan: Plan; s: WallSeg; height: 
         }
         if (o.kind === "door") {
           const h = Math.min(o.height, height) * S;
-          // leaf hinged at the start, opened 35° into the room
+          // leaf hinged at the start; open swings it right back into the room
           const into = (o.side === "n" || o.side === "w") === ((o.swing ?? "in") === "in") ? 1 : -1;
           return (
             <group key={o.id} position={base} rotation={[0, ry, 0]}>
-              <group position={[-w / 2, 0, 0]} rotation={[0, -into * 0.6, 0]}>
-                <mesh position={[w / 2, h / 2, 0]} castShadow><boxGeometry args={[w - 0.01, h - 0.01, 0.035]} /><meshStandardMaterial color="#8A5E3B" roughness={0.6} /></mesh>
-                <mesh position={[w - 0.08, h * 0.48, 0.03 * into]}><sphereGeometry args={[0.02, 10, 8]} /><meshStandardMaterial color="#C9A46A" metalness={0.8} roughness={0.3} /></mesh>
-              </group>
+              <DoorLeaf id={o.id} w={w} h={h} into={into} doors={doors} />
               <mesh position={[0, h + 0.02, 0]}><boxGeometry args={[w + 0.08, 0.04, s.thick * S + 0.02]} /><meshStandardMaterial color="#7A5232" /></mesh>
             </group>
           );
@@ -187,8 +215,10 @@ function Exporter({ center, radius, plan }: { center: THREE.Vector3; radius: num
 }
 
 /** The building itself (floors, walls, furniture, lights, ceilings) in metres. Shared by the 3D view and AR. */
-export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => {}, height, wallsCut = false }: {
+export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => {}, height, wallsCut = false, doors }: {
   plan: Plan; highlightIds?: string[]; selectedId?: string | null; onPick?: (id: string) => void; height: number; wallsCut?: boolean;
+  /** Doors the viewer can open and close (this floor only). */
+  doors?: DoorState;
 }) {
   const walls = React.useMemo(() => wallSegments(plan), [plan]);
   const roomsById = React.useMemo(() => new Map(plan.rooms.map((r) => [r.id, r])), [plan.rooms]);
@@ -197,7 +227,7 @@ export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => 
   return (
     <group>
       {plan.rooms.map((r) => <Floor key={r.id} plan={plan} r={r} hl={highlightIds.includes(r.id)} onPick={pick} />)}
-      {walls.map((s, i) => <Wall key={i} plan={plan} s={s} height={height} roomsById={roomsById} />)}
+      {walls.map((s, i) => <Wall key={i} plan={plan} s={s} height={height} roomsById={roomsById} doors={doors} />)}
       {plan.furniture.map((f) => <FurnitureItem key={f.id} f={f} hl={highlightIds.includes(f.id)} selected={f.id === selectedId} onPick={pick} />)}
       {plan.lights.map((l) => (
         <mesh key={l.id} position={[l.x * S, (Math.min(l.mountH, height) - (l.kind === "pendant" ? 0 : 30)) * S, l.y * S]}>
@@ -216,10 +246,13 @@ export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => 
   );
 }
 
-/** First-person walk: eye height 1.6 m, drag to look, WASD / arrow keys to move, walls stop you. */
-function WalkControls({ plan, start }: { plan: Plan; start: THREE.Vector3 }) {
+/** First-person walk: eye height 1.6 m, drag to look, WASD / arrow keys to move, walls and shut
+ *  doors stop you, F opens or closes the nearest door. */
+function WalkControls({ plan, start, doors }: { plan: Plan; start: THREE.Vector3; doors: DoorState }) {
   const { camera, gl } = useThree();
   const yaw = React.useRef(0), pitch = React.useRef(0), keys = React.useRef(new Set<string>());
+  const live = React.useRef(doors);
+  React.useEffect(() => { live.current = doors; }, [doors]);
   React.useEffect(() => {
     camera.position.copy(start); camera.rotation.order = "YXZ";
     const el = gl.domElement; let drag: { x: number; y: number } | null = null;
@@ -230,7 +263,16 @@ function WalkControls({ plan, start }: { plan: Plan; start: THREE.Vector3 }) {
       drag = { x: e.clientX, y: e.clientY };
     };
     const up = () => { drag = null; };
-    const kd = (e: KeyboardEvent) => { if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) keys.current.add(e.key.toLowerCase()); };
+    const kd = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const k = e.key.toLowerCase();
+      if (k === "f" && !e.repeat) {
+        const d = nearestDoor(plan, camera.position.x / S, camera.position.z / S, 1800);
+        if (d) live.current.toggle(d.id);
+        return;
+      }
+      keys.current.add(k);
+    };
     const ku = (e: KeyboardEvent) => keys.current.delete(e.key.toLowerCase());
     el.addEventListener("pointerdown", down); window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
     window.addEventListener("keydown", kd); window.addEventListener("keyup", ku);
@@ -245,29 +287,19 @@ function WalkControls({ plan, start }: { plan: Plan; start: THREE.Vector3 }) {
     if (f || r) {
       const nx = camera.position.x + (-Math.sin(yaw.current) * f + Math.cos(yaw.current) * r) * v;
       const nz = camera.position.z + (-Math.cos(yaw.current) * f - Math.sin(yaw.current) * r) * v;
-      if (canStand(plan, nx / S, nz / S)) { camera.position.x = nx; camera.position.z = nz; }
+      const shut = live.current.shut;
+      // slide along a wall when the straight step is blocked; if a door was shut on you, step free
+      const stuck = !canStand(plan, camera.position.x / S, camera.position.z / S, shut);
+      if (stuck || canStand(plan, nx / S, nz / S, shut)) { camera.position.x = nx; camera.position.z = nz; }
+      else if (canStand(plan, nx / S, camera.position.z / S, shut)) camera.position.x = nx;
+      else if (canStand(plan, camera.position.x / S, nz / S, shut)) camera.position.z = nz;
     }
     camera.rotation.set(pitch.current, yaw.current, 0);
   });
   return null;
 }
 
-/** Inside some room and at least 150 mm from its walls, unless crossing through a doorway. */
-export function canStand(plan: Plan, x: number, y: number) {
-  const m = 150;
-  const inside = plan.rooms.filter((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h);
-  if (!inside.length) return false;
-  return inside.some((r) => x > r.x + m && x < r.x + r.w - m && y > r.y + m && y < r.y + r.h - m)
-    || plan.openings.some((o) => o.kind === "door" && Math.hypot(x - doorCentre(plan, o).x, y - doorCentre(plan, o).y) < Math.max(o.width / 2, 450));
-}
-function doorCentre(plan: Plan, o: Plan["openings"][number]) {
-  const r = plan.rooms.find((q) => q.id === o.roomId);
-  if (!r) return { x: -1e9, y: -1e9 };
-  if (o.side === "n") return { x: r.x + o.offset + o.width / 2, y: r.y };
-  if (o.side === "s") return { x: r.x + o.offset + o.width / 2, y: r.y + r.h };
-  if (o.side === "w") return { x: r.x, y: r.y + o.offset + o.width / 2 };
-  return { x: r.x + r.w, y: r.y + o.offset + o.width / 2 };
-}
+export { canStand, nearestDoor } from "@/lib/walk";
 
 const SLAB = 150; // mm of floor slab between storeys
 
@@ -296,6 +328,8 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
   const camPos: [number, number, number] = [center.x + radius * Math.cos(el) * Math.sin(az), radius * Math.sin(el), center.z + radius * Math.cos(el) * Math.cos(az)];
   const lights = plan.lights.slice(0, 14);
   const walk = mode === "walk";
+  const [shut, setShut] = React.useState<ReadonlySet<string>>(() => new Set());
+  const doors = React.useMemo<DoorState>(() => ({ shut, toggle: (id) => setShut((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; }) }), [shut]);
   // stack the floors below under this one (not while walking through this floor)
   const stack = walk ? [] : below;
   const bases = stack.map((_, i) => stack.slice(0, i).reduce((t, p) => t + p.wallHeight + SLAB, 0));
@@ -326,7 +360,7 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
           : iso
           ? <OrthographicCamera makeDefault position={camPos} zoom={Math.min(1400 / (Math.max(fp.w, fp.h) * S * 1.4), 120)} near={-200} far={500} />
           : <PerspectiveCamera makeDefault position={walk ? [start.x, start.y, start.z] : camPos} fov={walk ? 70 : 42} near={0.05} far={500} />}
-        {walk ? <WalkControls plan={plan} start={start} />
+        {walk ? <WalkControls plan={plan} start={start} doors={doors} />
           : elev ? <OrbitControls key="elev" target={front.target} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} minAzimuthAngle={front.azimuth - 1.1} maxAzimuthAngle={front.azimuth + 1.1} />
           : <OrbitControls target={center} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} />}
         <Env />
@@ -349,7 +383,7 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
           </group>
         ))}
         <group position={[0, lift, 0]}>
-          <PlanModel plan={plan} highlightIds={highlightIds} selectedId={selectedId} onPick={pick} height={height} wallsCut={wallsCut} />
+          <PlanModel plan={plan} highlightIds={highlightIds} selectedId={selectedId} onPick={pick} height={height} wallsCut={wallsCut} doors={doors} />
         </group>
         {elev && (
           <>
@@ -392,7 +426,7 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
           <button type="button" onClick={saveImage} className="shrink-0 rounded-md bg-black/60 px-2 py-1 text-[11px] font-medium text-white hover:bg-black/75" data-testid="elevation-save">Save image</button>
         </div>
       )}
-      {walk && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] text-white" data-testid="walk-help">Drag to look · W A S D or arrows to walk · Q / E to turn</p>}
+      {walk && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] text-white" data-testid="walk-help">Drag to look · W A S D or arrows to walk · Q / E to turn · Click a door or press F to open or close it</p>}
     </div>
   );
 }

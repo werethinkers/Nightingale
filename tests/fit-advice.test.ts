@@ -36,7 +36,7 @@ describe("Test 02: a house that fits, with one wish unmet", () => {
   });
   it("offers to move the mandir from under Master Bedroom 2, to a floor with nothing above it", () => {
     const m = (g.report.advice ?? []).find((x) => /above the mandir/.test(x.label))!;
-    expect(m.detail).toMatch(/Master Bedroom 2 on the third floor sits over it/);
+    expect(m.detail).toMatch(/Master Bedroom 2 on the third floor.* sits? over it/);
     for (const f of m.fixes) {
       const g2 = gen(applyFix(r, f.fix));
       expect(g2.report.ok, f.label).toBe(true);

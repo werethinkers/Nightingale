@@ -348,6 +348,33 @@ export function doorSwingRect(plan: Plan, o: Opening): Rect | null {
   return { x: dir > 0 ? g.x1 : g.x1 - d, y: g.y1, w: d, h: d };
 }
 
+/** The floor on the other side of a door that must stay clear to walk through it (as deep as the
+ *  door is wide, up to 900 mm). */
+export function doorApproachRect(plan: Plan, o: Opening): Rect | null {
+  if (o.kind !== "door") return null;
+  const g = openingGeom(plan, o);
+  if (!g) return null;
+  const inward = (o.swing ?? "in") === "in";
+  const d = Math.min(o.width, 900);
+  // opposite of the swing side
+  const dir = -({ n: inward ? 1 : -1, s: inward ? -1 : 1, w: inward ? 1 : -1, e: inward ? -1 : 1 }[o.side]);
+  if (g.horiz) return { x: g.x1, y: dir > 0 ? g.y1 : g.y1 - d, w: o.width, h: d };
+  return { x: dir > 0 ? g.x1 : g.x1 - d, y: g.y1, w: d, h: o.width };
+}
+
+/** Both sides of a door: its swing and the approach on the other side. */
+export function doorClearRects(plan: Plan, o: Opening): Rect[] {
+  if (o.kind === "opening") {
+    // an open archway has no leaf: keep 750 mm clear on both sides
+    const g = openingGeom(plan, o);
+    if (!g) return [];
+    const d = 750;
+    return g.horiz ? [{ x: g.x1, y: g.y1 - d, w: o.width, h: d }, { x: g.x1, y: g.y1, w: o.width, h: d }]
+      : [{ x: g.x1 - d, y: g.y1, w: d, h: o.width }, { x: g.x1, y: g.y1, w: d, h: o.width }];
+  }
+  return [doorSwingRect(plan, o), doorApproachRect(plan, o)].filter((r): r is Rect => !!r);
+}
+
 export function addOpening(plan: Plan, roomId: string, kind: Opening["kind"], side: Side, width?: number, offset?: number): Opening | null {
   const r = plan.rooms.find((x) => x.id === roomId);
   if (!r) return null;
@@ -369,10 +396,7 @@ const solid = (f: Furniture) => f.kind !== "rug";
 
 export function blockers(plan: Plan, roomId: string, exceptId?: string): Rect[] {
   const out: Rect[] = plan.furniture.filter((f) => f.roomId === roomId && f.id !== exceptId && solid(f));
-  for (const o of plan.openings) {
-    const sw = doorSwingRect(plan, o);
-    if (sw) out.push(sw);
-  }
+  for (const o of plan.openings) out.push(...doorClearRects(plan, o));
   return out;
 }
 
@@ -467,8 +491,9 @@ export function checkPlan(plan: Plan): Issue[] {
       if (o) issues.push({ level: "error", text: `${name} overlaps ${FURNITURE_CATALOG[g.kind]?.name ?? g.kind} in ${r.name}`, ids: [f.id, g.id], fix: { label: "Separate them", apply: (p) => moveInside(p, f.id, true) } });
     }
     for (const o of plan.openings) {
-      const sw = doorSwingRect(plan, o);
+      const sw = doorSwingRect(plan, o), ap = doorApproachRect(plan, o);
       if (sw && overlapRect(sw, f)) issues.push({ level: "error", text: `${name} blocks the door swing in ${r.name}`, ids: [f.id], rect: sw, fix: { label: "Move it clear", apply: (p) => moveInside(p, f.id, true) } });
+      else if (ap && overlapRect(ap, f)) issues.push({ level: "error", text: `${name} stands in front of a door in ${r.name}`, ids: [f.id], rect: ap, fix: { label: "Move it clear", apply: (p) => moveInside(p, f.id, true) } });
     }
     // walkway: the free side with the most room must be ≥ 600 mm (yellow) / ≥ 300 (red)
     if (["plant", "car", "bedside-table", "toilet-wc", "basin", "shower", "kitchen-counter", "wardrobe", "tv-unit", "bookshelf"].includes(f.kind)) continue;
