@@ -1,26 +1,31 @@
 "use client";
 // New design, asked one question at a time (the flow in the client's mockups): what you're
-// creating, the plot and what's around it, floors, who lives here, the spaces, the key rooms,
-// style, how spaces connect, Vastu, budget, then a written requirements brief to check and
-// download before the house is generated floor by floor.
+// creating, the plot drawn with its neighbours and road, floors, the family as member cards, a
+// "here's what I understood" check, the spaces as picture cards, the key rooms, style, how spaces
+// connect, Vastu, budget and priorities, then a detailed requirements brief (with the generated
+// room schedule, checks and estimate) to check and download before the house is generated.
 //
 // The step frame takes its segmented progress bar and "Step n of N" line from 21st.dev's
 // "Segmented Progress Questionnaire" (https://21st.dev/@sean0205/components/questionnaire-segmented-progress)
 // and the slide between screens from "Wizard Steps" (https://21st.dev/@ddoemonn/components/wizard-steps),
-// both rebuilt with this project's tokens.
+// both rebuilt with this project's tokens. Picture cards and switches are credited in wizard-controls.
 import * as React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Check, ChevronLeft, Download, Pencil, Plus, X } from "lucide-react";
+import { Check, ChevronLeft, Download, Lightbulb, Minus, Pencil, Plus, Sun, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Logo } from "@/components/logo";
-import { OptionCard, Pills, Counter, Chips, Check2 } from "@/components/studio/wizard-controls";
+import { OptionCard, Pills, Counter, Chips, Check2, Switch, PictureCard } from "@/components/studio/wizard-controls";
+import { RoomArt, Avatar, type ArtKind } from "@/components/studio/wizard-art";
+import { PlotMap, Building, cycleNeighbour } from "@/components/studio/wizard-plot";
 import { generateHome, floorLabel, floorSummary, maxBedrooms, maxBathrooms, MAX_FLOORS, type GenReport, type FloorCount } from "@/lib/generator";
 import {
-  CREATING, HOUSEHOLD, KITCHEN, VASTU, PREFS, INCLUDE, TIMELINES, HOW, SPACE_NAMES, CONNECTION_IDEAS, lakhs,
+  CREATING, KITCHEN, LIVING, VASTU, PREFS, PRIORITIES, INCLUDE, TIMELINES, HOW, SPACE_NAMES, CONNECTION_IDEAS, MEMBER_KINDS,
+  BEDROOM_EXTRAS, KITCHEN_EXTRAS, FACADES, FLOORING, lakhs, household, suggestedBedrooms, daylight, newMember, studioEstimate,
   toBrief, requirementsDoc, requirementsText, requirementsFileName, downloadText,
-  type Requirements, type Creating, type Household, type KitchenType, type VastuLevel, type Neighbour, type Rear, type Connection,
+  type Requirements, type Creating, type KitchenType, type VastuLevel, type Neighbour, type Rear, type Connection, type LivingType, type MemberKind, type Generated,
 } from "@/lib/requirements";
+import { formatINR } from "@/lib/cost";
 import { STYLES } from "@/lib/styles";
 import { RATE_CARDS } from "@/lib/library";
 import { MM_PER_FT } from "@/lib/units";
@@ -32,29 +37,40 @@ const EASE = [0.23, 1, 0.32, 1] as const;
 export const STEPS = [
   { id: "creating", label: "Project", title: "What are you creating?" },
   { id: "property", label: "Plot", title: "Tell us about your plot" },
-  { id: "surroundings", label: "Surroundings", title: "What is around the plot?" },
+  { id: "surroundings", label: "Surroundings", title: "Is this correct?" },
   { id: "floors", label: "Floors", title: "How many floors?" },
-  { id: "household", label: "Household", title: "Who will live here?" },
-  { id: "spaces", label: "Spaces", title: "Which spaces do you need?" },
-  { id: "key", label: "Key spaces", title: "Tell us about the key spaces" },
-  { id: "style", label: "Style", title: "Pick a design style" },
+  { id: "household", label: "Family", title: "Tell us about your family" },
+  { id: "understood", label: "Check", title: "Here's what I understood" },
+  { id: "spaces", label: "Spaces", title: "Select the spaces you need" },
+  { id: "key", label: "Preferences", title: "Tell us your preferences" },
+  { id: "style", label: "Style", title: "How should it look?" },
   { id: "connections", label: "Connections", title: "How should spaces connect?" },
   { id: "vastu", label: "Vastu", title: "Vastu and what matters to you" },
-  { id: "budget", label: "Budget", title: "Budget and timeline" },
-  { id: "review", label: "Review", title: "Your requirements" },
+  { id: "budget", label: "Budget", title: "Budget and priorities" },
+  { id: "review", label: "Review", title: "Your design brief is ready" },
 ] as const;
 export type StepId = (typeof STEPS)[number]["id"];
 
 const SUBTITLE: Partial<Record<StepId, string>> = {
   property: "Frontage is the side that faces the road.",
-  surroundings: "This decides how much open space is left at the sides and back.",
-  floors: "Up to G + 4. The stair sits at the same place on every floor.",
-  household: "So the right rooms go on the right floor.",
-  spaces: "The living room and kitchen are always included.",
+  surroundings: "Tap a side of the map to change what is next to the plot.",
+  floors: "Tap the building, up to G + 4. The stair sits at the same place on every floor.",
+  household: "Add everyone who will live here, so the right rooms go on the right floor.",
+  understood: "Check these before we plan the rooms.",
+  spaces: "Tap to add or remove. You can change these anytime.",
+  key: "The more you tell us, the better the plan.",
   connections: "Tell the architect which rooms should sit together.",
   budget: "Helps us suggest materials you can afford.",
-  review: "Check everything, download it, then generate the house.",
+  review: "Check everything, download it, then generate the plan and 3D.",
 };
+
+/** Generate the house for these answers; memoised on what the generator actually reads. */
+function useGenerated(r: Requirements): Generated {
+  const brief = toBrief(r);
+  const key = JSON.stringify(brief);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return React.useMemo(() => generateHome(brief), [key]);
+}
 
 export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
   req: Requirements;
@@ -66,32 +82,26 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
   const [step, setStep] = React.useState(startAt);
   const [dir, setDir] = React.useState<1 | -1>(1);
   const [generating, setGenerating] = React.useState(false);
-  const [report, setReport] = React.useState<GenReport | null>(null);
   const reduced = useReducedMotion();
-  const set = React.useCallback(<K extends keyof Requirements>(k: K, v: Requirements[K]) => setReq((r) => {
-    const next = { ...r, [k]: v };
-    next.bedrooms = Math.min(next.bedrooms, maxBedrooms(next.floors, next.floorUse));
-    next.bathrooms = Math.min(next.bathrooms, maxBathrooms(next.floors, next.floorUse));
-    if (next.floors === 1) { next.lift = false; next.stilt = false; }
-    return next;
-  }), [setReq]);
+  const set = React.useCallback(<K extends keyof Requirements>(k: K, v: Requirements[K]) => setReq((r) => clampReq({ ...r, [k]: v })), [setReq]);
   const go = (to: number) => { setDir(to > step ? 1 : -1); setStep(to); };
   const goTo = (id: string) => { const i = STEPS.findIndex((s) => s.id === id); if (i >= 0) go(i); };
   const back = () => (step === 0 ? onExit() : go(step - 1));
+  const next = () => go(Math.min(step + 1, STEPS.length - 1));
   const cur = STEPS[step];
+  const gen = useGenerated(req);
+  const fits = gen.plans.length > 0 && gen.report.ok;
 
-  const generate = () => { setReport(null); setGenerating(true); };
   const finished = React.useCallback(() => {
-    const g = generateHome(toBrief(req));
     setGenerating(false);
-    if (!g.plans.length || !g.report.ok) { setReport(g.report); return; }
-    onDone(g.plans, g.report, { text: requirementsText(req, { levels: g.plans }), fileName: requirementsFileName(req) });
-  }, [req, onDone]);
+    if (!fits) return;
+    onDone(gen.plans, gen.report, { text: requirementsText(req, { generated: gen }), fileName: requirementsFileName(req) });
+  }, [req, gen, fits, onDone]);
 
   if (generating) return <Generating floors={req.floors} onDone={finished} />;
 
   return (
-    <div className="flex h-[min(72vh,640px)] flex-col" data-testid="guided-flow" data-step={cur.id}>
+    <div className="flex h-[min(76vh,680px)] flex-col" data-testid="guided-flow" data-step={cur.id}>
       <div className="shrink-0" role="progressbar" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={step + 1} aria-valuetext={`Step ${step + 1} of ${STEPS.length}, ${cur.label}`}>
         <div aria-hidden className="flex gap-1">
           {STEPS.map((s, i) => <span key={s.id} className={cn("h-1 flex-1 rounded-full transition-colors", i <= step ? "bg-primary" : "bg-secondary")} />)}
@@ -112,7 +122,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
             exit={reduced ? { opacity: 0 } : { opacity: 0, x: dir * -24, transition: { duration: 0.12 } }}
             transition={{ duration: 0.22, ease: EASE }}
             className="absolute inset-0 overflow-y-auto pb-2 pr-1">
-            <StepBody id={cur.id} req={req} set={set} setReq={setReq} goTo={goTo} report={report} />
+            <StepBody id={cur.id} req={req} set={set} setReq={setReq} goTo={goTo} next={next} gen={gen} />
           </motion.div>
         </AnimatePresence>
       </div>
@@ -121,22 +131,34 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
         <Button variant="ghost" onClick={back}>Back</Button>
         {cur.id === "review"
           ? <span className="flex gap-2">
-              <Button variant="outline" onClick={() => downloadText(requirementsText(req), requirementsFileName(req))} data-testid="download-requirements"><Download className="size-4" />Download</Button>
-              <Button onClick={generate} data-testid="generate">Generate {req.floors > 1 ? `all ${req.floors} floors` : "the plan"}</Button>
+              <Button variant="outline" onClick={() => downloadText(requirementsText(req, { generated: gen }), requirementsFileName(req))} data-testid="download-requirements"><Download className="size-4" />Download</Button>
+              <Button onClick={() => setGenerating(true)} disabled={!fits} data-testid="generate">Generate plan and 3D</Button>
             </span>
-          : <Button onClick={() => go(step + 1)} data-testid="wizard-next">Continue</Button>}
+          : <Button onClick={next} data-testid="wizard-next">{cur.id === "understood" ? "Looks good, continue" : cur.id === "surroundings" ? "Yes, correct" : "Continue"}</Button>}
       </div>
     </div>
   );
 }
 
+/** Keep counts inside what the building can hold. */
+function clampReq(next: Requirements): Requirements {
+  next.bedrooms = Math.min(next.bedrooms, maxBedrooms(next.floors, next.floorUse));
+  next.bathrooms = Math.min(next.bathrooms, maxBathrooms(next.floors, next.floorUse));
+  if (next.floors === 1) { next.lift = false; next.stilt = false; }
+  return next;
+}
+
 const Label = ({ children }: { children: React.ReactNode }) => <p className="mb-2 mt-5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground first:mt-0">{children}</p>;
+const Tip = ({ icon = <Lightbulb className="size-4" />, children, testId }: { icon?: React.ReactNode; children: React.ReactNode; testId?: string }) => (
+  <p className="mt-4 flex gap-2.5 rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs leading-relaxed text-muted-foreground" data-testid={testId}><span className="mt-px shrink-0 text-primary">{icon}</span><span>{children}</span></p>
+);
 const sel = "h-10 w-full rounded-lg border border-input bg-background px-3 text-sm";
 
 type Setter = <K extends keyof Requirements>(k: K, v: Requirements[K]) => void;
+type BodyProps = { req: Requirements; set: Setter; setReq: React.Dispatch<React.SetStateAction<Requirements>>; goTo: (id: string) => void; next: () => void; gen: Generated };
 
-function StepBody({ id, req: r, set, setReq, goTo, report }: { id: StepId; req: Requirements; set: Setter; setReq: React.Dispatch<React.SetStateAction<Requirements>>; goTo: (id: string) => void; report: GenReport | null }) {
-  const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
+function StepBody({ id, ...p }: { id: StepId } & BodyProps) {
+  const { req: r, set } = p;
   switch (id) {
     case "creating":
       return (
@@ -144,7 +166,7 @@ function StepBody({ id, req: r, set, setReq, goTo, report }: { id: StepId; req: 
           {(Object.keys(CREATING) as Creating[]).map((k) => (
             <OptionCard key={k} testId={`creating-${k}`} title={CREATING[k].label} description={CREATING[k].sub} selected={r.creating === k} onClick={() => set("creating", k)} />
           ))}
-          {r.creating !== "new-house" && <p className="rounded-lg bg-secondary/60 p-3 text-xs text-muted-foreground">I&apos;ll draw a fresh layout on your plot from these answers. To keep existing walls, choose Use a drawing on the first screen and trace your current plan.</p>}
+          {r.creating !== "new-house" && <Tip>I&apos;ll draw a fresh layout on your plot from these answers. To keep existing walls, choose Use a drawing on the first screen and trace your current plan.</Tip>}
         </div>
       );
 
@@ -174,21 +196,27 @@ function StepBody({ id, req: r, set, setReq, goTo, report }: { id: StepId; req: 
       const opts: { v: Neighbour; label: string }[] = [{ v: "house", label: "House" }, { v: "open", label: "Open land" }, { v: "road", label: "Road" }];
       return (
         <div>
+          <div className="rounded-xl border border-border bg-background/60 p-2">
+            <PlotMap r={r} onCycle={(e) => set(e, cycleNeighbour(e, r[e]) as never)} />
+          </div>
+          <div className="mt-2 flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">Size or road side wrong?</span>
+            <button onClick={() => p.goTo("property")} className="flex items-center gap-1 rounded-md px-2 py-1 text-primary hover:bg-secondary" data-testid="edit-plot-size"><Pencil className="size-3" />Edit size</button>
+          </div>
           <Label>Left side</Label><Chips testId="left" value={r.left} onChange={(v) => set("left", v)} options={opts} />
           <Label>Right side</Label><Chips testId="right" value={r.right} onChange={(v) => set("right", v)} options={opts} />
           <Label>Rear</Label><Chips testId="rear" value={r.rear} onChange={(v) => set("rear", v as Rear)} options={[...opts, { v: "garden" as Rear, label: "Garden" }] as { v: Rear; label: string }[]} />
-          <p className="mt-4 rounded-lg bg-secondary/60 p-3 text-xs text-muted-foreground">
-            {r.left === "house" && r.right === "house" ? "Houses on both sides, so the walls go up to the side boundaries." : "Open on a side, so I leave 2 ft clear at each side for light and air."}{" "}
-            {r.rear === "garden" ? "A 5 ft strip is kept at the back." : "A 3 ft strip is kept at the back."}
-          </p>
+          <Tip icon={<Sun className="size-4" />} testId="sunlight"><b className="text-foreground">Sunlight and airflow (auto). </b>{daylight(r).text}</Tip>
         </div>
       );
     }
 
     case "floors": {
+      const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
       const summary = floorSummary(toBrief(r));
       return (
         <div>
+          <Building floors={r.floors} lift={multi && r.lift} stilt={flats && r.stilt} onFloors={(n) => set("floors", n as FloorCount)} />
           <Chips testId="floors" value={r.floors} onChange={(v) => set("floors", v as FloorCount)} options={Array.from({ length: MAX_FLOORS }, (_, i) => ({ v: i + 1, label: floorLabel(i + 1) }))} />
           {multi && <>
             <Label>How are the floors used?</Label>
@@ -198,7 +226,7 @@ function StepBody({ id, req: r, set, setReq, goTo, report }: { id: StepId; req: 
             </div>
             {flats && <><Label>Ground floor</Label><Chips testId="stilt" value={r.stilt ? "stilt" : "flat"} onChange={(v) => set("stilt", v === "stilt")} options={[{ v: "flat", label: "A flat" }, { v: "stilt", label: "Stilt parking" }]} /></>}
             <Label>Lift</Label>
-            <Check2 label={r.floors >= 4 ? "A lift beside the stair (worth it from G + 3)" : "A lift beside the stair"} checked={r.lift} onChange={(v) => set("lift", v)} />
+            <Switch testId="lift" label="A lift beside the stair" hint={r.floors >= 4 ? "Worth it from G + 3" : undefined} checked={r.lift} onChange={(v) => set("lift", v)} />
           </>}
           <Label>What goes on each floor</Label>
           <div className="space-y-1.5" data-testid="floor-summary">
@@ -208,68 +236,29 @@ function StepBody({ id, req: r, set, setReq, goTo, report }: { id: StepId; req: 
       );
     }
 
-    case "household": {
-      const pick = (h: Household) => setReq((x) => ({
-        ...x, household: h,
-        ...(h === "individual" ? { adults: 1, children: 0, elders: 0 } : h === "couple" ? { adults: 2, children: 0, elders: 0 } : h === "joint" ? { adults: Math.max(x.adults, 4), elders: Math.max(x.elders, 2) } : { elders: 0 }),
-      }));
-      const needs: [keyof Requirements["needs"], string][] = [["elderly", "Elderly-friendly"], ["childSafety", "Child safety"], ["wheelchair", "Wheelchair access"], ["wfh", "Work from home"]];
-      return (
-        <div>
-          <Chips testId="household" value={r.household} onChange={pick} options={(Object.keys(HOUSEHOLD) as Household[]).map((k) => ({ v: k, label: HOUSEHOLD[k] }))} />
-          <Label>How many people</Label>
-          <div className="space-y-2">
-            <Counter label="Parents or elders" value={r.elders} onChange={(v) => set("elders", v)} max={6} testId="count-elders" />
-            <Counter label="Adults" hint="couples, siblings" value={r.adults} onChange={(v) => set("adults", v)} min={1} max={10} testId="count-adults" />
-            <Counter label="Children" value={r.children} onChange={(v) => set("children", v)} max={8} testId="count-children" />
-          </div>
-          <Label>Special needs</Label>
-          <Pills testId="needs" options={needs.map(([, l]) => l)} value={needs.filter(([k]) => r.needs[k]).map(([, l]) => l)}
-            onChange={(on) => set("needs", Object.fromEntries(needs.map(([k, l]) => [k, on.includes(l)])) as Requirements["needs"])} />
-        </div>
-      );
-    }
-
-    case "spaces": {
-      const toggles: [keyof Requirements, string, string][] = [
-        ["drawingRoom", "Drawing room", "Formal room for guests, apart from family living"],
-        ["dining", "Dining", "A dining area next to the kitchen"],
-        ["mandir", "Mandir", "A puja room or unit"],
-        ["sitout", "Sit-out", "A covered seat at the entrance"],
-        ["garden", "Garden", "Open green space on the plot"],
-        ["utility", "Utility and wash", "Washing machine, drying, cleaning"],
-        ["study", "Study", "A quiet room to work"],
-        ["store", "Store", "Storage for bulk and seasonal things"],
-      ];
-      const isOn = (k: keyof Requirements) => (k === "study" ? r.study || r.needs.wfh : !!r[k]);
-      return (
-        <div className="space-y-2" data-testid="spaces">
-          <div className="flex flex-nowrap gap-1.5 overflow-x-auto [scrollbar-width:none]">
-            {["Living room", "Kitchen", `${r.bedrooms} bedroom${r.bedrooms > 1 ? "s" : ""}`].map((t) => <span key={t} className="shrink-0 whitespace-nowrap rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-xs">✓ {t}</span>)}
-          </div>
-          {toggles.map(([k, t, d]) => (
-            <OptionCard key={k} testId={`space-${k}`} title={t} description={k === "study" && r.needs.wfh ? "Included because someone works from home" : d} selected={isOn(k)}
-              onClick={() => setReq((x) => ({ ...x, [k]: !isOn(k), ...(k === "study" && isOn(k) ? { needs: { ...x.needs, wfh: false } } : {}) }))} />
-          ))}
-          <OptionCard testId="space-parking" title="Parking" description={r.parking === "none" ? "No parking on the plot" : "Choose cars or bikes under Key spaces"} selected={r.parking !== "none"} onClick={() => set("parking", r.parking === "none" ? "car" : "none")} />
-          {multi && <OptionCard testId="space-lift" title="Lift" description="Beside the stair, on every floor" selected={r.lift} onClick={() => set("lift", !r.lift)} />}
-        </div>
-      );
-    }
-
-    case "key": return <KeySpaces r={r} set={set} />;
+    case "household": return <Family {...p} />;
+    case "understood": return <Understood {...p} />;
+    case "spaces": return <Spaces {...p} />;
+    case "key": return <KeySpaces {...p} />;
 
     case "style":
       return (
-        <div className="flex flex-nowrap gap-2 overflow-x-auto pb-2 [scrollbar-width:thin]" data-testid="styles">
-          {STYLES.map((s) => (
-            <button key={s.id} type="button" onClick={() => set("style", s.id)} aria-pressed={r.style === s.id} data-testid={`style-${s.id}`}
-              className={cn("w-44 shrink-0 rounded-xl border p-3 text-left transition-colors", r.style === s.id ? "border-primary bg-primary/10" : "border-border bg-card/60 hover:bg-secondary")}>
-              <span className="mb-3 flex h-20 overflow-hidden rounded-lg">{s.swatch.map((c) => <span key={c} className="flex-1" style={{ background: c }} />)}</span>
-              <b className="block text-sm">{s.name}</b>
-              <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{s.blurb}</span>
-            </button>
-          ))}
+        <div>
+          <Label>Inside</Label>
+          <div className="flex flex-nowrap gap-2 overflow-x-auto pb-2 [scrollbar-width:thin]" data-testid="styles">
+            {STYLES.map((s) => (
+              <button key={s.id} type="button" onClick={() => set("style", s.id)} aria-pressed={r.style === s.id} data-testid={`style-${s.id}`}
+                className={cn("w-40 shrink-0 rounded-xl border p-3 text-left transition-colors", r.style === s.id ? "border-primary bg-primary/10" : "border-border bg-card/60 hover:bg-secondary")}>
+                <span className="mb-3 flex h-16 overflow-hidden rounded-lg">{s.swatch.map((c) => <span key={c} className="flex-1" style={{ background: c }} />)}</span>
+                <b className="block text-sm">{s.name}</b>
+                <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{s.blurb}</span>
+              </button>
+            ))}
+          </div>
+          <Label>Outside look</Label>
+          <Chips testId="facade" value={r.facade} onChange={(v) => set("facade", v)} options={FACADES.map((f) => ({ v: f, label: f }))} />
+          <Label>Main flooring</Label>
+          <Chips testId="flooring" value={r.flooring} onChange={(v) => set("flooring", v)} options={FLOORING.map((f) => ({ v: f, label: f }))} />
         </div>
       );
 
@@ -281,14 +270,19 @@ function StepBody({ id, req: r, set, setReq, goTo, report }: { id: StepId; req: 
           <div className="space-y-2">
             {(Object.keys(VASTU) as VastuLevel[]).map((k) => <OptionCard key={k} testId={`vastu-${k}`} title={VASTU[k].label} description={VASTU[k].sub} selected={r.vastu === k} onClick={() => set("vastu", k)} />)}
           </div>
+          {r.vastu !== "none" && <>
+            <Label>Any specific Vastu notes? (optional)</Label>
+            <textarea value={r.vastuNotes} maxLength={200} onChange={(e) => set("vastuNotes", e.target.value)} rows={2} data-testid="vastu-notes" placeholder="e.g. main door in the north-east, kitchen in the south-east"
+              className="w-full rounded-lg border border-input bg-background p-3 text-sm" />
+            <p className="text-right text-[11px] tabular-nums text-muted-foreground">{r.vastuNotes.length}/200</p>
+          </>}
           <Label>Also important to you</Label>
           <Pills testId="prefs" options={PREFS} value={r.prefs} onChange={(v) => set("prefs", v)} />
         </div>
       );
 
-    case "budget": return <Budget r={r} set={set} />;
-
-    case "review": return <Review r={r} goTo={goTo} report={report} />;
+    case "budget": return <Budget {...p} />;
+    case "review": return <Review {...p} />;
   }
 }
 
@@ -308,32 +302,221 @@ function FeetField({ label, mm, onMm, testId }: { label: string; mm: number; onM
   );
 }
 
-function KeySpaces({ r, set }: { r: Requirements; set: Setter }) {
+// ------------------------------------------------------------------ family
+function Family({ req: r, set, setReq }: BodyProps) {
+  const [adding, setAdding] = React.useState(false);
+  const h = household(r);
   const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
-  const tabs = ["bedrooms", "kitchen", ...(r.mandir ? ["mandir"] : []), ...(r.parking !== "none" ? ["parking"] : [])] as const;
-  const [tab, setTab] = React.useState<string>("bedrooms");
-  const names: Record<string, string> = { bedrooms: "Bedrooms", kitchen: "Kitchen", mandir: "Mandir", parking: "Parking" };
+  const upd = (id: string, patch: Partial<Requirements["members"][number]>) => set("members", r.members.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  const add = (k: MemberKind) => {
+    const same = r.members.filter((m) => m.kind === k).length;
+    const label = k === "couple" ? (same ? `Brother ${same}'s family` : "You and spouse") : same ? `${MEMBER_KINDS[k].label} ${same + 1}` : MEMBER_KINDS[k].label;
+    setReq((x) => ({ ...x, members: [...x.members, newMember(k, label)], needs: k === "elders" || k === "grandparent" ? { ...x.needs, elderly: true } : k === "child" ? { ...x.needs, childSafety: x.needs.childSafety } : x.needs }));
+    setAdding(false);
+  };
+  const beds = suggestedBedrooms(r);
+  const needs: [keyof Requirements["needs"], string, string][] = [
+    ["elderly", "Elderly friendly", "Grab bars, anti-skid floors, easy stairs"],
+    ["childSafety", "Child safety", "Window grills, stair gates, safe sockets"],
+    ["wheelchair", "Wheelchair access", "Wide doors, a ramp, step-free ground floor"],
+    ["wfh", "Work from home", "A quiet study with good light"],
+  ];
+  return (
+    <div>
+      <div className="flex flex-nowrap gap-2 overflow-x-auto pb-2 [scrollbar-width:thin]" data-testid="members">
+        {r.members.map((m) => {
+          const elder = m.kind === "elders" || m.kind === "grandparent";
+          return (
+            <div key={m.id} className="relative w-36 shrink-0 rounded-xl border border-border bg-card/60 p-2.5" data-testid={`member-${m.kind}`}>
+              <button aria-label={`Remove ${m.label}`} onClick={() => set("members", r.members.filter((x) => x.id !== m.id))} className="absolute right-1.5 top-1.5 rounded p-0.5 text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>
+              <span className="mx-auto block h-14 w-20 overflow-hidden rounded-lg bg-primary/10"><Avatar kind={m.kind} /></span>
+              <input value={m.label} onChange={(e) => upd(m.id, { label: e.target.value })} aria-label="Who" className="mt-2 w-full truncate rounded bg-transparent text-center text-sm font-medium outline-none focus:bg-secondary" />
+              <p className="text-center text-[11px] text-muted-foreground">{MEMBER_KINDS[m.kind].sub}</p>
+              <span className="mt-2 flex items-center justify-center gap-2">
+                <button type="button" aria-label={`Fewer in ${m.label}`} disabled={m.people <= 1} onClick={() => upd(m.id, { people: m.people - 1 })} className="grid size-6 place-items-center rounded-full border border-border disabled:opacity-30"><Minus className="size-3" /></button>
+                <span className="w-12 text-center text-xs tabular-nums">{m.people} {m.people === 1 ? "person" : "people"}</span>
+                <button type="button" aria-label={`More in ${m.label}`} disabled={m.people >= 8} onClick={() => upd(m.id, { people: m.people + 1 })} className="grid size-6 place-items-center rounded-full border border-border disabled:opacity-30"><Plus className="size-3" /></button>
+              </span>
+              {elder && multi && !flats && (
+                <button type="button" onClick={() => upd(m.id, { groundFloor: !m.groundFloor })} aria-pressed={!!m.groundFloor} data-testid="elders-ground"
+                  className={cn("mt-2 w-full rounded-md border px-1.5 py-1 text-[10.5px] leading-tight", m.groundFloor ? "border-primary bg-primary/15" : "border-border text-muted-foreground")}>
+                  {m.groundFloor ? "✓ " : ""}Bedroom on ground floor
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button type="button" onClick={() => setAdding((a) => !a)} aria-expanded={adding} data-testid="add-member"
+          className="grid w-28 shrink-0 place-items-center rounded-xl border border-dashed border-border text-sm text-muted-foreground hover:text-foreground">
+          <span className="flex flex-col items-center gap-1"><Plus className="size-5" />Add member</span>
+        </button>
+      </div>
+      {adding && (
+        <div className="mt-1 flex flex-nowrap gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]" data-testid="member-kinds">
+          {(Object.keys(MEMBER_KINDS) as MemberKind[]).map((k) => (
+            <button key={k} onClick={() => add(k)} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border py-1 pl-1 pr-3 text-xs hover:bg-secondary" data-testid={`add-${k}`}>
+              <span className="size-6 overflow-hidden rounded-full bg-primary/10"><Avatar kind={k} /></span>{MEMBER_KINDS[k].label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-3 flex items-center justify-between rounded-xl border border-border bg-card/60 px-3.5 py-2.5">
+        <span><span className="block text-sm font-medium">Total people living together</span><span className="block text-[11px] text-muted-foreground">{h.type}{h.help ? `, plus ${h.help} live-in help` : ""}</span></span>
+        <span className="text-xl font-semibold tabular-nums" data-testid="total-people">{h.total}</span>
+      </div>
+      {beds !== r.bedrooms && (
+        <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-3.5 py-2.5 text-sm" data-testid="bed-suggestion">
+          <span>Your family needs about <b>{beds} bedrooms</b>{flats ? " per flat" : ""}. You have {r.bedrooms}.</span>
+          <Button size="sm" variant="outline" onClick={() => set("bedrooms", beds)} data-testid="use-beds">Use {beds}</Button>
+        </div>
+      )}
+
+      <Label>Any special needs?</Label>
+      <div className="space-y-2" data-testid="needs">
+        {needs.map(([k, l, hint]) => <Switch key={k} testId={`need-${k}`} label={l} hint={hint} checked={r.needs[k]} onChange={(v) => set("needs", { ...r.needs, [k]: v })} />)}
+      </div>
+      <Label>Guests staying over</Label>
+      <Chips testId="guests" value={r.guests} onChange={(v) => set("guests", v)} options={[{ v: "often", label: "Often" }, { v: "sometimes", label: "Sometimes" }, { v: "rarely", label: "Rarely" }]} />
+      <Label>Pets</Label>
+      <Switch testId="pets" label="We have pets" checked={r.pets} onChange={(v) => set("pets", v)} />
+    </div>
+  );
+}
+
+function Understood({ req: r, goTo }: BodyProps) {
+  const h = household(r);
+  const rows: [string, string, string][] = [
+    ["Project", `${CREATING[r.creating].label}${r.name.trim() ? `, ${r.name.trim()}` : ""}`, "creating"],
+    ["Plot", `${Math.round(r.plotW / MM_PER_FT)} × ${Math.round(r.plotD / MM_PER_FT)} ft, road on the ${({ n: "North", s: "South", e: "East", w: "West" } as const)[r.facing]} side, ${r.city}`, "property"],
+    ["Around it", `Left ${r.left === "house" ? "house" : r.left}, right ${r.right === "house" ? "house" : r.right}, rear ${r.rear}`, "surroundings"],
+    ["Floors", `${floorLabel(r.floors)}${r.floors > 1 ? (r.floorUse === "flats" ? ", a flat on each floor" : ", one home") : ""}${r.lift && r.floors > 1 ? ", with a lift" : ""}`, "floors"],
+    ["Family", `${h.type}, ${h.total} ${h.total === 1 ? "person" : "people"}: ${r.members.map((m) => m.label).join(", ") || "nobody added"}`, "household"],
+    ["Bedrooms", `${r.bedrooms}${r.floors > 1 && r.floorUse === "flats" ? " per flat" : ""}, ${r.bathrooms} bathrooms`, "spaces"],
+  ];
+  return (
+    <div className="divide-y divide-border rounded-xl border border-border bg-card/60" data-testid="understood">
+      {rows.map(([k, v, step]) => (
+        <div key={k} className="flex items-start gap-3 px-3.5 py-3">
+          <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-emerald-500/15 text-emerald-400"><Check className="size-3" strokeWidth={3} /></span>
+          <span className="min-w-0 flex-1"><span className="block text-[11px] uppercase tracking-wider text-muted-foreground">{k}</span><span className="block text-sm">{v}</span></span>
+          <button aria-label={`Edit ${k}`} onClick={() => goTo(step)} className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid={`understood-edit-${step}`}><Pencil className="size-3.5" /></button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ spaces
+function Spaces({ req: r, set, setReq, gen }: BodyProps) {
+  const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
+  const [custom, setCustom] = React.useState("");
+  const [addOpen, setAddOpen] = React.useState(false);
+  type Item = { key: string; art: ArtKind; title: string; sub?: string; on: boolean; fixed?: boolean; toggle?: () => void };
+  const flip = (k: "drawingRoom" | "dining" | "mandir" | "garden" | "sitout" | "utility" | "store") => () => set(k, !r[k]);
+  const studyOn = r.study || r.needs.wfh;
+  const items: Item[] = [
+    { key: "living", art: "living", title: "Living", sub: "Always included", on: true, fixed: true },
+    { key: "kitchen", art: "kitchen-open", title: "Kitchen", sub: "Always included", on: true, fixed: true },
+    { key: "drawingRoom", art: "drawing", title: "Drawing", sub: "Formal, for guests", on: r.drawingRoom, toggle: flip("drawingRoom") },
+    { key: "dining", art: "dining", title: "Dining", on: r.dining, toggle: flip("dining") },
+    { key: "mandir", art: "mandir", title: "Mandir", on: r.mandir, toggle: flip("mandir") },
+    { key: "garden", art: "garden", title: "Garden", on: r.garden, toggle: flip("garden") },
+    { key: "sitout", art: "sitout", title: "Sit-out", sub: "Covered seat at the entrance", on: r.sitout, toggle: flip("sitout") },
+    { key: "parking", art: "parking", title: "Parking", sub: r.parking === "none" ? undefined : ({ bike: "Two-wheelers", car: "One car", "two-cars": "Two cars", none: "" } as const)[r.parking], on: r.parking !== "none", toggle: () => set("parking", r.parking === "none" ? "car" : "none") },
+    { key: "utility", art: "utility", title: "Utility", sub: "Washing and drying", on: r.utility, toggle: flip("utility") },
+    { key: "study", art: "study", title: "Study", sub: r.needs.wfh ? "For working from home" : undefined, on: studyOn, toggle: () => setReq((x) => ({ ...x, study: !studyOn, needs: studyOn ? { ...x.needs, wfh: false } : x.needs })) },
+    { key: "store", art: "store", title: "Store", on: r.store, toggle: flip("store") },
+    ...(multi ? [{ key: "lift", art: "lift" as ArtKind, title: "Lift", sub: "Beside the stair", on: r.lift, toggle: () => set("lift", !r.lift) }] : []),
+  ];
+  const fits = gen.plans.length > 0 && gen.report.ok;
+  return (
+    <div data-testid="spaces">
+      <div className={cn("mb-3 rounded-lg px-3 py-2 text-xs", fits ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-200")} data-testid="fit-badge" data-fits={fits}>
+        {fits ? `✓ Everything fits on your ${Math.round(r.plotW / MM_PER_FT)} × ${Math.round(r.plotD / MM_PER_FT)} ft plot over ${floorLabel(r.floors)}.` : `This is more than the plot holds: ${gen.report.errors[0] ?? "try fewer rooms or another floor"}`}
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        <PictureCard testId="space-bedrooms" picture={<RoomArt kind="bedroom" />} title={`Bedrooms (${r.bedrooms})`} sub={flats ? "Per flat" : `${r.bathrooms} bathrooms`} selected onClick={() => undefined}>
+          <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-black/55 p-0.5">
+            <button type="button" aria-label="Fewer bedrooms" disabled={r.bedrooms <= 1} onClick={() => set("bedrooms", r.bedrooms - 1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid="beds-minus"><Minus className="size-3" /></button>
+            <span className="text-[11px] tabular-nums text-white" data-testid="count-bedrooms">{r.bedrooms}</span>
+            <button type="button" aria-label="More bedrooms" disabled={r.bedrooms >= maxBedrooms(r.floors, r.floorUse)} onClick={() => set("bedrooms", r.bedrooms + 1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid="beds-plus"><Plus className="size-3" /></button>
+          </span>
+        </PictureCard>
+        {items.map((it) => (
+          <PictureCard key={it.key} testId={`space-${it.key}`} picture={<RoomArt kind={it.art} />} title={it.title} sub={it.sub} selected={it.on} onClick={() => it.toggle?.()} />
+        ))}
+        {r.customSpaces.map((c) => (
+          <div key={c} className="relative flex flex-col justify-between rounded-xl border border-primary p-2.5 ring-1 ring-primary/40" data-testid="custom-space">
+            <span className="text-[13px] font-medium">{c}</span><span className="text-[11px] text-muted-foreground">Custom space</span>
+            <button aria-label={`Remove ${c}`} onClick={() => set("customSpaces", r.customSpaces.filter((x) => x !== c))} className="absolute right-1.5 top-1.5 rounded p-0.5 text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>
+          </div>
+        ))}
+        <button type="button" onClick={() => setAddOpen((o) => !o)} aria-expanded={addOpen} className="grid min-h-24 place-items-center rounded-xl border border-dashed border-border text-xs text-muted-foreground hover:text-foreground" data-testid="add-custom-space">
+          <span className="flex flex-col items-center gap-1"><Plus className="size-5" />Add custom space</span>
+        </button>
+      </div>
+      {addOpen && (
+        <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); const t = custom.trim(); if (t && !r.customSpaces.includes(t)) set("customSpaces", [...r.customSpaces, t]); setCustom(""); setAddOpen(false); }}>
+          <Input autoFocus value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="e.g. Home gym, Library, Servant quarter" className="h-10" data-testid="custom-space-input" />
+          <Button type="submit" variant="outline" disabled={!custom.trim()}>Add</Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function KeySpaces({ req: r, set }: BodyProps) {
+  const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
+  const tabs = ["kitchen", "living", "bedrooms", ...(r.mandir ? ["mandir"] : []), ...(r.parking !== "none" ? ["parking"] : [])];
+  const [tab, setTab] = React.useState<string>("kitchen");
+  const names: Record<string, string> = { kitchen: "Kitchen", living: "Living", bedrooms: "Bedrooms", mandir: "Mandir", parking: "Parking" };
   const per = flats ? " per flat" : "";
+  const joint = household(r).type === "Joint family";
+  const kitchens: KitchenType[] = ["open", "closed", "convertible", "dual"];
   return (
     <div>
       <Chips testId="key-tabs" value={tab} onChange={setTab} options={tabs.map((t) => ({ v: t, label: names[t] }))} />
-      <div className="mt-4 space-y-2">
-        {tab === "bedrooms" && <>
-          <Counter label={`Bedrooms${per}`} value={r.bedrooms} onChange={(v) => set("bedrooms", v)} min={1} max={maxBedrooms(r.floors, r.floorUse)} testId="count-bedrooms" />
+      <div className="mt-4">
+        {tab === "kitchen" && <>
+          <p className="mb-2 text-sm font-medium">What kind of kitchen do you prefer?</p>
+          <div className="grid grid-cols-2 gap-2">
+            {kitchens.map((k) => <PictureCard key={k} testId={`kitchen-${k}`} picture={<RoomArt kind={`kitchen-${k}`} />} title={KITCHEN[k].label} sub={KITCHEN[k].sub} selected={r.kitchen === k} onClick={() => set("kitchen", k)} />)}
+          </div>
+          <button type="button" onClick={() => set("kitchen", "architect")} aria-pressed={r.kitchen === "architect"} data-testid="kitchen-architect"
+            className={cn("mt-2 w-full rounded-xl border px-3 py-2.5 text-sm font-medium", r.kitchen === "architect" ? "border-primary bg-primary/10" : "border-border hover:bg-secondary")}>
+            {r.kitchen === "architect" ? "✓ " : ""}Architect decides
+          </button>
+          {joint && <Tip testId="joint-tip">For joint families, open or dual kitchens work well. A dual kitchen keeps heavy cooking in the wet kitchen and the main one clean.</Tip>}
+          <Label>Kitchen must-haves</Label>
+          <Pills testId="kitchen-extras" options={KITCHEN_EXTRAS} value={r.kitchenExtras} onChange={(v) => set("kitchenExtras", v)} />
+        </>}
+        {tab === "living" && <>
+          <p className="mb-2 text-sm font-medium">What should the living room be like?</p>
+          <div className="grid grid-cols-3 gap-2">
+            {(Object.keys(LIVING) as LivingType[]).map((k) => <PictureCard key={k} testId={`living-${k}`} picture={<RoomArt kind={`living-${k}`} />} title={LIVING[k].label} sub={LIVING[k].sub} selected={r.livingType === k} onClick={() => set("livingType", k)} />)}
+          </div>
+          {r.livingType === "formal" && <Tip>A formal living adds a drawing room for guests, apart from the family area.</Tip>}
+        </>}
+        {tab === "bedrooms" && <div className="space-y-2">
+          <Counter label={`Bedrooms${per}`} value={r.bedrooms} onChange={(v) => set("bedrooms", v)} min={1} max={maxBedrooms(r.floors, r.floorUse)} testId="count-bedrooms-key" />
           <Counter label={`Bathrooms${per}`} value={r.bathrooms} onChange={(v) => set("bathrooms", v)} min={1} max={maxBathrooms(r.floors, r.floorUse)} testId="count-bathrooms" />
           <Check2 label="Master bedroom with attached bath" checked={r.attachedMaster} onChange={(v) => set("attachedMaster", v)} />
-          {r.elders > 0 && multi && !flats && <Check2 label="Elders' bedroom on the ground floor, with its own bath" checked={r.eldersOnGround} onChange={(v) => set("eldersOnGround", v)} />}
-        </>}
-        {tab === "kitchen" && (Object.keys(KITCHEN) as KitchenType[]).map((k) => <OptionCard key={k} testId={`kitchen-${k}`} title={KITCHEN[k].label} description={KITCHEN[k].sub} selected={r.kitchen === k} onClick={() => set("kitchen", k)} />)}
-        {tab === "mandir" && <>
+          <Label>In the bedrooms</Label>
+          <Pills testId="bedroom-extras" options={BEDROOM_EXTRAS} value={r.bedroomExtras} onChange={(v) => set("bedroomExtras", v)} />
+        </div>}
+        {tab === "mandir" && <div className="space-y-2">
           <OptionCard testId="mandir-dedicated" title="A dedicated room" description="Its own room with a door" selected={r.mandirKind === "dedicated"} onClick={() => set("mandirKind", "dedicated")} />
           <OptionCard testId="mandir-integrated" title="An integrated unit" description="A mandir unit in the living or dining area" selected={r.mandirKind === "integrated"} onClick={() => set("mandirKind", "integrated")} />
           <Label>Preferences</Label>
           <Check2 label="On the ground or first floor only" checked={r.mandirPrefs.lowFloor} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, lowFloor: v })} />
           <Check2 label="No toilet or bedroom above it" checked={r.mandirPrefs.nothingAbove} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, nothingAbove: v })} />
           <Check2 label="Next to a garden or sit-out" checked={r.mandirPrefs.nearGarden} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, nearGarden: v })} />
-        </>}
-        {tab === "parking" && <Chips testId="parking" value={r.parking} onChange={(v) => set("parking", v)} options={[{ v: "bike", label: "Two-wheelers" }, { v: "car", label: "One car" }, { v: "two-cars", label: "Two cars" }]} />}
+        </div>}
+        {tab === "parking" && <div className="space-y-3">
+          <Chips testId="parking" value={r.parking} onChange={(v) => set("parking", v)} options={[{ v: "bike", label: "Two-wheelers" }, { v: "car", label: "One car" }, { v: "two-cars", label: "Two cars" }]} />
+          <Switch testId="ev" label="EV charging point" hint="A separate circuit by the parking" checked={r.ev} onChange={(v) => set("ev", v)} />
+        </div>}
       </div>
     </div>
   );
@@ -377,9 +560,11 @@ function Connections({ r, set }: { r: Requirements; set: Setter }) {
   );
 }
 
-function Budget({ r, set }: { r: Requirements; set: Setter }) {
+function Budget({ req: r, set, gen }: BodyProps) {
   const [lo, hi] = r.budget;
   const top = (v: number) => (v >= 300 ? "₹3 Cr+" : lakhs(v));
+  const fits = gen.plans.length > 0 && gen.report.ok;
+  const est = React.useMemo(() => (fits ? studioEstimate(gen.plans) : null), [gen, fits]);
   return (
     <div data-testid="budget">
       <p className="text-2xl font-semibold tracking-tight" data-testid="budget-range">{lakhs(lo)} to {top(hi)}</p>
@@ -391,6 +576,9 @@ function Budget({ r, set }: { r: Requirements; set: Setter }) {
           <input type="range" min={25} max={300} step={5} value={hi} onChange={(e) => { const v = +e.target.value; set("budget", [lo, Math.max(v, lo + 5)]); }} className="w-full accent-pink-500" aria-label="Budget up to" />
         </label>
       </div>
+      {est && <Tip testId="estimate">For this design, finishes, doors, windows, furniture and lights come to about <b className="text-foreground">{formatINR(est.total)}</b> at {r.city} rates, GST included. The structure is extra.</Tip>}
+      <Label>Top priorities (select up to 3)</Label>
+      <Pills testId="priorities" options={PRIORITIES} value={r.priorities} onChange={(v) => { if (v.length <= 3) set("priorities", v); }} />
       <Label>The budget covers</Label>
       <Pills testId="include" options={INCLUDE} value={r.include} onChange={(v) => set("include", v)} />
       <Label>When do you want to move in?</Label>
@@ -402,37 +590,48 @@ function Budget({ r, set }: { r: Requirements; set: Setter }) {
   );
 }
 
-function Review({ r, goTo, report }: { r: Requirements; goTo: (id: string) => void; report: GenReport | null }) {
-  const doc = React.useMemo(() => requirementsDoc(r), [r]);
+function Review({ req: r, goTo, gen }: BodyProps) {
+  const fits = gen.plans.length > 0 && gen.report.ok;
+  const doc = React.useMemo(() => requirementsDoc(r, fits ? gen : null), [r, gen, fits]);
   const date = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+  const Rows = ({ rows }: { rows: [string, string][] }) => (
+    <dl className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+      {rows.map(([k, v], j) => <React.Fragment key={j}><dt className="text-muted-foreground">{k}</dt><dd>{v}</dd></React.Fragment>)}
+    </dl>
+  );
   return (
     <div className="space-y-3">
-      {report && !report.ok && (
+      {!fits && (
         <div className="space-y-1.5 rounded-lg bg-red-500/10 p-3 text-xs text-red-200" data-testid="gen-errors">
-          <p className="font-semibold">This doesn&apos;t fit yet. Change one of these and generate again:</p>
-          {report.errors.map((e) => <p key={e}>{e}</p>)}
+          <p className="font-semibold">This doesn&apos;t fit on the plot yet. Change one of these to generate:</p>
+          {gen.report.errors.map((e) => <p key={e}>{e}</p>)}
         </div>
       )}
       <article className="rounded-xl border border-border bg-background/60 p-5" data-testid="requirements-doc">
         <header className="border-b border-border pb-4 text-center">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-primary">Nightingale · Requirements</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-primary">Nightingale · Design brief</p>
           <h4 className="mt-1 font-serif text-2xl tracking-tight">{r.name.trim() || "Home requirements"}</h4>
           <p className="mt-1 text-xs text-muted-foreground">{CREATING[r.creating].label} · {floorLabel(r.floors)} · {r.city} · {date}</p>
         </header>
+        <div className="py-3"><PlotMap r={r} className="mx-auto max-w-xs" /></div>
         {doc.map((s, i) => (
-          <section key={s.id} className="border-b border-border/60 py-3.5 last:border-0">
+          <section key={s.id} className="border-t border-border/60 py-3.5" data-testid={`doc-${s.id}`}>
             <div className="mb-2 flex items-center justify-between">
               <h5 className="text-sm font-semibold"><span className="mr-1.5 text-primary">{i + 1}.</span>{s.title}</h5>
               {s.step !== "review" && <button onClick={() => goTo(s.step)} className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid={`edit-${s.id}`}><Pencil className="size-3" />Edit</button>}
             </div>
-            <dl className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
-              {s.rows.map(([k, v], j) => <React.Fragment key={j}><dt className="text-muted-foreground">{k}</dt><dd>{v}</dd></React.Fragment>)}
-            </dl>
-            {s.notes?.map((n) => <p key={n} className="mt-2 text-xs italic text-muted-foreground">{n}</p>)}
+            {!!s.rows.length && <Rows rows={s.rows} />}
+            {s.groups?.map((g) => !!g.rows.length && (
+              <div key={g.title} className="mt-3">
+                <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{g.title}</p>
+                <Rows rows={g.rows} />
+              </div>
+            ))}
+            {s.notes?.map((n) => <p key={n} className="mt-2 text-xs text-muted-foreground">• {n}</p>)}
           </section>
         ))}
       </article>
-      <p className="text-[11px] text-muted-foreground">The downloaded file is plain text, and the generated floors are added to it once the house is made.</p>
+      <p className="text-[11px] text-muted-foreground">The download is a plain-text file with all of this, including the room schedule of the generated plan.</p>
     </div>
   );
 }
@@ -448,7 +647,7 @@ function Generating({ floors, onDone }: { floors: number; onDone: () => void }) 
     return () => { clearInterval(t); clearTimeout(g); };
   }, [lines.length]);
   return (
-    <div className="flex h-[min(72vh,640px)] flex-col items-center justify-center gap-6 text-center" data-testid="generating">
+    <div className="flex h-[min(76vh,680px)] flex-col items-center justify-center gap-6 text-center" data-testid="generating">
       <div className="grid size-20 place-items-center rounded-full bg-primary/15"><Logo className="size-10 animate-pulse" /></div>
       <p className="text-lg font-semibold">Designing your home</p>
       <div className="w-full max-w-xs space-y-2 text-left text-sm">

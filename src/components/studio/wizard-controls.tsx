@@ -128,3 +128,40 @@ export function Check2({ label, checked, onChange }: { label: string; checked: b
     </button>
   );
 }
+
+/** A labelled on/off switch row. Layout from 21st.dev "Switch With Description"
+ *  (https://21st.dev/@sean0205/components/switch-with-description), in this app's tokens. */
+export function Switch({ label, hint, checked, onChange, testId }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; testId?: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} data-testid={testId}
+      className="flex w-full items-center gap-3 rounded-xl border border-border bg-card/60 px-3.5 py-2.5 text-left">
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">{label}</span>
+        {hint && <span className="block text-[11px] text-muted-foreground">{hint}</span>}
+      </span>
+      <span className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors", checked ? "bg-primary" : "bg-secondary")}>
+        <span className={cn("absolute top-0.5 size-4 rounded-full bg-white shadow transition-[left]", checked ? "left-[18px]" : "left-0.5")} />
+      </span>
+    </button>
+  );
+}
+
+/** A picture card that can be ticked. Structure from 21st.dev "Checkbox Card"
+ *  (https://21st.dev/@mahmoudilyan/components/checkbox-card-item), with a picture on top. */
+export function PictureCard({ picture, title, sub, selected, onClick, testId, children }: { picture: React.ReactNode; title: string; sub?: string; selected: boolean; onClick: () => void; testId?: string; children?: React.ReactNode }) {
+  return (
+    <div className={cn("relative overflow-hidden rounded-xl border transition-colors", selected ? "border-primary ring-1 ring-primary/40" : "border-border hover:border-muted-foreground/50")}>
+      <button type="button" onClick={onClick} aria-pressed={selected} data-testid={testId} className="block w-full text-left">
+        <span className="block aspect-[16/10] overflow-hidden bg-secondary">{picture}</span>
+        <span className="block px-2.5 py-2">
+          <span className="block truncate text-[13px] font-medium">{title}</span>
+          {sub && <span className="block truncate text-[11px] text-muted-foreground">{sub}</span>}
+        </span>
+      </button>
+      <span aria-hidden className={cn("pointer-events-none absolute right-2 top-2 grid size-5 place-items-center rounded-full border", selected ? "border-primary bg-primary text-primary-foreground" : "border-white/60 bg-black/30 text-transparent")}>
+        <Check className="size-3" strokeWidth={3} />
+      </span>
+      {children}
+    </div>
+  );
+}
