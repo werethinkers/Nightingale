@@ -88,7 +88,7 @@ describe("requirements brief", () => {
     const g = generateHome(toBrief(joint));
     expect(g.report.errors).toEqual([]);
     const text = requirementsText(joint, { generated: g });
-    for (const t of ["ROOM SCHEDULE OF THE GENERATED DESIGN", "CHECKS ON THE GENERATED DESIGN", "STUDIO ESTIMATE", "Ground floor", "Second floor", "Total built-up", "sq ft", "₹", "Brother 2's family", "FOR THE ARCHITECT TO CONFIRM"]) expect(text).toContain(t);
+    for (const t of ["ROOM SCHEDULE OF THE GENERATED DESIGN", "CHECKS ON THE GENERATED DESIGN", "STUDIO ESTIMATE", "Ground floor", "Second floor", "Total built-up", "sq ft", "₹", "Brother 2's family", "WHAT THIS MEANS FOR THE DESIGN"]) expect(text).toContain(t);
     expect(text.split("\n").every((l) => l.length <= 76)).toBe(true);
   });
 });

@@ -79,6 +79,8 @@ export type Plan = {
   /** Built footprint that rooms must tile exactly (no gaps, no overlaps). Defaults to the rooms' bounding box. */
   footprint?: { x: number; y: number; w: number; h: number };
   wallHeight: number;
+  /** Which level of the building: -1 basement, 0 ground, 1 first floor … Only on generated multi-level designs. */
+  level?: number;
   rooms: Room[];
   openings: Opening[];
   furniture: Furniture[];

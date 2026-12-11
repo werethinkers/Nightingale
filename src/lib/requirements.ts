@@ -1,10 +1,12 @@
 // The client's answers to the New design questions, kept as a requirements brief.
 // toBrief() turns them into what the floor-plan generator understands, and requirementsText()
 // writes everything out as a detailed plain-text document the client can read and download.
-import { DEFAULT_BRIEF, GROUND_ONLY, MAX_FLOORS, generateHome, attachedOn, bedroomsByFloor, fixFloors, floorLabel, floorSpecs, floorSummary, levelName, maxBedrooms, type Fix, type FloorCount, type FloorSpec, type FloorUse, type GenReport, type HomeBrief, type SpaceKey } from "./generator";
+import { DEFAULT_BRIEF, GROUND_ONLY, MAX_FLOORS, generateHome, stiltPlan, groundPlan, type ParkingAt, attachedOn, bedroomsByFloor, fixFloors, floorLabel, floorSpecs, floorSummary, levelName, maxBedrooms, type Fix, type FloorCount, type FloorSpec, type FloorUse, type GenReport, type HomeBrief, type SpaceKey } from "./generator";
 import { STYLES, type StyleId } from "./styles";
 import { formatFtIn, MM_PER_FT } from "./units";
 import { costPlan, formatINR } from "./cost";
+// discovery reads requirements too; it is only used inside functions here, so the two modules load in either order.
+import { reviewSections } from "./discovery";
 import type { Plan, Side } from "./plan";
 
 export type Creating = "new-house" | "apartment" | "renovate" | "redesign";
@@ -15,6 +17,10 @@ export type VastuLevel = "strict" | "balanced" | "basic" | "none";
 export type LivingType = "family" | "formal" | "double";
 export type Parking = HomeBrief["parking"];
 export type Connection = { a: string; b: string; how: "direct" | "near" | "apart" };
+export type SideKey = "left" | "right" | "rear";
+/** What may sit above the mandir: open to the sky, only its own roof, no occupied rooms (a terrace or store is fine), or the family's own rule. */
+export type MandirAbove = "open-sky" | "own-roof" | "no-rooms" | "custom" | "undecided";
+export type StaffToilet = "own" | "shared" | "undecided";
 export type MemberKind = "elders" | "grandparent" | "couple" | "man" | "woman" | "child" | "help";
 /** One person or family unit who will live in the house, e.g. "Parents" (2) or "Brother 1's family" (3). */
 export type Member = { id: string; kind: MemberKind; label: string; people: number; groundFloor?: boolean };
@@ -59,6 +65,40 @@ export type Requirements = {
   include: string[];
   timeline: string;
   notes: string;
+
+  // ---- what was missing from the first questions (null or empty = not answered yet, never assumed) ----
+  /** Where the cars go: a porch in front, the whole ground floor as stilt parking, or a basement. */
+  parkingAt: ParkingAt;
+  /** Width of the road in front, in feet. */
+  roadFt: number | null;
+  corner: boolean | null;
+  /** Floors on each neighbouring building (0 = ground only). */
+  nFloors: Partial<Record<SideKey, number>>;
+  /** Neighbours whose windows or terraces look into the plot. */
+  overlooks: SideKey[];
+  /** What may happen to open land next door. */
+  openFuture: "unknown" | "stays-open" | "may-build";
+  /** Setbacks the client gave from the approved plan or bye-laws, in mm (null = not known). */
+  setbackMm: { front: number | null; side: number | null; rear: number | null; verified: boolean };
+  staffToilet: StaffToilet;
+  diningSeats: number | null;
+  drawingSeats: number | null;
+  loungeSeats: number | null;
+  bedSize: "queen" | "king" | "mixed" | null;
+  hallUse: string[];
+  gymUse: string[];
+  mandirAbove: MandirAbove;
+  access: { set: boolean; stepFree: boolean; grabBars: boolean; wideDoors: boolean; seatShower: boolean; nightLights: boolean };
+  facadeLikes: string[];
+  budgetTarget: number | null; // lakhs
+  /** Which bedroom each family member sleeps in: member id → "floor:index" in the floor plan, or "share:<member id>". */
+  sleeps: Record<string, string>;
+  /** The client's answer to each check on the review screen, by check id ("later" = to confirm later). */
+  resolved: Record<string, string>;
+  /** The decisions made in the final check, in order, with what each was about. */
+  decisions: { id: string; title: string; answer: string }[];
+  /** The answers the client set themselves; the rest are still the starting values. */
+  touched: string[];
 };
 
 export const CREATING: Record<Creating, { label: string; sub: string }> = {
@@ -171,7 +211,16 @@ export const DEFAULT_REQUIREMENTS: Requirements = {
   connections: [{ a: "Kitchen", b: "Dining", how: "direct" }], vastu: "balanced", vastuNotes: "",
   prefs: ["Natural light and ventilation"], priorities: ["Spacious layout"],
   budget: [75, 150], include: ["Construction", "Interiors"], timeline: "12 to 14 months", notes: "",
+  parkingAt: "ground", roadFt: null, corner: null, nFloors: {}, overlooks: [], openFuture: "unknown",
+  setbackMm: { front: null, side: null, rear: null, verified: false }, staffToilet: "undecided",
+  diningSeats: null, drawingSeats: null, loungeSeats: null, bedSize: null, hallUse: [], gymUse: [], mandirAbove: "undecided",
+  access: { set: false, stepFree: false, grabBars: false, wideDoors: false, seatShower: false, nightLights: false },
+  facadeLikes: [], budgetTarget: null, sleeps: {}, resolved: {}, decisions: [], touched: [],
 };
+export const HALL_USES = ["Family gatherings", "Pooja and festivals", "Parties", "Kids' play", "Home theatre", "Yoga or dance"];
+export const GYM_USES = ["Cardio machines", "Free weights", "Yoga and stretching", "Cycling", "Sauna or steam", "Mirror wall"];
+export const FACADE_LIKES = ["Exposed brick", "Stone cladding", "Wood panels", "White plaster", "Glass and steel", "Vertical gardens", "Jaali screens", "Big balconies", "Flat roof", "Sloping roof"];
+export const ROAD_WIDTHS = [20, 30, 40, 60, 80];
 
 // ------------------------------------------------------------------ the household, worked out
 export function household(r: Pick<Requirements, "members">) {
@@ -197,9 +246,9 @@ export function suggestedBedrooms(r: Pick<Requirements, "members" | "guests" | "
 }
 
 /** Space left at the sides and back of the plot, from what is next to it. */
-export function setbacks(r: Pick<Requirements, "left" | "right" | "rear">) {
-  const side = r.left === "house" && r.right === "house" ? 0 : 600;
-  const rear = r.rear === "garden" ? 1500 : 900;
+export function setbacks(r: Pick<Requirements, "left" | "right" | "rear"> & Partial<Pick<Requirements, "setbackMm">>) {
+  const side = r.setbackMm?.side ?? (r.left === "house" && r.right === "house" ? 0 : 600);
+  const rear = r.setbackMm?.rear ?? (r.rear === "garden" ? 1500 : 900);
   return { sideSetback: side, rearSetback: rear };
 }
 
@@ -244,6 +293,9 @@ export function toBrief(r: Requirements): HomeBrief {
     dining: r.dining, drawingRoom: r.drawingRoom || r.livingType === "formal", puja: r.mandir,
     study: r.study || r.needs.wfh, utility: r.utility || r.kitchen === "dual", store: r.store,
     parking: r.parking, sitout: r.sitout, garden: r.garden,
+    parkingAt: r.parking === "car" || r.parking === "two-cars" ? r.parkingAt : "ground",
+    frontSetback: r.setbackMm.front ?? undefined,
+    diningSeats: r.diningSeats ?? undefined,
     adults: Math.max(1, h.adults), kids: h.children, elderly: h.elders,
     elderlyGround: h.elders > 0 && multi && r.members.some((m) => (m.kind === "elders" || m.kind === "grandparent") && m.groundFloor),
     wheelchair: r.needs.wheelchair,
@@ -278,6 +330,7 @@ export function applyFix(r: Requirements, fix: Fix): Requirements {
   if (fix.kind === "both") return applyFix(applyFix(r, fix.a), fix.b);
   if (fix.kind === "no-lift") return { ...r, lift: false };
   if (fix.kind === "parking") return syncFloorPlan({ ...r, parking: fix.to });
+  if (fix.kind === "parking-at") return setParkingAt(r, fix.to);
   if (fix.kind === "elders-up") return { ...r, members: r.members.map((m) => ({ ...m, groundFloor: false })) };
   if (fix.kind === "fewer-beds") return { ...r, bedrooms: Math.max(1, r.bedrooms - 1), bathrooms: Math.max(1, Math.min(r.bathrooms, r.bedrooms)) };
   if (fix.kind === "more-floors") return syncFloorPlan({ ...r, floors: Math.min(MAX_FLOORS, r.floors + 1) as FloorCount });
@@ -299,6 +352,21 @@ export function applyFix(r: Requirements, fix: Fix): Requirements {
 
 /** Start editing floors from what would be planned automatically. */
 export const startFloorPlan = (r: Requirements): FloorSpec[] => floorSpecs({ ...toBrief(r), custom: undefined });
+
+/** Move the cars. Stilt parking takes the whole ground floor, so the rooms the client put there move up a floor
+ *  (the building gets a floor more when it can); going back brings them down again. */
+export function setParkingAt(r: Requirements, at: ParkingAt): Requirements {
+  if (at === r.parkingAt) return r;
+  const flats = r.floors > 1 && r.floorUse === "flats";
+  const parking = r.parking === "none" || r.parking === "bike" ? "car" : r.parking;
+  if (flats) return { ...r, parkingAt: at, parking, stilt: at === "stilt" };
+  if (at === "stilt") {
+    if (customFloors(r) && r.floors < MAX_FLOORS) { const plan = stiltPlan(r.floorPlan!); return syncFloorPlan({ ...r, parkingAt: at, parking, floors: plan.length as FloorCount, floorPlan: plan }); }
+    return syncFloorPlan({ ...r, parkingAt: at, parking, floors: Math.min(MAX_FLOORS, Math.max(2, r.floors + 1)) as FloorCount, floorPlan: customFloors(r) ? r.floorPlan : null });
+  }
+  if (r.parkingAt === "stilt" && customFloors(r)) { const plan = groundPlan(r.floorPlan!); return syncFloorPlan({ ...r, parkingAt: at, parking, floors: plan.length as FloorCount, floorPlan: plan }); }
+  return syncFloorPlan({ ...r, parkingAt: at, parking });
+}
 
 /** Keep the answers that the whole house reads (bedrooms, dining, parking …) in step with the floors. */
 export function syncFloorPlan(r: Requirements): Requirements {
@@ -390,6 +458,17 @@ export function studioEstimate(plans: Plan[]) {
   return { costs, total: costs.reduce((t, c) => t + c.total, 0) };
 }
 
+const neighbourNote = (r: Requirements, side: SideKey) => {
+  const n = r.nFloors[side];
+  const parts = [n ? (n === 1 ? "single storey" : `${n} storeys`) : "", r.overlooks.includes(side) ? "overlooks the plot" : ""].filter(Boolean);
+  return parts.length ? `, ${parts.join(", ")}` : "";
+};
+const ROAD = (ft: number | null) => (ft == null ? "Not known yet" : `${ft} ft wide`);
+const SETBACK = (mm: number | null, def: number, verified: boolean) =>
+  mm == null ? `Not known yet (${def ? formatFtIn(def) : "none"} used as a planning default)` : `${formatFtIn(mm)}${verified ? ", checked against local rules" : ", as told by the client, not yet checked"}`;
+const PARK_AT = { ground: "On the ground floor, beside the home", stilt: "The whole ground floor is parking (stilt), the home starts on the first floor", basement: "In a basement, with a ramp from the road" } as const;
+const BED_SIZE = { queen: "Queen beds", king: "King beds", mixed: "A king bed in the master, queen beds elsewhere" } as const;
+
 export function requirementsDoc(r: Requirements, g?: Generated | null): DocSection[] {
   const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
   const h = household(r);
@@ -397,7 +476,9 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
   const sb = setbacks(r);
   const c = compass(r.facing);
   const plotSqft = sqftOf(r.plotW, r.plotD);
-  const fw = r.plotW - 2 * sb.sideSetback, fd = r.plotD - sb.rearSetback;
+  const front = r.setbackMm.front ?? 0;
+  const fw = r.plotW - 2 * sb.sideSetback, fd = r.plotD - sb.rearSetback - front;
+  const provisional = r.setbackMm.front == null || r.setbackMm.side == null || r.setbackMm.rear == null || !r.setbackMm.verified;
   const fpSqft = sqftOf(fw, fd);
   const perFlat = flats ? " per flat" : "";
   const elderUnits = r.members.filter((m) => m.kind === "elders" || m.kind === "grandparent");
@@ -433,15 +514,19 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
         ["Plot size", `${formatFtIn(r.plotW)} frontage × ${formatFtIn(r.plotD)} depth`],
         ["Plot area", `${fmt(plotSqft)} sq ft, ${fmt((r.plotW * r.plotD) / 1e6)} m², ${fmt(plotSqft / 9)} sq yd`],
         ["Road", `In front, on the ${SIDE_NAME[c.front]} side (${SIDE_NAME[c.front]}-facing plot)`],
-        ["Left side", `${NEIGHBOUR[r.left]} (${SIDE_NAME[c.left]})`],
-        ["Right side", `${NEIGHBOUR[r.right]} (${SIDE_NAME[c.right]})`],
-        ["Rear", `${NEIGHBOUR[r.rear]} (${SIDE_NAME[c.rear]})`],
-        ["Side setback", sb.sideSetback ? `${formatFtIn(sb.sideSetback)} on each side` : "None, walls on the side boundaries"],
-        ["Rear setback", formatFtIn(sb.rearSetback)],
-        ["Buildable footprint", `About ${formatFtIn(fw)} × ${formatFtIn(fd)}, ${fmt(fpSqft)} sq ft (${Math.round((fpSqft / plotSqft) * 100)}% of the plot)`],
+        ["Road width", ROAD(r.roadFt)],
+        ["Corner plot", r.corner == null ? "Not said" : yes(r.corner)],
+        ["Left side", `${NEIGHBOUR[r.left]} (${SIDE_NAME[c.left]})${neighbourNote(r, "left")}`],
+        ["Right side", `${NEIGHBOUR[r.right]} (${SIDE_NAME[c.right]})${neighbourNote(r, "right")}`],
+        ["Rear", `${NEIGHBOUR[r.rear]} (${SIDE_NAME[c.rear]})${neighbourNote(r, "rear")}`],
+        ...(([r.left, r.right, r.rear] as string[]).includes("open") ? [["Open land next door", r.openFuture === "unknown" ? "Not known whether it will stay open" : r.openFuture === "stays-open" ? "Expected to stay open" : "May be built on later, so it is not counted on for light"] as [string, string]] : []),
+        ["Front setback", SETBACK(r.setbackMm.front, 0, r.setbackMm.verified)],
+        ["Side setback", SETBACK(r.setbackMm.side, sb.sideSetback, r.setbackMm.verified)],
+        ["Rear setback", SETBACK(r.setbackMm.rear, sb.rearSetback, r.setbackMm.verified)],
+        ["Buildable footprint", `${provisional ? "Provisional: " : ""}about ${formatFtIn(fw)} × ${formatFtIn(fd)}, ${fmt(fpSqft)} sq ft (${Math.round((fpSqft / plotSqft) * 100)}% of the plot)`],
         ["Sunlight and air", daylight(r).text],
       ],
-      notes: ["Setbacks here are planning defaults. Check your local bye-laws before approval."],
+      notes: [provisional ? "The footprint is provisional. It uses planning defaults where the setbacks are not known, and no setback is taken as zero unless the client said so. Check the local bye-laws before approval." : "Setbacks as given by the client and checked against local rules."],
     },
     {
       id: "floors", step: "floors", title: "Floors and building",
@@ -451,6 +536,8 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
         ...(flats ? [["Ground floor", r.stilt ? "Stilt parking, flats start on the first floor" : "A flat"] as [string, string]] : []),
         ...(customFloors(r) && multi ? [["Rooms on each floor", "Chosen floor by floor by the client"] as [string, string]] : []),
         ...(multi ? [["Staircase", "At the same place on every floor"] as [string, string], ["Lift", r.lift ? "Yes, beside the stair, stopping at every floor" : "No"] as [string, string]] : []),
+        ...(!flats && (r.parking === "car" || r.parking === "two-cars") ? [["Where the cars go", PARK_AT[r.parkingAt]] as [string, string]] : []),
+        ...(g?.report.parking ? [["Cars that fit", `About ${plural(g.report.parking.cars, "car")}${g.report.parking.note ? `. ${g.report.parking.note}` : ""}`] as [string, string]] : []),
       ],
       groups: [
         { title: "What goes on each floor", rows: floorSummary(toBrief(r)).map((f) => [f.level, f.text] as [string, string]) },
@@ -481,7 +568,12 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
         ["Bedroom extras", r.bedroomExtras.length ? r.bedroomExtras.join(", ") : "None asked for"],
         ["Living", `${LIVING[r.livingType].label} (${lc(LIVING[r.livingType].sub)})`],
         ["Drawing room", r.drawingRoom || r.livingType === "formal" ? "Yes, for guests, apart from the family living" : "No"],
-        ["Dining", yes(r.dining)],
+        ["Dining", r.dining ? (r.diningSeats ? `Yes, a table for ${r.diningSeats}` : "Yes, table size not given") : "No"],
+        ...(r.drawingRoom || r.livingType === "formal" ? [["Drawing room seats", r.drawingSeats ? `${r.drawingSeats} guests` : "Not given"] as [string, string]] : []),
+        ...(r.livingType === "family" ? [["Family lounge seats", r.loungeSeats ? `${r.loungeSeats} people` : "Not given"] as [string, string]] : []),
+        ["Bed size", r.bedSize ? BED_SIZE[r.bedSize] : "Not given"],
+        ...(r.gymUse.length ? [["Home gym is for", r.gymUse.join(", ")] as [string, string]] : []),
+        ...(r.hallUse.length ? [["Hall is for", r.hallUse.join(", ")] as [string, string]] : []),
         ["Kitchen", `${KITCHEN[r.kitchen].label} (${lc(KITCHEN[r.kitchen].sub)})`],
         ["Kitchen must-haves", r.kitchenExtras.length ? r.kitchenExtras.join(", ") : "Nothing specific"],
         ["Mandir", r.mandir ? `${r.mandirKind === "dedicated" ? "A dedicated room" : "An integrated unit"}${mandirWhere ? `, ${mandirWhere}` : ""}` : "No"],
@@ -503,6 +595,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
       rows: [
         ["Interior style", style ? `${style.name}: ${style.blurb.toLowerCase()}` : r.style],
         ["Outside look", r.facade],
+        ...(r.facadeLikes.length ? [["Outside materials liked", r.facadeLikes.join(", ")] as [string, string]] : []),
         ["Main flooring", r.flooring],
       ],
     },
@@ -519,6 +612,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
       id: "budget", step: "budget", title: "Budget and timeline",
       rows: [
         ["Budget", budgetText(r)],
+        ...(r.budgetTarget ? [["Target to stay near", lakhs(r.budgetTarget)] as [string, string]] : []),
         ["Budget covers", r.include.length ? r.include.join(", ") : "Not said"],
         ["Move-in target", r.timeline],
       ],
@@ -531,7 +625,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
       id: "schedule", step: "review", title: "Room schedule of the generated design",
       rows: [["Total built-up", `${fmt(built.reduce((a, b) => a + b, 0))} sq ft over ${plural(ok.plans.length, "floor")}`]],
       groups: ok.plans.map((p, i) => ({
-        title: `${ok.plans.length > 1 ? levelName(i) : "Floor plan"}, ${fmt(built[i])} sq ft`,
+        title: `${ok.plans.length > 1 ? levelName(p.level ?? i) : "Floor plan"}, ${fmt(built[i])} sq ft`,
         rows: [
           ...p.rooms.filter((x) => x.kind !== "passage" && x.kind !== "garden").map((x) => [x.name, `${formatFtIn(x.w)} × ${formatFtIn(x.h)}, ${fmt(sqftOf(x.w, x.h))} sq ft`] as [string, string]),
           ...(() => { const open = p.rooms.filter((x) => x.kind === "garden"); return open.length ? [["Open space", `${fmt(open.reduce((t, x) => t + sqftOf(x.w, x.h), 0))} sq ft: ${open.map((x) => x.name).join(", ")}`] as [string, string]] : []; })(),
@@ -550,7 +644,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
     s.push({
       id: "estimate", step: "budget", title: "Studio estimate",
       rows: [
-        ...est.costs.map((x, i) => [ok.plans.length > 1 ? levelName(i) : "Floor plan", formatINR(x.total)] as [string, string]),
+        ...est.costs.map((x, i) => [ok.plans.length > 1 ? levelName(ok.plans[i].level ?? i) : "Floor plan", formatINR(x.total)] as [string, string]),
         ["Total incl. 18% GST", formatINR(est.total)],
       ],
       notes: [`Covers floors, wall finishes, skirting, doors, windows, kitchen counter, furniture and lights at ${r.city} rates (${est.costs[0]?.source ?? "rate card"}${est.costs[0]?.updated ? `, ${est.costs[0].updated}` : ""}). It does not include the structure, approvals or appliances.`],
@@ -569,7 +663,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
     r.ev && r.parking !== "none" && "Plan a separate electric circuit for the EV charger.",
     r.facade !== "Architect decides" && `Draw the outside as ${r.facade.toLowerCase()}.`,
   ].filter(Boolean) as string[];
-  if (confirm.length) s.push({ id: "confirm", step: "review", title: "For the architect to confirm", rows: [], notes: confirm });
+  s.push(...reviewSections(r, g, confirm));
   if (r.notes.trim()) s.push({ id: "notes", step: "budget", title: "Client's notes", rows: [], notes: [r.notes.trim()] });
   return s;
 }
@@ -632,8 +726,8 @@ export function requirementsFileName(r: Requirements) {
 }
 
 /** Save the text as a .txt file in the browser. */
-export function downloadText(text: string, fileName: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+export function downloadText(text: string, fileName: string, type = "text/plain;charset=utf-8") {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement("a");
   a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);

@@ -365,7 +365,7 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
               const c = Math.cos(at.turn), sn = Math.sin(at.turn), lx = at.width / 2 + 0.9, lz = at.depth / 2;
               return (
                 <Html key={`lv-${i}`} portal={labels} position={[at.cx + lx * c + lz * sn, st.base * S + 0.4, at.cz - lx * sn + lz * c]} zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
-                  <span className="whitespace-nowrap rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">{levelName(i)} · +{(st.base / 1000).toFixed(2)} m</span>
+                  <span className="whitespace-nowrap rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">{levelName([...stack, plan, ...ups][i]?.level ?? i)} · +{(st.base / 1000).toFixed(2)} m</span>
                 </Html>
               );
             })}

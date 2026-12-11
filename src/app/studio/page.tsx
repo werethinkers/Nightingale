@@ -238,7 +238,7 @@ export default function StudioPage() {
               onCalibrate={(a, b) => { setCal({ a, b }); setTool("select"); }}
             />
           ) : (
-            <Plan3D plan={plan} below={levels && levels.length > 1 ? levels.slice(0, s.levelIndex) : undefined} above={levels && levels.length > 1 ? levels.slice(s.levelIndex + 1) : undefined}
+            <Plan3D plan={plan} below={levels && levels.length > 1 && (plan.level ?? 0) >= 0 ? levels.slice(0, s.levelIndex).filter((l) => (l.level ?? 0) >= 0) : undefined} above={levels && levels.length > 1 && (plan.level ?? 0) >= 0 ? levels.slice(s.levelIndex + 1) : undefined}
               mode={view === "inspect" ? "3d" : view} highlightIds={highlightIds} selectedId={selectedId} onSelect={s.select}
               onFacade={(f) => useStudio.setState((st) => ({ plan: { ...st.plan, facade: f }, levels: st.levels?.map((p) => ({ ...p, facade: f })) ?? null }))} />
           )}
@@ -301,7 +301,7 @@ export default function StudioPage() {
           )}
           {levels && levels.length > 1 && (
             <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-nowrap gap-1 overflow-x-auto rounded-xl border border-border bg-card/90 p-1 backdrop-blur [scrollbar-width:none]" data-testid="levels">
-              {levels.map((l, i) => <button key={i} onClick={() => s.switchLevel(i)} className={cn("shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs", i === s.levelIndex ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{i === 0 ? "Ground" : `Floor ${i}`}</button>)}
+              {levels.map((l, i) => <button key={i} onClick={() => s.switchLevel(i)} className={cn("shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs", i === s.levelIndex ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{(l.level ?? i) < 0 ? "Basement" : (l.level ?? i) === 0 ? "Ground" : `Floor ${l.level ?? i}`}</button>)}
               <span className="shrink-0 self-center whitespace-nowrap px-1.5 text-[10px] text-muted-foreground" data-testid="levels-label">{floorLabel(levels.length)}</span>
             </div>
           )}

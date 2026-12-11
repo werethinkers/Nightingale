@@ -30,6 +30,9 @@ export type HomeBrief = {
   lift: boolean;              // a lift beside the stair (2 floors or more)
   stilt: boolean;             // flats only: the ground floor is stilt parking, the flats start on the first floor
   parking: "none" | "bike" | "car" | "two-cars";
+  /** Where the cars go: a porch on the ground floor (default), the whole ground floor as stilt parking
+   *  (the home starts on the first floor), or a basement reached by a car lift. */
+  parkingAt?: ParkingAt;
   sitout: boolean;
   garden: boolean;
   adults: number; kids: number; elderly: number;
@@ -44,6 +47,10 @@ export type HomeBrief = {
   city: string;
   sideSetback: number;        // mm each side (0 for party walls)
   rearSetback: number;        // mm
+  /** mm of open space kept at the road side. Not given = 0 (the plan says so: the footprint is then provisional). */
+  frontSetback?: number;
+  /** Seats the client wants at the dining table; sizes the dining room. */
+  diningSeats?: number;
   name?: string;
   /** One home only: what goes on each floor, ground first, set by the client. Without it the floors are planned automatically. */
   custom?: FloorSpec[];
@@ -55,7 +62,16 @@ export type HomeBrief = {
   spineW?: number;
   /** Internal: skip working out suggestions (used while testing a suggestion). */
   quick?: boolean;
+  /** Internal: this layout is the basement parking level. */
+  basementLevel?: boolean;
 };
+export type ParkingAt = "ground" | "stilt" | "basement";
+/** The ground floor is all parking: stilt flats, or a home whose client chose stilt parking. */
+export const stiltAt = (b: Pick<HomeBrief, "floors" | "floorUse" | "stilt" | "parkingAt">) => b.floors > 1 && (b.floorUse === "flats" ? b.stilt : b.parkingAt === "stilt");
+/** A stair (and lift) core: more than one floor, or a basement to reach. */
+const hasCore = (b: HomeBrief) => b.floors > 1 || b.parkingAt === "basement";
+/** Dining room area for a table of this many seats (a 6-seater about 10 m²). */
+export const diningArea = (seats: number) => Math.round((4 + seats * 1.15) * 10) / 10;
 
 /** Spaces the client can place on a floor. Parking, sit-out and garden are ground floor only. */
 export type SpaceKey = "living" | "drawing" | "kitchen" | "dining" | "puja" | "study" | "utility" | "store" | "lounge" | "hall" | "gym" | "parking" | "sitout" | "garden"
@@ -84,10 +100,36 @@ export const SPACE_LABEL: Record<SpaceKey, string> = {
 };
 const SPACE_ORDER: SpaceKey[] = ["living", "drawing", "kitchen", "dining", "lounge", "hall", "puja", "study", "library", "gym", "theatre", "playroom", "staff", "utility", "store", "pool", "terrace", "parking", "sitout", "garden"];
 const customOn = (b: HomeBrief) => !!b.custom && b.custom.length === b.floors && !(b.floorUse === "flats" && b.floors > 1);
+/** The ground floor of a stilt home: parking, a driver's toilet, and a garden, store, staff room or utility if wanted. */
+export function stiltSpec(f: FloorSpec | null, b: Pick<HomeBrief, "garden">): FloorSpec {
+  const keep = (f?.spaces ?? []).filter((k) => k === "garden" || k === "store" || k === "staff" || k === "utility");
+  return { beds: 0, baths: 1, spaces: ["parking", ...(f ? keep : b.garden ? (["garden"] as SpaceKey[]) : [])], rooms: [] };
+}
+/** The client's floors with the ground floor turned into stilt parking: its rooms move up a floor, and every floor above moves up too. */
+export function stiltPlan(plan: FloorSpec[]): FloorSpec[] {
+  const g = plan[0];
+  const kept = stiltSpec(g, { garden: false });
+  const moved: FloorSpec = { ...g, spaces: g.spaces.filter((k) => !GROUND_ONLY.includes(k) && !kept.spaces.includes(k)) };
+  return [kept, moved, ...plan.slice(1)];
+}
+/** Undo stiltPlan: the first floor's rooms come back down to the ground floor, with the parking. */
+export function groundPlan(plan: FloorSpec[]): FloorSpec[] {
+  if (plan.length < 2 || plan[0].beds > 0 || !plan[0].spaces.includes("parking")) return plan;
+  const [g, f1, ...rest] = plan;
+  return [{ ...f1, spaces: [...new Set([...g.spaces, ...f1.spaces])] }, ...rest];
+}
+
+/** A one-home brief with stilt parking: the home is planned on the floors above, the ground floor holds the cars. */
+function withParking(b: HomeBrief): HomeBrief {
+  if (!(b.parkingAt === "stilt" && b.floors > 1 && b.floorUse !== "flats")) return b;
+  if (customOn(b)) return { ...b, custom: b.custom!.map((f, li) => (li === 0 ? stiltSpec(f, b) : f)) };
+  const upper = floorSpecs({ ...b, floors: (b.floors - 1) as FloorCount, parkingAt: "ground", parking: "none", sitout: false, garden: false, custom: undefined });
+  return { ...b, custom: [stiltSpec(null, b), ...upper.map((f) => ({ ...f, spaces: f.spaces.filter((k) => !GROUND_ONLY.includes(k)) }))] };
+}
 
 export const MAX_FLOORS = 5;
 export const floorLabel = (n: number) => (n <= 1 ? "Ground only" : `G + ${n - 1}`);
-export const levelName = (li: number) => ["Ground floor", "First floor", "Second floor", "Third floor", "Fourth floor"][li] ?? `Floor ${li}`;
+export const levelName = (li: number) => li < 0 ? "Basement" : ["Ground floor", "First floor", "Second floor", "Third floor", "Fourth floor"][li] ?? `Floor ${li}`;
 /** The most bedrooms a brief may ask for with this many floors. */
 export const maxBedrooms = (floors: number, use: FloorUse) => (use === "flats" && floors > 1 ? 4 : Math.max(5, Math.min(12, floors * 3)));
 export const maxBathrooms = (floors: number, use: FloorUse) => (use === "flats" && floors > 1 ? 4 : Math.max(4, Math.min(12, floors * 3)));
@@ -110,6 +152,8 @@ export type GenReport = {
   fixes?: Suggestion[];
   /** How many rooms didn't fit. */
   left?: number;
+  /** Where the cars go and about how many fit. */
+  parking?: { at: ParkingAt; cars: number; note: string };
 };
 /** A change to the brief that makes a full floor fit. */
 export type Fix =
@@ -118,6 +162,7 @@ export type Fix =
   | { kind: "move-space"; from: number; key: SpaceKey; to: number }
   | { kind: "add-floor"; from: number; i: number }
   | { kind: "parking"; to: "bike" | "car" }
+  | { kind: "parking-at"; to: ParkingAt }
   | { kind: "no-lift" }
   | { kind: "fewer-beds" }
   | { kind: "more-floors" }
@@ -156,6 +201,12 @@ export function fixBrief(b: HomeBrief, fix: Fix): HomeBrief {
   }
   if (fix.kind === "no-lift") return { ...b, lift: false };
   if (fix.kind === "parking") return { ...b, parking: fix.to };
+  if (fix.kind === "parking-at") {
+    if (fix.to !== "stilt") return { ...b, parkingAt: fix.to, ...(b.custom && b.parkingAt === "stilt" ? (() => { const c = groundPlan(b.custom); return { custom: c, floors: c.length as FloorCount }; })() : {}) };
+    // the home moves up a floor, so the building gets one more floor when it can
+    if (b.custom) { const c = stiltPlan(b.custom); return c.length > MAX_FLOORS ? { ...b, parkingAt: "stilt" } : { ...b, parkingAt: "stilt", custom: c, floors: c.length as FloorCount }; }
+    return { ...b, parkingAt: "stilt", floors: Math.min(MAX_FLOORS, b.floors + 1) as FloorCount };
+  }
   if (fix.kind === "fewer-beds") return { ...b, bedrooms: Math.max(1, b.bedrooms - 1), bathrooms: Math.max(1, Math.min(b.bathrooms, b.bedrooms)) };
   if (fix.kind === "more-floors") return { ...b, floors: Math.min(MAX_FLOORS, b.floors + 1) as FloorCount };
   if (!b.custom) return b;
@@ -202,6 +253,8 @@ function columns(W: number, weights: number[], mins: number[]): number[] | null 
 }
 
 /** The most a room should grow to on a big plot, in m²: past this the space is better left open. */
+/** Parking that fills a whole level (stilt or basement): it takes all the room it can. */
+const BIG_PARK = /^(Stilt|Basement) parking/;
 const ABS: Record<string, number> = { bedroom: 22, living: 40, dining: 24, kitchen: 16, drawing: 30, study: 16, gym: 30, other: 40 };
 const absArea = (c: Cell) => (c.group ? c.group.reduce((t, g) => t + (g.kind === "bedroom" ? ABS.bedroom : g.area * 1.3), 0) : ABS[c.kind] ?? Infinity);
 function band(x0: number, y0: number, W: number, D: number, cells: Cell[], dropped: string[]): LRect[] {
@@ -216,10 +269,10 @@ function band(x0: number, y0: number, W: number, D: number, cells: Cell[], dropp
   const OUT = ["garden", "sitout", "porch", "balcony"];
   const outdoor = cells.some((c) => OUT.includes(c.kind));
   {
-    const svc = (c: Cell) => ["toilet", "store", "utility", "puja", "wash"].includes(c.kind) || (outdoor && c.kind !== "garden");
+    const svc = (c: Cell) => ["toilet", "store", "utility", "puja", "wash"].includes(c.kind) || (outdoor && c.kind !== "garden" && !BIG_PARK.test(c.name));
     let spare = 0;
     cells.forEach((c, i) => {
-      if (c.kind === "garden") return;
+      if (c.kind === "garden" || BIG_PARK.test(c.name)) return;
       const mainD = D - (c.split ?? []).reduce((t, s2) => t + s2.depth, 0);
       const abs = ABS[c.kind] && mainD >= c.minD ? (ABS[c.kind] * 1e6) / mainD : Infinity;
       const cap = r10(Math.max(c.minW, Math.min(abs, (svc(c) ? 1.3 : c.kind === "bedroom" ? 1.5 : 1.8) * c.area * 1e6 / D)));
@@ -391,20 +444,39 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   const front: Cell[] = [];
   const spec = customOn(b) ? b.custom![li] : null;
   if (spec && li === 0) b = { ...b, parking: spec.spaces.includes("parking") ? (b.parking === "none" ? "car" : b.parking) : "none", sitout: spec.spaces.includes("sitout"), garden: spec.spaces.includes("garden") };
-  if (li === 0) {
+  if (b.basementLevel) {
+    // the basement: cars around a drive aisle, a car lift up to the road, a pump and electrical room, and the stair core
+    return {
+      front: [{ name: "Car lift", kind: "porch" as RoomKind, area: 18, minW: 3000, minD: 6000 }],
+      pub: [{ name: "Basement parking", kind: "porch" as RoomKind, area: 30, minW: 2600, minD: 5000 }, { name: "Pump and electrical room", kind: "utility" as RoomKind, area: 6, minW: 2000, minD: 2400 }],
+      priv: [{ name: "Basement parking (more)", kind: "porch" as RoomKind, area: 30, minW: 2600, minD: 5000 }] as Cell[],
+    };
+  }
+  if (li === 0 && b.parkingAt === "basement" && b.parking !== "none") {
+    front.push({ name: "Car lift (to basement)", kind: "porch", area: 18, minW: 3000, minD: 6000 });
+    if (b.sitout) front.push({ name: "Sit-out", kind: "sitout", area: 6, minW: 2400, minD: 1500 });
+    if (b.garden) front.push({ name: "Front garden", kind: "garden", area: 6, minW: 1500, minD: 1500 });
+  } else if (li === 0) {
     if (b.parking === "car" || b.parking === "two-cars") front.push({ name: "Porch / Parking", kind: "porch", area: b.parking === "two-cars" ? 30 : 16.5, minW: b.parking === "two-cars" ? 5400 : 3000, minD: 5000 });
     else if (b.parking === "bike") front.push({ name: "Porch", kind: "porch", area: 5, minW: 2000, minD: 2000 });
     if (b.sitout) front.push({ name: "Sit-out", kind: "sitout", area: 6, minW: 2400, minD: 1500 });
     if (b.garden || (front.length === 0 && !b.tight)) front.push({ name: "Front garden", kind: "garden", area: 6, minW: 1500, minD: 1500 });
   } else if (!b.tight || b.plotW - 2 * b.sideSetback >= 7000) front.push({ name: "Front balcony", kind: "balcony", area: 5, minW: 1500, minD: 1200 });
   const here = alloc[li];
-  if (flats && li === 0 && b.stilt) {
-    // stilt floor: parking under the flats, a toilet for the driver or guard, and the stair core
+  if (li === 0 && stiltAt(b)) {
+    // stilt floor: parking under the home or the flats, a toilet for the driver or guard, and the stair core.
+    // A store, staff room or utility the client put here stays with it.
     const cars = b.parking === "two-cars" ? 2 : 1;
+    const keep = (spec?.spaces ?? []).filter((k) => k === "store" || k === "staff" || k === "utility");
+    const extra: Record<string, Cell> = {
+      store: { name: "Store", kind: "store", area: 2.5, minW: 1200, minD: 1200 },
+      staff: { name: "Staff room", kind: "other", area: 7.5, minW: 2400, minD: 2700 },
+      utility: { name: "Utility", kind: "utility", area: 2.4, minW: 1200, minD: 1200 },
+    };
     return {
-      front,
-      pub: [{ name: "Stilt parking", kind: "porch" as RoomKind, area: 12.5 * cars, minW: 2400, minD: 2400 }, { name: "Toilet", kind: "toilet" as RoomKind, area: 2.5, minW: 1200, minD: 1500 }],
-      priv: [] as Cell[],
+      front: [{ name: "Drive-in", kind: "porch" as RoomKind, area: 5, minW: 2400, minD: 1500 }, ...front.filter((c) => c.kind !== "porch")],
+      pub: [{ name: "Stilt parking", kind: "porch" as RoomKind, area: 12.5 * cars, minW: 2400, minD: 2400 }, { name: "Toilet", kind: "toilet" as RoomKind, area: 2.5, minW: 1200, minD: 1500 }, ...keep.map((k) => extra[k])],
+      priv: [{ name: "Stilt parking (more)", kind: "porch" as RoomKind, area: 12.5 * cars, minW: 2400, minD: 2400 }] as Cell[],
     };
   }
   const familyScale = flats ? 1 : Math.min(1.4, 1 + Math.max(0, b.adults + b.kids + b.elderly - 4) * 0.08);
@@ -414,7 +486,7 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
     const cells: Partial<Record<SpaceKey, Cell>> = {
       living: { name: has("drawing") ? "Family living" : "Living", kind: "living", area: 15 * familyScale, minW: 3000, minD: 3000 },
       drawing: { name: "Drawing room", kind: "living", area: 12, minW: 3000, minD: 3000 },
-      dining: { name: "Dining", kind: "dining", area: (b.kitchen === "open" ? 10 : 8.5) * familyScale, minW: 2400, minD: 2400 },
+      dining: { name: "Dining", kind: "dining", area: b.diningSeats ? diningArea(b.diningSeats) : (b.kitchen === "open" ? 10 : 8.5) * familyScale, minW: 2400, minD: 2400 },
       kitchen: { name: "Kitchen", kind: "kitchen", area: 7.5, minW: 2400, minD: 2100 },
       utility: { name: "Utility", kind: "utility", area: 2.4, minW: 1200, minD: 1200 },
       puja: { name: "Puja", kind: "puja", area: 2.2, minW: 1200, minD: 1200 },
@@ -434,7 +506,7 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   } else if (li === 0 || flats) {
     pub.push({ name: b.drawingRoom && !flats ? "Family living" : "Living", kind: "living", area: 15 * familyScale, minW: 3000, minD: 3000 });
     if (b.drawingRoom && li === 0) pub.push({ name: "Drawing room", kind: "living", area: 12, minW: 3000, minD: 3000 });
-    if (b.dining) pub.push({ name: "Dining", kind: "dining", area: (b.kitchen === "open" ? 10 : 8.5) * familyScale, minW: 2400, minD: 2400 });
+    if (b.dining) pub.push({ name: "Dining", kind: "dining", area: b.diningSeats ? diningArea(b.diningSeats) : (b.kitchen === "open" ? 10 : 8.5) * familyScale, minW: 2400, minD: 2400 });
     pub.push({ name: "Kitchen", kind: "kitchen", area: 7.5, minW: 2400, minD: 2100 });
     if (b.utility) pub.push({ name: "Utility", kind: "utility", area: 2.4, minW: 1200, minD: 1200 });
     if (b.puja) pub.push({ name: "Puja", kind: "puja", area: 2.2, minW: 1200, minD: 1200 });
@@ -629,7 +701,7 @@ function emit(c: Cell, x: number, y: number, w: number, h: number, wingAtX: bool
 }
 
 /** Rooms that can be left out with a warning when a floor is full: the extras, not the rooms a home needs. */
-const SOFT = /^(Utility|Store|Study|Drawing room|Home gym)$/;
+const SOFT = /^(Utility|Store|Study|Drawing room|Home gym|(Stilt|Basement) parking \(more\))$/;
 /** Which cell to give up first when a stack overflows: the last optional one, else the last one. */
 function dropIndex(cells: Cell[]) {
   // optional rooms first, then the nice-to-haves (puja, sit-out, lounge, dining), and only then bedrooms, toilets and the kitchen
@@ -672,7 +744,7 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
   const L = Ll - top; // length available along the spine
   const { front, pub, priv } = programme(b, li, alloc);
   const privG = groups(priv);
-  const multi = b.floors > 1;
+  const multi = hasCore(b);
   const corridor = T ? 900 : 1050;
   const sideW = inner.w - corridor;
   const minLen = (c: Cell, w: number) => cellMin(c, w, T);
@@ -692,7 +764,7 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
     if (!lens) { dropped.push(...kept.map((c) => c.name)); return []; }
     // toilets, stores and parking don't balloon to fill a long side, and the rooms you live in grow to about
     // twice their usual size at most: the spare length goes to the living rooms first, then to open space
-    const service = (c: Cell) => !c.group && !c.row && (["toilet", "store", "utility", "puja", "porch"].includes(c.kind) || c.name.startsWith("Dressing ("));
+    const service = (c: Cell) => !c.group && !c.row && ((["toilet", "store", "utility", "puja", "porch"].includes(c.kind) && !BIG_PARK.test(c.name)) || c.name.startsWith("Dressing ("));
     let spare = 0;
     const most = (c: Cell, i: number) => r10(Math.max(mins[i], Math.min((absArea(c) * 1e6) / w, (c.kind === "bedroom" ? 1.5 : 2) * wants[i])));
     kept.forEach((c, i) => { const cap = service(c) ? r10(Math.max(mins[i], 1.3 * c.area * 1e6 / w)) : most(c, i); if (lens[i] > cap) { spare += lens[i] - cap; lens[i] = cap; } });
@@ -795,7 +867,9 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
 /** Depth of the front band on the ground floor; upper floors keep the same depth (a balcony or terrace over the porch). */
 function frontDepth(b: HomeBrief) {
   let d = 0;
-  if (b.parking === "car" || b.parking === "two-cars") d = 5500;
+  if (b.parkingAt === "basement" && b.parking !== "none") d = 6000;
+  else if (b.parkingAt === "stilt" && b.floorUse !== "flats" && b.floors > 1) d = 0;
+  else if (b.parking === "car" || b.parking === "two-cars") d = 5500;
   else if (b.parking === "bike") d = 2400;
   if (b.sitout) d = Math.max(d, 2400);
   if (b.garden || d === 0) d = Math.max(d, 2000);
@@ -820,7 +894,7 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
   const body = { x: inner.x, y: top, w: inner.w, h: Ll - frontD - top };
 
   // ---- stair core + lobby on the far side ----
-  if (b.floors > 1) {
+  if (hasCore(b)) {
     const coreW = b.lift ? 2700 + LIFT : 2700;
     const core = coreRects(body.x + body.w - coreW, body.y, coreW, b.lift, "side");
     out.push(...core.rects);
@@ -861,7 +935,10 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
   const pubD = Math.min(pubFull, 6600);
   const lead = pubFull - pubD >= 1500 ? pubFull - pubD : 0;
   const pubDd = pubD + (lead ? 0 : pubFull - pubD);
-  if (lead) out.push(horizontal ? { name: li > 0 ? "Open terrace" : "Back garden", kind: li > 0 ? "balcony" : "garden", x: body.x, y: body.y, w: body.w, h: lead } : { name: li > 0 ? "Open terrace" : "Side garden", kind: li > 0 ? "balcony" : "garden", x: body.x, y: body.y, w: lead, h: body.h });
+  // on a stilt or basement level the spare room is more parking, not a garden
+  const parkLevel = (li === 0 && stiltAt(b)) || !!b.basementLevel;
+  const leadCell = (nm: string): Pick<LRect, "name" | "kind"> => (parkLevel ? { name: b.basementLevel ? "Basement parking" : "Stilt parking", kind: "porch" } : li > 0 ? { name: "Open terrace", kind: "balcony" } : { name: nm, kind: "garden" });
+  if (lead) out.push(horizontal ? { ...leadCell("Back garden"), x: body.x, y: body.y, w: body.w, h: lead } : { ...leadCell("Side garden"), x: body.x, y: body.y, w: lead, h: body.h });
   const privCells = priv.map((c) => (c.split && privD < 4800 ? { ...c, area: c.area - 3.6, split: undefined } : c));
   // toilets that could not sit behind their bedroom become columns next to it
   const flatPriv: Cell[] = [];
@@ -889,7 +966,7 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
 }
 
 export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenReport } {
-  const brief: HomeBrief = { ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount };
+  const brief: HomeBrief = withParking({ ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount });
   const errors: string[] = [], warnings: string[] = [];
   const F = brief.floors, flats = brief.floorUse === "flats" && F > 1;
   if (brief.plotW < 6000 || brief.plotD < 9000) errors.push(`The plot (${formatLen(brief.plotW)} × ${formatLen(brief.plotD)}) is too small for a full home; the smallest supported is 20'-0" × 30'-0".`);
@@ -905,27 +982,36 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
 
   // lay out every floor with the same method, so the stair core sits at the same place on each floor
   const levels = Array.from({ length: F }, (_, i) => i);
-  const layAll = (bb: HomeBrief) => {
+  const fs = Math.max(0, Math.min(brief.frontSetback ?? 0, brief.plotD - 9000));
+  const layAll = (full: HomeBrief) => {
     const warn: string[] = [];
+    // the front setback is kept open at the road side: lay out the rest, then add it as one open strip
+    const bb: HomeBrief = fs ? { ...full, plotD: full.plotD - fs } : full;
     const alloc = allocate(bb, warn);
     const cost = (r: { dropped: string[] }[]) => r.reduce((t, x) => t + x.dropped.reduce((u, d) => u + (SOFT.test(d) ? 1 : 10), 0), 0);
-    const run = (fn: typeof layoutSpine) => levels.map((li) => { const dropped: string[] = [], w: string[] = []; return { local: fn(bb, li, alloc, w, dropped), dropped, warn: w }; });
+    const strip = (rs: LRect[], li: number): LRect[] => (fs ? [...rs, { name: li === 0 ? "Front setback (open)" : "Front setback (open below)", kind: "garden", x: 0, y: bb.plotD, w: bb.plotW, h: fs }] : rs);
+    const one = (fn: typeof layoutSpine, b2: HomeBrief, li: number, sc?: { v: number }) => { const dropped: string[] = [], w: string[] = []; return { local: strip(fn(b2, li, alloc, w, dropped, sc), li), dropped, warn: w }; };
+    const run = (fn: typeof layoutSpine) => levels.map((li) => one(fn, bb, li));
     let laid = run(layoutSpine);
-    if (F > 1) {
+    let how: { fn: typeof layoutSpine; lw?: number } = { fn: layoutSpine };
+    if (hasCore(bb)) {
       // one private-side width for every floor (the stair core sits beside it): the one that fits the house best
       let best = Infinity;
       for (const lw of spineWidths(bb).all) {
         const sc = levels.map(() => ({ v: 0 }));
-        const r = levels.map((li) => { const dropped: string[] = [], w: string[] = []; return { local: layoutSpine({ ...bb, spineW: lw }, li, alloc, w, dropped, sc[li]), dropped, warn: w }; });
+        const r = levels.map((li) => one(layoutSpine, { ...bb, spineW: lw }, li, sc[li]));
         const v = cost(r) * 1000 + sc.reduce((t, x) => t + x.v, 0);
-        if (v < best) { best = v; laid = r; }
+        if (v < best) { best = v; laid = r; how = { fn: layoutSpine, lw }; }
       }
     }
     if (cost(laid) || bb.plotW - 2 * bb.sideSetback > 13000) {
       const alt = run(layoutFloor);
-      if (!cost(alt) || cost(alt) < cost(laid)) laid = alt;
+      if (!cost(alt) || cost(alt) < cost(laid)) { laid = alt; how = { fn: layoutFloor }; }
     }
-    return { laid, alloc, warn, hard: (li: number) => laid[li].dropped.filter((d) => !SOFT.test(d)) };
+    // the basement sits under the ground floor, laid out with the same method so the stair and lift line up
+    const base = bb.parkingAt === "basement" ? one(how.fn, { ...bb, spineW: how.lw, basementLevel: true, sitout: false, garden: false }, 0) : null;
+    if (base) base.local = base.local.map((r) => (r.kind === "garden" || (r.kind === "balcony" && /setback|open space|terrace/i.test(r.name)) ? { ...r, name: "Not dug (setback)", kind: "garden" as RoomKind } : r));
+    return { laid, alloc, warn, base, hard: (li: number) => laid[li].dropped.filter((d) => !SOFT.test(d)) };
   };
   let res = layAll(brief);
   if (flats && !brief.stilt && res.hard(0).length) {
@@ -974,16 +1060,17 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   // world transform; one mirror choice for the whole building (so the floors stack), the better Vastu score wins
   const W = brief.facing === "e" || brief.facing === "w" ? brief.plotD : brief.plotW;
   const H = brief.facing === "e" || brief.facing === "w" ? brief.plotW : brief.plotD;
+  const world = (rs: LRect[], mirror: boolean): Room[] => rs.map((r) => ({ ...toWorld({ ...r, name: r.name.replace(/ \(more\)$/, "") }, brief.plotW, brief.plotD, brief.facing, mirror), id: uid("r"), wallColor: "warm-white", floor: "vitrified-tile" }));
   const variants = [false, true].map((mirror) => {
-    const floorsRooms: Room[][] = laid.map((l) => l.local.map((r) => ({ ...toWorld(r, brief.plotW, brief.plotD, brief.facing, mirror), id: uid("r"), wallColor: "warm-white", floor: "vitrified-tile" })));
+    const floorsRooms: Room[][] = laid.map((l) => world(l.local, mirror));
     return { mirror, floorsRooms, v: vastuScore(floorsRooms.flat(), W, H) };
   });
   const pick = brief.vastu ? [...variants].sort((a, b) => b.v.score - a.v.score)[0] : variants[0];
   const bhk = `${brief.bedrooms}BHK`;
   const plot = `${formatLen(brief.plotW)} × ${formatLen(brief.plotD)} ${({ n: "North", s: "South", e: "East", w: "West" })[brief.facing]}-facing`;
-  const plans: Plan[] = pick.floorsRooms.map((rooms, li) => {
+  const makePlan = (rooms: Room[], li: number): Plan => {
     const plan: Plan = {
-      version: 2,
+      version: 2, level: li,
       name: brief.name ? (F > 1 ? `${brief.name} · ${levelName(li)}` : brief.name)
         : flats ? (li === 0 && brief.stilt ? `Ground floor stilt parking · ${plot}` : `${levelName(li)} flat · ${bhk} · ${plot}`) : `${bhk} · ${plot}${F > 1 ? ` · ${floorLabel(F)} · ${levelName(li)}` : ""}`,
       width: W, height: H, footprint: { x: 0, y: 0, w: W, h: H }, wallHeight: 3000,
@@ -995,11 +1082,29 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
     furnish(plan, brief);
     for (const r of plan.rooms) if (!isOutdoor(r) && r.name !== "Lift") plan.lights.push({ id: uid("l"), roomId: r.id, x: r.x + r.w / 2, y: r.y + r.h / 2, kind: r.kind === "living" || r.kind === "dining" ? "pendant" : "ceiling", lumens: r.kind === "kitchen" || r.kind === "study" ? 2800 : r.kind === "toilet" ? 900 : 1800, beam: 120, cct: r.kind === "kitchen" || r.kind === "study" ? 4000 : 3000, mountH: plan.wallHeight });
     return applyStyle(plan, brief.style);
-  });
+  };
+  const plans: Plan[] = pick.floorsRooms.map((rooms, li) => makePlan(rooms, li));
+  const basePlan = res.base ? makePlan(world(res.base.local, pick.mirror), -1) : null;
+  if (basePlan) basePlan.notes = ["Basement parking under the house. Cars come down by the car lift at the front; the stair and lift continue down. Digging, retaining walls, waterproofing and a sump pump need a structural engineer's design."];
+  const all = basePlan ? [basePlan, ...plans] : plans;
+  // about how many cars fit: a car takes about 2.6 m × 5.2 m; side by side, and one behind another where it's deep
+  const fit = (a: number, b2: number) => Math.floor(a / 2600) * Math.floor(b2 / 5200);
+  const bays = (r?: LRect) => (r ? Math.max(fit(r.w, r.h), fit(r.h, r.w), r.w >= 2400 && r.h >= 4800 ? 1 : 0) : 0);
+  const deepBay = (r?: LRect) => !!r && fit(r.w, r.h) < fit(r.h, r.w) ? Math.floor(r.w / 5200) > 1 : !!r && Math.floor(r.h / 5200) > 1;
+  const atP: ParkingAt = brief.parkingAt === "basement" && brief.parking !== "none" ? "basement" : stiltAt(brief) ? "stilt" : "ground";
+  const parkRooms = (atP === "basement" ? res.base?.local ?? [] : laid[0].local).filter((r) => r.kind === "porch" && !/car lift|drive-in/i.test(r.name));
+  const cars = brief.parking === "none" || brief.parking === "bike" ? 0 : atP === "basement" ? Math.max(1, Math.floor(parkRooms.reduce((t, r) => t + r.w * r.h, 0) / 25e6)) : atP === "stilt" ? parkRooms.reduce((t, r) => t + bays(r), 0) : brief.parking === "two-cars" ? 2 : 1;
+  const parking = {
+    at: atP, cars,
+    note: brief.parking === "none" ? "No parking" : brief.parking === "bike" && atP === "ground" ? "Two-wheelers in a porch at the front"
+      : atP === "basement" ? `About ${cars} car${cars === 1 ? "" : "s"} in the basement, by a car lift at the front`
+      : atP === "stilt" ? `About ${cars} car${cars === 1 ? "" : "s"} on the stilt ground floor${parkRooms.some(deepBay) ? ", some parked one behind another" : ""}`
+      : `${cars} car${cars === 1 ? "" : "s"} in the porch at the front`,
+  };
 
   // ---- checks ----
   const checks: GenReport["checks"] = [];
-  for (const p of plans) {
+  for (const p of all) {
     const gaps = findGaps(p), overlaps = findOverlaps(p);
     checks.push({ label: `${p.name}: rooms tile the plot`, ok: !gaps.length && !overlaps.length, detail: gaps.length || overlaps.length ? `${gaps.length} gaps, ${overlaps.length} overlaps` : "no gaps, no overlaps" });
     for (const r of p.rooms) {
@@ -1011,12 +1116,12 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
     const unreached = p.rooms.filter((r) => !isOutdoor(r) && r.kind !== "passage" && !p.openings.some((o) => o.kind === "door" && o.roomId === r.id));
     checks.push({ label: `${p.name}: every room has a door`, ok: !unreached.length, detail: unreached.length ? unreached.map((r) => r.name).join(", ") : "all rooms reachable" });
   }
-  if (F > 1) {
+  if (all.length > 1) {
     const key = (p: Plan) => p.rooms.filter((r) => r.kind === "stair" || r.name === "Lift").map((r) => `${r.name}:${r.x},${r.y},${r.w},${r.h}`).sort().join("|");
-    const aligned = plans.every((p) => key(p) === key(plans[0])) && !!key(plans[0]);
-    checks.push({ label: `Stair${brief.lift ? " and lift" : ""} line up on all ${F} floors`, ok: aligned, detail: aligned ? "same position on every floor" : "the core moves between floors" });
+    const aligned = all.every((p) => key(p) === key(all[0])) && !!key(all[0]);
+    checks.push({ label: `Stair${brief.lift ? " and lift" : ""} line up on all ${all.length} ${basePlan ? "levels" : "floors"}`, ok: aligned, detail: aligned ? "same position on every floor" : "the core moves between floors" });
   }
-  if (brief.elderly > 0 && !flats) {
+  if (brief.elderly > 0 && !flats && (brief.elderlyGround || F === 1) && !stiltAt(brief)) {
     const g = plans[0];
     const eb = g.rooms.find((r) => r.kind === "bedroom");
     checks.push({ label: "Elderly-friendly ground-floor bedroom", ok: !!eb, detail: eb ? `${eb.name}: 1000 mm door, attached toilet with grab bars noted, no steps` : "no ground-floor bedroom" });
@@ -1039,7 +1144,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   const USUAL: Partial<Record<RoomKind, number>> = { bedroom: 3000, living: 3000, dining: 2400, kitchen: 2100, toilet: 1500, study: 2400 };
   const smaller = tight ? plans.flatMap((p, li) => p.rooms.filter((r) => (USUAL[r.kind] ?? 0) - 1 > Math.min(r.w, r.h)).map((r) => `${r.name}${F > 1 ? ` (${levelName(li).toLowerCase()})` : ""} ${formatLen(r.w)} × ${formatLen(r.h)}`)) : [];
   if (smaller.length) warnings.unshift(`To fit everything you asked for, ${smaller.length === 1 ? "one room is" : `${smaller.length} rooms are`} smaller than usual but still above the legal minimum: ${smaller.join(", ")}.`);
-  return { plans, report: { ok, errors, floorFit, smaller, connections, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
+  return { plans: all, report: { ok, errors, floorFit, smaller, connections, parking, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
 }
 
 /** Which rooms a connection's name means: the entrance is the sit-out or porch (else the ground-floor living). */
@@ -1122,6 +1227,10 @@ function suggestFixes(b: HomeBrief, fit: ("ok" | "tight" | "full")[], alloc: Flo
   }
   if (full.includes(0) && b.parking === "two-cars") tries.push({ label: "Parking for one car instead of two on the ground floor", fix: { kind: "parking", to: "car" } });
   if (full.includes(0) && (b.parking === "car" || b.parking === "two-cars")) tries.push({ label: "Two-wheeler parking instead of a car on the ground floor", fix: { kind: "parking", to: "bike" } });
+  // the cars off the ground floor, so its rooms have the room: a basement, or the whole ground floor as stilt parking
+  const cars = b.parking === "car" || b.parking === "two-cars";
+  if (full.includes(0) && cars && !flats && b.parkingAt !== "basement") tries.push({ label: "Park the cars in a basement and keep the ground floor for rooms", fix: { kind: "parking-at", to: "basement" } });
+  if (full.includes(0) && cars && !flats && b.parkingAt !== "stilt" && F < MAX_FLOORS) tries.push({ label: `Make the ground floor stilt parking and move the home up (${floorLabel(F + 1)})`, fix: { kind: "parking-at", to: "stilt" } });
   if (b.lift) tries.push({ label: "Leave out the lift (it takes about 3 m² on every floor)", fix: { kind: "no-lift" } });
   const works = (f: Fix) => { const g = generateHome({ ...fixBrief(b, f), quick: true, tight: undefined, spineW: undefined }); return g.plans.length > 0 && g.report.ok; };
   const out: Suggestion[] = [];
@@ -1296,7 +1405,7 @@ export function briefFromText(text: string, base: HomeBrief = DEFAULT_BRIEF): { 
 /** What goes on each floor for a brief, before anything is laid out: shown under the New design form. */
 /** What goes on each floor (the client's own split, or the automatic one) in the shape the client edits. */
 export function floorSpecs(input: HomeBrief): FloorSpec[] {
-  const b: HomeBrief = { ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount };
+  const b: HomeBrief = withParking({ ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount });
   const alloc = allocate(b, []);
   if (customOn(b)) return b.custom!.map((f, li) => ({ ...f, spaces: [...f.spaces], rooms: (f.rooms ?? autoRooms(b, li, alloc[li].beds, alloc[li].baths, false)).map((r) => ({ ...r })) }));
   return alloc.map((a, li) => {
@@ -1316,7 +1425,7 @@ export function floorSpecs(input: HomeBrief): FloorSpec[] {
 
 /** The bedrooms on each floor with their names, as the plan will call them. */
 export function bedroomsByFloor(input: HomeBrief): { level: string; rooms: { name: string; type: BedType; attached: boolean; dressing: boolean }[] }[] {
-  const b: HomeBrief = { ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount };
+  const b: HomeBrief = withParking({ ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount });
   const flats = b.floorUse === "flats" && b.floors > 1;
   const alloc = allocate(b, []);
   return alloc.map((a, li) => {
@@ -1327,7 +1436,7 @@ export function bedroomsByFloor(input: HomeBrief): { level: string; rooms: { nam
 }
 
 export function floorSummary(input: HomeBrief): { level: string; text: string }[] {
-  const b: HomeBrief = { ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount };
+  const b: HomeBrief = withParking({ ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount });
   const flats = b.floorUse === "flats" && b.floors > 1;
   if (!flats) {
     return floorSpecs(b).map((f, li) => {
@@ -1358,5 +1467,36 @@ export function floorSummary(input: HomeBrief): { level: string; text: string }[
     if (!(flats && li === 0 && b.stilt)) parts.push(`${a.baths} bath${a.baths > 1 ? "s" : ""}`);
     if (li === 0 && b.parking !== "none" && !(flats && b.stilt)) parts.push(b.parking === "bike" ? "bike parking" : b.parking === "two-cars" ? "2 cars" : "car parking");
     return { level: li === 0 ? "Ground" : `Floor ${li}`, text: parts.join(" · ") };
+  });
+}
+
+/** One way to park the cars, tried on this plot: does the house still fit, about how many cars, and what it means. */
+export type ParkingOption = { at: ParkingAt; label: string; ok: boolean; cars: number; floors: number; note: string; cost: string };
+const PARK_LABEL: Record<ParkingAt, string> = { ground: "In front, on the ground floor", stilt: "Stilt: the whole ground floor", basement: "A basement under the house" };
+
+/** The three places the cars can go, each checked with a full plan. Stilt needs a floor more when the house is full. */
+export function parkingOptions(input: HomeBrief): ParkingOption[] {
+  const b: HomeBrief = { ...input, parking: input.parking === "none" || input.parking === "bike" ? "car" : input.parking };
+  const flats = b.floorUse === "flats" && b.floors > 1;
+  const run = (x: HomeBrief) => generateHome({ ...x, quick: true });
+  return (["ground", "stilt", "basement"] as ParkingAt[]).map((at) => {
+    let x: HomeBrief = { ...b, parkingAt: at, ...(flats && at === "stilt" ? { stilt: true } : {}) };
+    if (at === "ground" && b.parkingAt === "stilt") x = fixBrief(b, { kind: "parking-at", to: "ground" });
+    let g = run(x);
+    // stilt with the same floors moves a floor of rooms up and off the top: try one floor more
+    if (at === "stilt" && b.parkingAt !== "stilt" && (!g.plans.length || !g.report.ok) && b.floors < MAX_FLOORS) {
+      const y = flats ? { ...x, floors: (b.floors + 1) as FloorCount } : fixBrief(b, { kind: "parking-at", to: "stilt" });
+      const g2 = run(y);
+      if (g2.plans.length && g2.report.ok) { x = y; g = g2; }
+    }
+    if (at === "stilt" && b.floors === 1 && b.floors < MAX_FLOORS) { x = fixBrief(b, { kind: "parking-at", to: "stilt" }); g = run(x); }
+    const ok = g.plans.length > 0 && g.report.ok;
+    const cars = g.report.parking?.cars ?? 0;
+    const deep = b.plotD >= 32000;
+    const note = at === "ground" ? "Cars park in a porch at the front. Simplest and cheapest, but the porch takes ground-floor space from the rooms."
+      : at === "stilt" ? `The ground floor is open parking on columns, and the home starts on the first floor.${b.elderly ? " The elders will climb a floor, so a lift helps." : ""} Good on small plots and in flood-prone areas.`
+      : `Cars go down by a car lift${deep ? " or a ramp (the plot is deep enough for one)" : " (the plot is too short for a ramp, which needs about 26 m of run)"}. The ground floor stays free for rooms and garden.`;
+    const cost = at === "ground" ? "Lowest cost" : at === "stilt" ? "Moderate cost: one more floor of structure" : "Highest cost: digging, retaining walls, waterproofing, a sump pump and a car lift";
+    return { at, label: PARK_LABEL[at], ok, cars, floors: x.floors, note, cost };
   });
 }

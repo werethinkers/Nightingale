@@ -57,7 +57,7 @@ export function roomDetails(plan: Plan, r: Room, level: string, marginRate = 0.2
  */
 export function projectEntries(levelsIn: Plan[], parts: ZipParts, extras: ZipExtras = {}): ZipEntry[] {
   const levels = levelsIn.length ? levelsIn : [];
-  const root = clean((levels[0]?.name ?? "Nightingale project").replace(/ · (Ground|First|Second|Third|Fourth) floor\b.*$/, "").replace(/ · /g, ", "));
+  const root = clean((levels[0]?.name ?? "Nightingale project").replace(/ · (Basement|(Ground|First|Second|Third|Fourth) floor)\b.*$/, "").replace(/ · /g, ", "));
   const m = extras.marginRate ?? 0.25;
   const out: ZipEntry[] = [];
   const ex = () => import("./exports");
@@ -67,7 +67,7 @@ export function projectEntries(levelsIn: Plan[], parts: ZipParts, extras: ZipExt
   if (!parts.boq) left.push("BOQ in Excel and PDF");
   if (!parts.shop) left.push("furniture shop drawings");
 
-  const floors = uniq(levels.map((_, i) => levelName(i)));
+  const floors = uniq(levels.map((p, i) => levelName(p.level ?? i)));
   levels.forEach((plan, i) => {
     const lv = floors[i], dir = `${root}/${pad(i + 1)} ${clean(lv)}`;
     out.push({ path: `${dir}/${lv} plan.pdf`, make: async () => blobBytes((await (await ex()).planPdf(plan, { marginRate: m })).output("blob")) });
