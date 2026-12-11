@@ -34,14 +34,13 @@ describe("Test 02: a house that fits, with one wish unmet", () => {
     expect(g2.report.checks.find((c) => c.label.startsWith("Elderly"))?.ok).toBe(true);
     expect((g2.report.advice ?? []).some((x) => /ground-floor/.test(x.label))).toBe(false);
   });
-  it("offers to move the mandir from under Master Bedroom 2, to a floor with nothing above it", () => {
-    const m = (g.report.advice ?? []).find((x) => /above the mandir/.test(x.label))!;
-    expect(m.detail).toMatch(/Master Bedroom 2 on the third floor.* sits? over it/);
-    for (const f of m.fixes) {
-      const g2 = gen(applyFix(r, f.fix));
-      expect(g2.report.ok, f.label).toBe(true);
-      expect(g2.report.warnings.some((w) => w.startsWith("Above the mandir")), f.label).toBe(false);
-    }
+  it("keeps bedrooms and toilets off the mandir itself, with the floors the family chose, and asks nothing", () => {
+    expect((g.report.advice ?? []).some((x) => /mandir/i.test(x.label))).toBe(false);
+    expect(g.report.warnings.some((w) => w.startsWith("Above the mandir"))).toBe(false);
+    expect(g.report.warnings.some((w) => w.startsWith("To keep bedrooms and toilets off the mandir"))).toBe(true);
+    expect(g.report.connections?.find((c) => c.b === "Toilet or bedroom above")?.ok).toBe(true);
+    const at = r.floorPlan!.findIndex((f) => f.spaces.includes("puja"));
+    expect(g.plans.findIndex((p) => p.rooms.some((x) => x.kind === "puja"))).toBe(at);
   });
   it("fits on smaller plots too: an open kitchen reached through the dining counts as reachable", () => {
     for (const [w, d] of [[30, 45], [35, 50], [25, 50]]) expect(gen(syncFloorPlan({ ...T02, plotW: ft(w), plotD: ft(d) })).report.ok, `${w}x${d}`).toBe(true);

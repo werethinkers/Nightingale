@@ -179,31 +179,8 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
       affects: ["Mandir floor", "Upper-floor plans", "Terrace use"], blocks: true,
       choices: [toTop, { id: "covered", label: "Keep it as a covered balcony garden on this floor" }, toGround, dropLink],
     });
-    // the plan itself: is the garden really next to the mandir?
-    const link = gen?.report.connections?.find((c) => c.a === "Mandir" && /garden|sit-out/i.test(c.b) && c.how === "direct");
-    if (r.mandirPrefs.nearGarden && green(at) && !coveredGreen && link && !link.ok) add({
-      id: "mandir-garden-plan", kind: "conflict", severity: "medium", title: "Garden not beside the mandir yet",
-      question: `The ${link.b.toLowerCase()} and the mandir are both on the ${floorN(at)}, but in the plan ${link.detail}. Should the architect place them together?`,
-      why: "The layout tries to put them side by side, but the rooms around them can leave them apart on this plot.",
-      affects: ["Floor layout"], blocks: false,
-      choices: [{ id: "architect", label: "Yes, the architect places them together" }, dropLink],
-    });
-    // the plan puts a bedroom or toilet over the mandir, against the rule the family set
-    const over = gen?.report.warnings.find((w) => w.startsWith("Above the mandir"));
-    if (over && r.floors > 1 && r.mandirAbove !== "custom") {
-      const fixes = gen?.report.advice?.find((a) => a.id === "mandir")?.fixes ?? [];
-      add({
-        id: "mandir-above-plan", kind: "conflict", severity: "high", title: "A room above the mandir",
-        question: `${over.replace(/^Above the mandir: /, "").replace(/\. The architect.*$/, "")} ${over.includes(", ") ? "sit" : "sits"} right above the mandir. ${r.mandirAbove !== "undecided" ? `You asked for ${lower(MANDIR_ABOVE[r.mandirAbove].label)} over it.` : r.mandirPrefs.nothingAbove ? "You asked for no toilet or bedroom over it." : "Vastu keeps toilets and bedrooms off the mandir."} How should I fix it?`,
-        why: "The rule for the mandir decides what can be planned on the floors above it.",
-        affects: ["Upper-floor plans", "Mandir floor"], blocks: true,
-        choices: [
-          ...fixes.slice(0, 2).map((f, i) => ({ id: `fix${i}`, label: f.label, apply: (x: Requirements) => applyFix(x, f.fix) })),
-          { id: "swap", label: "Keep the floors, the architect swaps rooms so nothing sits over it" },
-          { id: "allow", label: "A room above it is fine", apply: (x: Requirements) => ({ ...x, mandirAbove: "custom" as MandirAbove, mandirPrefs: { ...x.mandirPrefs, nothingAbove: false } }) },
-        ],
-      });
-    }
+    // the plan's own outcomes (a garden not beside the mandir, a room over it) are not asked: the family fixes the
+    // floors and the rule, and the design arranges the rooms to meet them
   }
 
   // ---- parking ----
@@ -568,10 +545,10 @@ export function reviewSections(r: Requirements, gen: Generated | null | undefine
       if (above && up) {
         const over = up.rooms.filter((x) => x.x < pj.x + pj.w - 50 && x.x + x.w > pj.x + 50 && x.y < pj.y + pj.h - 50 && x.y + x.h > pj.y + 50);
         const bad = over.filter((x) => x.kind === "bedroom" || x.kind === "toilet");
-        rows.push(["Above the mandir", over.length ? `${levelName(at + 1)}: ${over.map((x) => x.name).join(", ")}${bad.length && r.mandirAbove !== "custom" ? ". This goes against the rule, see the conflicts" : ""}` : `${levelName(at + 1)}: nothing built over it`]);
+        rows.push(["Above the mandir", over.length ? `${levelName(at + 1)}: ${over.map((x) => x.name).join(", ")}${bad.length && r.mandirAbove !== "custom" ? ". The architect rearranges this floor to keep them off the mandir" : ""}` : `${levelName(at + 1)}: nothing built over it`]);
       } else if (above) rows.push(["Above the mandir", `${levelName(at + 1)} keeps the area over the mandir ${r.mandirAbove === "no-rooms" ? "free of bedrooms and toilets" : r.mandirAbove === "undecided" ? "to be decided" : "clear"}`]);
       const link = gen?.report.connections?.find((c) => c.a === "Mandir" && /garden|sit-out/i.test(c.b));
-      if (r.mandirPrefs.nearGarden) rows.push(["Garden by the mandir", link ? `${link.b}, ${link.ok ? "beside it in the plan" : `not beside it yet (${link.detail})`}` : "Wanted, but there is no garden on the mandir's floor"]);
+      if (r.mandirPrefs.nearGarden) rows.push(["Garden by the mandir", link ? `${link.b}, ${link.ok ? "beside it in the plan" : "the architect places them together"}` : "Wanted, but there is no garden on the mandir's floor"]);
     }
     const sug = suggestSleeps(r);
     for (const m of r.members.filter((x) => x.kind === "elders" || x.kind === "grandparent")) rows.push([m.label, r.sleeps[m.id] ? where(r.sleeps[m.id]) : sug[m.id] ? `${where(sug[m.id])} (suggested)` : "No bedroom yet"]);

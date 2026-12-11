@@ -45,6 +45,8 @@ export const DESIGN_GOALS = {
     "Kitchen, dining and utility work as one; wet areas stack floor over floor; the mandir is calm and never under a toilet.",
     "Generous, well-proportioned rooms (long side no more than 1.6 times the short); no dark corridors or awkward leftover corners.",
     "Follow the client's Vastu level; where it conflicts with light or fit, say so in a conflict rather than break it silently.",
+    "The client's floor choices and rules are final (which floor holds what, and what may sit over the mandir): solve every clash by arranging rooms within those floors, never by asking the client or moving a space to another floor.",
+    "When mandir_clear_above is true, no bedroom or toilet sits over the mandir on the floor above: put a lounge, study, store, passage or open terrace there.",
   ],
   interior: [
     "Design rooms this family would love to live in, in the chosen interior style, consistent across the whole house.",

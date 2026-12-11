@@ -178,7 +178,7 @@ export type GenReport = {
   /** Every check on the plan. A soft check is the client's wish, not a fitting rule: missing it doesn't stop the house fitting. */
   checks: { label: string; ok: boolean; detail: string; soft?: boolean }[]; vastu: { label: string; ok: boolean }[];
   /** Wishes the plan doesn't meet yet, each with changes that were tried and do meet it. */
-  advice?: { id: "elders" | "mandir" | "smaller"; label: string; detail: string; fixes: Suggestion[] }[];
+  advice?: { id: "elders" | "smaller"; label: string; detail: string; fixes: Suggestion[] }[];
   /** How each floor fits: at the usual sizes, with some rooms smaller than usual, or not at all. */
   floorFit?: ("ok" | "tight" | "full")[];
   /** Rooms made smaller than usual to fit, with their sizes. */
@@ -1224,6 +1224,9 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   // world transform; one mirror choice for the whole building (so the floors stack), the better Vastu score wins
   const W = brief.facing === "e" || brief.facing === "w" ? brief.plotD : brief.plotW;
   const H = brief.facing === "e" || brief.facing === "w" ? brief.plotW : brief.plotD;
+  // the family's rule for the mandir: the design swaps rooms itself so no bedroom or toilet sits over it
+  const mandirMoves = brief.pujaClear && F > 1 && !flats ? clearAboveMandir(laid.map((l) => l.local)) : [];
+  if (mandirMoves.length) warnings.push(`To keep bedrooms and toilets off the mandir, the design ${mandirMoves.join(" and ")}.`);
   const world = (rs: LRect[], mirror: boolean): Room[] => rs.map((r) => ({ ...toWorld({ ...r, name: r.name.replace(/ \(more\)$/, "") }, brief.plotW, brief.plotD, brief.facing, mirror), id: uid("r"), wallColor: "warm-white", floor: "vitrified-tile" }));
   const variants = [false, true].map((mirror) => {
     const floorsRooms: Room[][] = laid.map((l) => world(l.local, mirror));
@@ -1324,7 +1327,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
       const above = plans[li + 1]?.rooms.filter((r) => (r.kind === "toilet" || r.kind === "bedroom") && r.x < pj.x + pj.w - 50 && r.x + r.w > pj.x + 50 && r.y < pj.y + pj.h - 50 && r.y + r.h > pj.y + 50) ?? [];
       bad.push(...above.map((r) => `${r.name} on the ${levelName(li + 1).toLowerCase()}`));
     }));
-    warnings.push(...(bad.length ? [`Above the mandir: ${bad.join(", ")}. The architect should swap rooms on that floor so nothing but a passage or open space sits over it.`] : []));
+    warnings.push(...(bad.length ? [`Above the mandir: ${bad.join(", ")}. The design could not swap them with a room of the same size, so the architect rearranges that floor so nothing but a passage or open space sits over it.`] : []));
     connections.push({ a: "Mandir", b: "Toilet or bedroom above", how: "apart", ok: !bad.length, detail: bad.length ? `${bad.join(", ")} ${bad.length > 1 ? "sit" : "sits"} above it` : "nothing above it" });
   }
   const ok = checks.every((c) => c.ok || c.soft);
@@ -1345,19 +1348,6 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
         detail: `There is no bedroom on the ground floor.${brief.lift ? " The lift reaches every floor, so they can also sleep upstairs." : ""}`,
         fixes: [...ok2, { label: brief.lift ? "Keep the elders upstairs; the lift reaches their floor" : "Keep the elders upstairs", fix: { kind: "elders-up" } }],
       });
-    }
-    // a bedroom or toilet over the mandir: offer the floors where nothing sleeps or bathes above it
-    const over = warnings.find((w) => w.startsWith("Above the mandir"));
-    if (over && input.custom) {
-      const from = input.custom.findIndex((f) => f.spaces.includes("puja"));
-      const clear = (g: { report: GenReport }) => !g.report.warnings.some((w) => w.startsWith("Above the mandir"));
-      const tries: Suggestion[] = input.custom.flatMap((_, li) => {
-        const up = input.custom![li + 1];
-        if (li === from || (up && (up.beds > 0 || up.baths > 0))) return [];
-        return [{ label: `Move the mandir to the ${levelName(li).toLowerCase()}${up ? `, under the ${levelName(li + 1).toLowerCase()} with no bedroom or bath` : ", with only the roof above it"}`, fix: { kind: "move-space", from, key: "puja", to: li } as Fix }];
-      });
-      const ok2 = from < 0 ? [] : tries.filter((t) => { const g = generateHome({ ...fixBrief(input, t.fix), quick: true }); return g.plans.length > 0 && g.report.ok && clear(g); }).slice(0, 2);
-      if (ok2.length) advice.push({ id: "mandir", label: "A bedroom or bath sits above the mandir", detail: `${over.replace(/^Above the mandir: /, "").replace(/\. The architect.*$/, "")} ${over.includes(", ") ? "sit" : "sits"} over it. You can also keep it where it is, and the architect swaps rooms on the floor above.`, fixes: ok2 });
     }
   }
   // rooms that went under their usual size to fit
@@ -1657,6 +1647,58 @@ function addDoorsAndWindows(plan: Plan, brief: HomeBrief) {
       if (isWet(r) || r.kind === "puja") break;
     }
   }
+}
+
+/**
+ * Keep bedrooms and toilets off the mandir by swapping rooms of about the same size, floors kept as the family
+ * chose them. First the mandir trades places with a room on its own floor whose spot upstairs is clear; else the
+ * bedroom or toilet above trades places with a room on that floor that nobody sleeps or bathes in. A bath or
+ * dressing that belongs to a bedroom stays beside it. Works on the local layouts, so the floors still stack.
+ * Returns what moved, in words.
+ */
+export function clearAboveMandir(floors: LRect[][]): string[] {
+  const moved: string[] = [];
+  const hit = (a: LRect, b: LRect) => a.x < b.x + b.w - 50 && a.x + a.w > b.x + 50 && a.y < b.y + b.h - 50 && a.y + a.h > b.y + 50;
+  const sleeps = (r: LRect) => r.kind === "toilet" || r.kind === "bedroom";
+  const fixed = (r: LRect) => ["stair", "passage", "porch", "garden", "sitout", "balcony", "kitchen"].includes(r.kind) || /lift|parking|setback/i.test(r.name);
+  const area = (r: LRect) => r.w * r.h;
+  const near = (a: LRect, b: LRect) => { const k = area(a) / area(b); return k >= 0.45 && k <= 2.4; };
+  const tag = (r: LRect) => r.name.replace(" Bedroom", "").replace("'s", "");
+  const touch = (a: LRect, b: LRect) => {
+    const side = (a.x + a.w === b.x || b.x + b.w === a.x) && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 300;
+    const top = (a.y + a.h === b.y || b.y + b.h === a.y) && Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 300;
+    return side || top;
+  };
+  // a bedroom with its own bath, dressing, balcony or study, or one of those, moves with the set, so it is left alone
+  const tied = (r: LRect, fl: LRect[]) => /\(([^)]+)\)/.test(r.name)
+    || (r.kind === "bedroom" && fl.some((x) => x.name.includes(`(${tag(r)})`) || (/\(/.test(x.name) && touch(x, r))));
+  const swap = (a: LRect, b: LRect) => { const n = a.name, k = a.kind; a.name = b.name; a.kind = b.kind; b.name = n; b.kind = k; };
+  const lower = (s: string) => s.replace(/ \(more\)$/, "").toLowerCase();
+  floors.forEach((fl, li) => {
+    const up = floors[li + 1];
+    if (!up) return;
+    for (const p of fl.filter((r) => r.kind === "puja")) {
+      const over = () => up.filter((u) => sleeps(u) && hit(u, p));
+      if (!over().length) continue;
+      // 1. the room above trades places with one upstairs that nobody sleeps or bathes in, so the mandir keeps its spot
+      const done: [LRect, LRect][] = [];
+      for (const u of over()) {
+        if (tied(u, up)) continue;
+        const v = up.filter((x) => x !== u && !fixed(x) && ["study", "store", "office", "other", "living", "dining"].includes(x.kind) && !tied(x, up) && !hit(x, p) && near(x, u) && Math.min(x.w, x.h) >= Math.min(u.w, u.h, 2400) * 0.8)
+          .sort((a, b) => Math.abs(area(a) - area(u)) - Math.abs(area(b) - area(u)))[0];
+        if (v) { swap(u, v); done.push([u, v]); }
+      }
+      if (!over().length) { moved.push(...done.map(([u, v]) => `swapped the ${lower(v.name)} with the ${lower(u.name)} on the floor above`)); continue; }
+      done.reverse().forEach(([u, v]) => swap(u, v));
+      // 2. else the mandir moves to a spot on its floor with nothing to sleep or bathe in above it
+      const q = fl.filter((x) => x !== p && !fixed(x) && ["study", "store", "office", "other"].includes(x.kind) && !tied(x, fl) && near(x, p) && Math.min(x.w, x.h) >= 1200
+        && !up.some((u) => sleeps(u) && hit(u, x))).sort((a, b) => Math.abs(area(a) - area(p)) - Math.abs(area(b) - area(p)))[0];
+      if (q) { moved.push(`swapped the mandir with the ${lower(q.name)}`); swap(p, q); continue; }
+      // 3. else as much of the floor above as can move
+      done.reverse().forEach(([u, v]) => { swap(u, v); moved.push(`swapped the ${lower(v.name)} with the ${lower(u.name)} on the floor above`); });
+    }
+  });
+  return moved;
 }
 
 /**
