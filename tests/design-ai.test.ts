@@ -52,10 +52,12 @@ describe("contract matches the app", () => {
     expect([...LIGHT_KINDS]).toEqual(["ceiling", "downlight", "pendant", "floor-lamp", "table-lamp", "wall-light"]);
     for (const p of PRODUCT_KINDS) expect(typeof productsFor(p as never)).toBe("object");
   });
-  it("defaults to the cheapest Flash-Lite model with thinking off or minimal", () => {
+  it("defaults to the newest Flash-Lite model, which new keys can call, with light thinking; older ones follow as fallbacks", () => {
     const d = MODELS.find((m) => m.id === DEFAULT_MODEL)!;
-    expect(d.id).toMatch(/flash-lite/);
-    expect(Math.min(...MODELS.map((m) => m.input))).toBe(d.input);
+    expect(d.id).toBe("gemini-3.5-flash-lite");
+    expect(MODELS[0].id).toBe(DEFAULT_MODEL);
+    expect(MODELS.every((m) => /flash-lite/.test(m.id))).toBe(true);
+    expect(["minimal", "low"]).toContain(d.thinking.level);
     expect(MODELS.every((m) => !/pro/.test(m.id))).toBe(true);
     expect(SYSTEM_INSTRUCTION).toMatch(/Nightingale/);
     expect(Object.keys(SCHEMAS).sort()).toEqual(["elevation", "interior", "planning", "repair"]);
@@ -87,8 +89,8 @@ describe("cost", () => {
     expect(c.usd).toBeCloseTo(usd, 9);
     expect(c.inr).toBeCloseTo(usd * 88, 9);
   });
-  it("a typical room call stays far under ₹0.50", () => {
-    expect(costOf({ promptTokenCount: 4000, candidatesTokenCount: 2500 }, DEFAULT_MODEL, 88).inr).toBeLessThan(0.5);
+  it("a typical room call stays under ₹1", () => {
+    expect(costOf({ promptTokenCount: 4000, candidatesTokenCount: 2500 }, DEFAULT_MODEL, 88).inr).toBeLessThan(1);
   });
 });
 

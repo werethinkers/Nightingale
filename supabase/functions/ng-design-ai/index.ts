@@ -88,41 +88,60 @@ Deno.serve(async (req) => {
     if (!countErr && (count ?? 0) >= cap) return json({ error: "Today's design assistant limit is used up. It resets at midnight UTC." }, 429);
 
     const prompt = `Task: ${task}. schema_version ${SCHEMA_VERSION}. project_id ${String(body.project_id ?? "draft").slice(0, 80)}.\nInput (compact JSON; "legend" explains the short keys):\n${input}`;
-    const gen = (thinking: boolean) => ({
+    // Gemini 3 models are tuned for their default temperature; a low one can make them loop
+    const gen = (m: ModelSpec, thinking: boolean, schema: boolean) => ({
       systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       generationConfig: {
-        responseMimeType: "application/json", responseSchema: SCHEMAS[task], temperature: 0.4,
-        maxOutputTokens: Math.min(Number(body.max_output ?? model.maxOutput), model.maxOutput),
-        ...(thinking && thinkingFor(model) ? { thinkingConfig: thinkingFor(model) } : {}),
+        responseMimeType: "application/json", ...(schema ? { responseSchema: SCHEMAS[task] } : {}),
+        ...(m.thinking.level ? {} : { temperature: 0.4 }),
+        maxOutputTokens: Math.min(Number(body.max_output ?? m.maxOutput), m.maxOutput),
+        ...(thinking && thinkingFor(m) ? { thinkingConfig: thinkingFor(m) } : {}),
       },
     });
 
+    // Try the model asked for, then the others newest first. For each key: with the thinking setting and the schema,
+    // then without thinking (some models refuse the setting), then without the schema (a schema Google finds too
+    // complex is refused with 400; the app checks every answer against the contract anyway).
+    const chain = [model, ...MODELS.filter((m) => m.id !== model.id)];
+    const VARIANTS = [{ thinking: true, schema: true }, { thinking: false, schema: true }, { thinking: false, schema: false }];
     const t0 = Date.now();
     let attempts = 0, lastErr = "";
-    for (const k of keys.slice(0, 4)) {
-      for (const thinking of [true, false]) {
-        attempts++;
-        const r = await fetch(`${API}/models/${model.id}:generateContent`, { method: "POST", headers: { "x-goog-api-key": k.value, "Content-Type": "application/json" }, body: JSON.stringify(gen(thinking)) });
-        if (r.status === 400 && thinking) { lastErr = `400 ${(await r.text()).slice(0, 200)}`; continue; } // some models refuse the thinking setting
-        if (!r.ok) {
-          lastErr = `${r.status} ${(await r.text()).slice(0, 200)}`;
-          if ([401, 403, 429].includes(r.status) || r.status >= 500) await mark(url, service, k, false);
-          break; // next key
+    const tried: string[] = [];
+    models: for (const m of chain) {
+      for (const k of keys.slice(0, 4)) {
+        for (const v of VARIANTS) {
+          if (Date.now() - t0 > 100_000) break models; // stay inside the function's time limit
+          attempts++;
+          let r: Response;
+          try {
+            r = await fetch(`${API}/models/${m.id}:generateContent`, { method: "POST", headers: { "x-goog-api-key": k.value, "Content-Type": "application/json" }, body: JSON.stringify(gen(m, v.thinking, v.schema)) });
+          } catch (e) { lastErr = `${m.id} network ${String(e).slice(0, 200)}`; console.error("ng-design-ai", task, lastErr); break; }
+          if (!r.ok) {
+            const text = (await r.text()).slice(0, 400);
+            lastErr = `${r.status} ${m.id}: ${text}`;
+            console.error("ng-design-ai", task, `thinking=${v.thinking} schema=${v.schema}`, lastErr);
+            if (r.status === 404) { tried.push(`${m.id} not available`); continue models; } // the model is gone for this key: next model
+            if (r.status === 400 && /API[_ ]?key/i.test(text)) break; // a bad key: next key (left active: other apps share the table)
+            if (r.status === 400) continue; // the request shape: try the next variant
+            if ([401, 403, 429].includes(r.status) || r.status >= 500) await mark(url, service, k, false);
+            break; // next key
+          }
+          await mark(url, service, k, true);
+          const d = await r.json();
+          const text: string = (d.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string; thought?: boolean }) => (p.thought ? "" : p.text ?? "")).join("");
+          let parsed: unknown = null, parseError: string | undefined;
+          try { parsed = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")); } catch (e) { parseError = String(e).slice(0, 200); }
+          if (parseError && v.schema === false && !text) parseError = `no answer (${d.candidates?.[0]?.finishReason ?? d.promptFeedback?.blockReason ?? "empty"})`;
+          const usage = d.usageMetadata ?? {};
+          const latency = Date.now() - t0;
+          await db.schema(env).from("ng_ai_calls").insert({
+            user_id: user.id, project_id: String(body.project_id ?? "").slice(0, 80) || null, task, model: m.id,
+            input_tokens: usage.promptTokenCount ?? 0, output_tokens: usage.candidatesTokenCount ?? 0, thinking_tokens: usage.thoughtsTokenCount ?? 0,
+            cached_tokens: usage.cachedContentTokenCount ?? 0, attempts, latency_ms: latency, ok: !parseError, finish_reason: d.candidates?.[0]?.finishReason ?? null,
+          }).then(() => undefined, () => undefined);
+          return json({ ok: !parseError, json: parsed, raw: parseError ? text.slice(0, 2000) : undefined, parse_error: parseError, usage, model: m.id, model_version: d.modelVersion ?? null, finish_reason: d.candidates?.[0]?.finishReason ?? null, latency_ms: latency, attempts, ...(tried.length ? { fallback: tried } : {}), ...(v.schema ? {} : { schema: false }) });
         }
-        await mark(url, service, k, true);
-        const d = await r.json();
-        const text: string = (d.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string; thought?: boolean }) => (p.thought ? "" : p.text ?? "")).join("");
-        let parsed: unknown = null, parseError: string | undefined;
-        try { parsed = JSON.parse(text); } catch (e) { parseError = String(e).slice(0, 200); }
-        const usage = d.usageMetadata ?? {};
-        const latency = Date.now() - t0;
-        await db.schema(env).from("ng_ai_calls").insert({
-          user_id: user.id, project_id: String(body.project_id ?? "").slice(0, 80) || null, task, model: model.id,
-          input_tokens: usage.promptTokenCount ?? 0, output_tokens: usage.candidatesTokenCount ?? 0, thinking_tokens: usage.thoughtsTokenCount ?? 0,
-          cached_tokens: usage.cachedContentTokenCount ?? 0, attempts, latency_ms: latency, ok: !parseError, finish_reason: d.candidates?.[0]?.finishReason ?? null,
-        }).then(() => undefined, () => undefined);
-        return json({ ok: !parseError, json: parsed, raw: parseError ? text.slice(0, 2000) : undefined, parse_error: parseError, usage, model: model.id, model_version: d.modelVersion ?? null, finish_reason: d.candidates?.[0]?.finishReason ?? null, latency_ms: latency, attempts });
       }
     }
     return json({ error: "The design assistant could not answer just now.", detail: lastErr.replace(/key=[^&\s]+/g, "key=…") }, 502);

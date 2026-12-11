@@ -55,12 +55,14 @@ export type ModelSpec = {
   thinking: { budget?: number; level?: "minimal" | "low" };
   maxOutput: number;
 };
+/** Newest first: when a model can't answer, the function falls back down this list. Gemini 2.5 Flash-Lite only
+ *  serves keys that used it before, so a new key gets 404 from it; Google points new projects to 3.5 Flash-Lite. */
 export const MODELS: ModelSpec[] = [
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", input: 0.30, output: 2.50, cached: 0.03, thinking: { level: "low" }, maxOutput: 16000 },
+  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", input: 0.25, output: 1.50, cached: 0.025, thinking: { level: "low" }, maxOutput: 16000 },
   { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite", input: 0.10, output: 0.40, cached: 0.01, thinking: { budget: 0 }, maxOutput: 12000 },
-  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", input: 0.25, output: 1.50, cached: 0.025, thinking: { level: "minimal" }, maxOutput: 12000 },
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", input: 0.30, output: 2.50, cached: 0.03, thinking: { level: "minimal" }, maxOutput: 12000 },
 ];
-export const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 export const PRICES_CHECKED = "2026-12-11";
 export const PRICES_SOURCE = "https://ai.google.dev/gemini-api/docs/pricing";
 
