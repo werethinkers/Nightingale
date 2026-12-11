@@ -19,3 +19,4 @@ create table if not exists nightingale_dev.ng_ai_calls (
 );
 create index if not exists ng_ai_calls_user_day on nightingale_dev.ng_ai_calls (user_id, created_at);
 alter table nightingale_dev.ng_ai_calls enable row level security;
+grant select, insert on nightingale_dev.ng_ai_calls to service_role;
