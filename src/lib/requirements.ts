@@ -163,9 +163,12 @@ export function connectionSpaces(r: Requirements): string[] {
   const keys = [...new Set(specs.flatMap((f) => f.spaces))];
   const order = Object.keys(SPACE_CONN_NAME) as SpaceKey[];
   const beds = bedroomsByFloor(b).flatMap((f) => f.rooms.map((x) => x.name));
+  // a garden the design adds beside a room (or one of the family's own) counts as the garden
+  const ownGarden = !keys.includes("garden") && specs.some((f) => (f.own ?? []).some((n) => /^Garden/.test(n)));
   return [
     "Entrance",
     ...order.filter((k) => keys.includes(k)).map((k) => SPACE_CONN_NAME[k]!),
+    ...(ownGarden ? ["Garden"] : []),
     ...new Set(beds),
     ...(r.floors > 1 ? ["Staircase"] : []), ...(r.floors > 1 && r.lift ? ["Lift"] : []),
   ];
@@ -179,6 +182,7 @@ export function connectionFloors(r: Requirements): Record<string, number[]> {
   const all = specs.map((_, i) => i);
   if (r.floors > 1) { out.Staircase = all; if (r.lift) out.Lift = all; }
   specs.forEach((f, li) => f.spaces.forEach((k) => { const n = SPACE_CONN_NAME[k]; if (n) out[n] = [...new Set([...(out[n] ?? []), li])]; }));
+  specs.forEach((f, li) => { if ((f.own ?? []).some((n) => /^Garden/.test(n))) out.Garden = [...new Set([...(out.Garden ?? []), li])]; });
   bedroomsByFloor(b).forEach((f, li) => f.rooms.forEach((x) => { out[x.name] = [...new Set([...(out[x.name] ?? []), li])]; }));
   return out;
 }
@@ -325,13 +329,47 @@ export const customFloors = (r: Requirements) => !!r.floorPlan && r.floorPlan.le
 
 export function toBrief(r: Requirements): HomeBrief {
   const b = baseBrief(r);
-  // a mandir that should sit by a garden: ask the layout to put them side by side, when both are on one floor
-  if (r.mandir && r.mandirPrefs.nearGarden) {
+  // the family's links to a garden (and the mandir that should sit by one): the floors are theirs, so when the room
+  // they want beside a garden is on a floor that has none, the design adds one there (a garden on the ground floor,
+  // a planted garden balcony above) instead of asking them to move the room. A space on more than one floor is left
+  // to the layout
+  const GREEN = ["Garden", "Terrace garden", "Sit-out"];
+  const wants: Connection[] = r.connections.map((c) => ({ ...c }));
+  if (r.mandir && r.mandirPrefs.nearGarden && !wants.some((c) => [c.a, c.b].includes("Mandir") && [c.a, c.b].some((n) => GREEN.includes(n))))
+    wants.push({ a: "Mandir", b: "Garden", how: "direct" });
+  const keyOf = (n: string) => (Object.keys(SPACE_CONN_NAME) as SpaceKey[]).find((k) => SPACE_CONN_NAME[k] === n);
+  if (wants.some((c) => c.how !== "apart" && (GREEN.includes(c.a) || GREEN.includes(c.b)))) {
     const specs = floorSpecs(b);
-    const at = specs.findIndex((f) => f.spaces.includes("puja"));
-    const f = specs[at];
-    const green = !f ? null : at === 0 ? (f.spaces.includes("garden") ? "Garden" : f.spaces.includes("sitout") ? "Sit-out" : null) : f.spaces.includes("terrace") ? "Terrace garden" : f.spaces.includes("garden") ? "Garden" : null;
-    if (green && !r.connections.some((c) => [c.a, c.b].includes("Mandir") && [c.a, c.b].includes(green))) b.connections = [...r.connections, { a: "Mandir", b: green, how: "direct" }];
+    const custom = b.custom ? b.custom.map((f) => ({ ...f, spaces: [...f.spaces] })) : undefined;
+    const has = (li: number, k: SpaceKey) => (custom ? custom[li]?.spaces : specs[li]?.spaces)?.includes(k) || (li === 0 && !custom && k === "garden" && b.garden);
+    const ownGarden = (li: number) => (custom?.[li]?.own ?? []).find((n) => /^Garden/.test(n));
+    // the green space on a floor, by its name in the links, or null when the floor has none
+    const greenOn = (li: number): string | null => li === 0 ? (has(0, "garden") ? "Garden" : has(0, "sitout") ? "Sit-out" : null)
+      : has(li, "terrace") ? "Terrace garden" : has(li, "garden") || ownGarden(li) ? "Garden" : null;
+    let changed = false;
+    for (const c of wants) {
+      if (c.how === "apart") continue;
+      const g = GREEN.includes(c.b) ? "b" : GREEN.includes(c.a) ? "a" : null;
+      if (!g) continue;
+      const other = g === "b" ? c.a : c.b, k = keyOf(other);
+      if (!k || GREEN.includes(other)) continue;
+      const floors = specs.map((f, li) => (f.spaces.includes(k) ? li : -1)).filter((li) => li >= 0);
+      if (floors.length !== 1) continue;
+      const li = floors[0];
+      let here = greenOn(li);
+      if (!here) {
+        if (li === 0) { if (custom) custom[0].spaces.push("garden"); else b.garden = true; here = "Garden"; }
+        else if (custom) { custom[li].own = [...(custom[li].own ?? []), `Garden by the ${other.toLowerCase()}`]; here = "Garden"; }
+        else continue;
+        changed = true;
+      }
+      if (c[g] !== here) { c[g] = here; changed = true; }
+    }
+    if (custom) b.custom = custom;
+    if (changed || wants.length !== r.connections.length) {
+      const seen = new Set<string>();
+      b.connections = wants.filter((c) => { const id = `${c.a}|${c.b}|${c.how}`; if (seen.has(id)) return false; seen.add(id); return true; });
+    }
   }
   return b;
 }
@@ -546,7 +584,9 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
   const provisional = r.setbackMm.front == null || r.setbackMm.side == null || r.setbackMm.rear == null || !r.setbackMm.verified;
   const fpSqft = sqftOf(fw, fd);
   const perFlat = flats ? " per flat" : "";
-  const mandirWhere = list([r.mandirPrefs.lowFloor && "on the ground or first floor", r.mandirPrefs.nothingAbove && "no toilet or bedroom above it", r.mandirPrefs.nearGarden && "next to a garden or sit-out"]);
+  // the floor the family put the mandir on is what the sheet states, not the preference they ticked earlier
+  const mandirAt = customFloors(r) && r.floors > 1 ? r.floorPlan!.findIndex((f) => f.spaces.includes("puja")) : -1;
+  const mandirWhere = list([mandirAt >= 0 ? `on the ${levelName(mandirAt).toLowerCase()}` : r.mandirPrefs.lowFloor && "on the ground or first floor", r.mandirPrefs.nothingAbove && "no toilet or bedroom above it", r.mandirPrefs.nearGarden && "next to a garden or sit-out"]);
   const ok = g && g.plans.length && g.report.ok ? g : null;
 
   const needsMeaning: DocRows = [

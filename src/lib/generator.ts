@@ -3,7 +3,7 @@
 // Every size is checked against NBC 2016 minimums; Vastu and accessibility are scored and reported.
 import {
   type Plan, type Opening, type Room, type RoomKind, type Side, type Furniture, uid, clamp, addOpening, placeFurniture, isOutdoor, isWet,
-  neighbours, MIN_ROOM, findGaps, findOverlaps, roomAreaSqm, formatLen,
+  neighbours, MIN_ROOM, findGaps, findOverlaps, roomAreaSqm, formatLen, openingGeom,
 } from "./plan";
 import { applyStyle, type StyleId } from "./styles";
 import type { FurnitureKind } from "./furniture";
@@ -500,6 +500,8 @@ function coreRects(x: number, y: number, w: number, lift: boolean, mode: "stacke
 /** A space the client named themselves: sized and drawn by what it sounds like, else a 9 m² room. */
 function ownCell(name: string): Cell {
   const n = name.trim() || "Own space";
+  // a small planted garden balcony beside one room (the mandir), added by the design to meet the family's link
+  if (/^Garden by the /i.test(n)) return { name: n, kind: "balcony", area: 3.5, minW: 1500, minD: 1500 };
   if (/garden|lawn|terrace|green|plants?\b/i.test(n)) return { name: n, kind: "balcony", area: 10, minW: 2400, minD: 2400 };
   if (/balcony|deck|sit.?out|verandah|veranda|porch/i.test(n)) return { name: n, kind: "balcony", area: 4, minW: 1200, minD: 1500 };
   if (/store|storage|pantry|closet|shoe/i.test(n)) return { name: n, kind: "store", area: 2.5, minW: 1200, minD: 1200 };
@@ -814,7 +816,8 @@ const SOFT = /^(Utility|Store|Study|Drawing room|Home gym|(Stilt|Basement) parki
 /** Which cell to give up first when a stack overflows: the last optional one, else the last one. */
 function dropIndex(cells: Cell[]) {
   // optional rooms first, then the nice-to-haves (puja, sit-out, lounge, dining), and only then bedrooms, toilets and the kitchen
-  const rank = (c: Cell) => (SOFT.test(c.name) ? 0 : ["puja", "sitout", "garden", "balcony", "other"].includes(c.kind) || /lounge/i.test(c.name) ? 1 : c.kind === "dining" ? 2 : 3);
+  // a garden the design added beside a room (for the family's link) goes before anything they asked for
+  const rank = (c: Cell) => (/^Garden by the /.test(c.name) ? -1 : SOFT.test(c.name) ? 0 : ["puja", "sitout", "garden", "balcony", "other"].includes(c.kind) || /lounge/i.test(c.name) ? 1 : c.kind === "dining" ? 2 : 3);
   let best = cells.length - 1;
   for (let i = cells.length - 1; i >= 0; i--) if (rank(cells[i]) < rank(cells[best])) best = i;
   return best;
@@ -1121,6 +1124,21 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
 }
 
 export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenReport } {
+  // a garden the design added beside a room for the family's link is kept only when it costs nothing they asked for:
+  // the house is drawn with it and without it, and the one that meets more of their wishes wins
+  const ADDED = /^Garden by the /;
+  const g = generateHomeOnce(input);
+  if (!input.custom?.some((f) => (f.own ?? []).some((n) => ADDED.test(n)))) return g;
+  const h = generateHomeOnce({ ...input, custom: input.custom.map((f) => ({ ...f, own: (f.own ?? []).filter((n) => !ADDED.test(n)) })) });
+  const green = (c: { a: string; b: string }) => c.a === "Garden" || c.b === "Garden";
+  const worth = (x: typeof g) => (x.report.ok ? 1000 : 0) - 10 * (x.report.connections ?? []).filter((c) => !c.ok && !green(c)).length
+    + 5 * (x.report.connections ?? []).filter((c) => c.ok && green(c)).length - x.report.warnings.filter((w) => /left out|dropped|couldn't fit|could not fit/i.test(w)).length;
+  if (worth(g) >= worth(h)) return g;
+  const at = input.custom.findIndex((f) => (f.own ?? []).some((n) => ADDED.test(n)));
+  h.report.warnings.push(`A garden beside the mandir on the ${levelName(at).toLowerCase()} would have cost rooms or links you asked for, so the design leaves it to the architect.`);
+  return h;
+}
+function generateHomeOnce(input: HomeBrief): { plans: Plan[]; report: GenReport } {
   const brief: HomeBrief = withParking({ ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount });
   const errors: string[] = [], warnings: string[] = [];
   const F = brief.floors, flats = brief.floorUse === "flats" && F > 1;
@@ -1227,6 +1245,9 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   // the family's rule for the mandir: the design swaps rooms itself so no bedroom or toilet sits over it
   const mandirMoves = brief.pujaClear && F > 1 && !flats ? clearAboveMandir(laid.map((l) => l.local)) : [];
   if (mandirMoves.length) warnings.push(`To keep bedrooms and toilets off the mandir, the design ${mandirMoves.join(" and ")}.`);
+  // the rooms the family linked: the design trades rooms of about the same size until the links meet
+  const linkMoves = brief.connections?.length ? meetConnections(laid.map((l) => l.local), brief.connections, !!brief.pujaClear && F > 1 && !flats) : [];
+  if (linkMoves.length) warnings.push(`To put the rooms you linked together, the design ${linkMoves.join(", ")}.`);
   const world = (rs: LRect[], mirror: boolean): Room[] => rs.map((r) => ({ ...toWorld({ ...r, name: r.name.replace(/ \(more\)$/, "") }, brief.plotW, brief.plotD, brief.facing, mirror), id: uid("r"), wallColor: "warm-white", floor: "vitrified-tile" }));
   const variants = [false, true].map((mirror) => {
     const floorsRooms: Room[][] = laid.map((l) => world(l.local, mirror));
@@ -1235,6 +1256,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   const pick = brief.vastu ? [...variants].sort((a, b) => b.v.score - a.v.score)[0] : variants[0];
   const bhk = `${brief.bedrooms}BHK`;
   const plot = `${formatLen(brief.plotW)} × ${formatLen(brief.plotD)} ${({ n: "North", s: "South", e: "East", w: "West" })[brief.facing]}-facing`;
+  const arches: string[] = [];
   const makePlan = (rooms: Room[], li: number): Plan => {
     const plan: Plan = {
       version: 2, level: li,
@@ -1247,6 +1269,8 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
     for (const r of plan.rooms) r.name = dedupeName(plan.rooms, r);
     addDoorsAndWindows(plan, brief);
     if (li === 0) markEntrance(plan);
+    // rooms the family linked that ended up across the passage from each other open onto it, before the furniture goes in
+    for (const a of openAcross(plan, brief.connections ?? [], li === 0)) arches.push(F > 1 && li >= 0 ? `${a} on the ${levelName(li).toLowerCase()}` : a);
     furnish(plan, brief);
     for (const r of plan.rooms) if (!isOutdoor(r) && r.name !== "Lift") plan.lights.push({ id: uid("l"), roomId: r.id, x: r.x + r.w / 2, y: r.y + r.h / 2, kind: r.kind === "living" || r.kind === "dining" ? "pendant" : "ceiling", lumens: r.kind === "kitchen" || r.kind === "study" ? 2800 : r.kind === "toilet" ? 900 : 1800, beam: 120, cct: r.kind === "kitchen" || r.kind === "study" ? 4000 : 3000, mountH: plan.wallHeight });
     return applyStyle(plan, brief.style);
@@ -1320,6 +1344,8 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   }
   if (brief.wheelchair) plans[0].notes?.push("Wheelchair access: 1000 mm doors to rooms, 900 mm to toilets, a ramp at 1:12 beside the entrance steps.");
   // ---- the client's own rules, checked on the finished plan ----
+  // rooms the family linked that ended up facing each other across the passage: open them to it with archways
+  if (arches.length) warnings.push(`To join the rooms you linked, the design opens ${arches.join(" and ")} onto the passage between them with wide archways.`);
   const connections = (brief.connections ?? []).map((c) => ({ ...c, ...connectionCheck(plans, c) }));
   if (brief.pujaClear && F > 1) {
     const bad: string[] = [];
@@ -1475,13 +1501,70 @@ function orderByLinks(cells: Cell[], links: Links, fixed: number): Cell[] {
   }
   return best;
 }
+/** Where two rooms face each other across one passage: the passage, each room's side onto it and the span they share along it. */
+function across(plan: Plan, a: Room, b: Room): { sa: Side; sb: Side; lo: number; hi: number } | null {
+  const opp: Record<Side, Side> = { n: "s", s: "n", e: "w", w: "e" };
+  for (const na of neighbours(plan, a.id)) {
+    if (na.room.kind !== "passage") continue;
+    const p = na.room, horiz = na.side === "n" || na.side === "s";
+    if ((horiz ? p.h : p.w) > 1800) continue;
+    const nb = neighbours(plan, b.id).find((x) => x.room.id === p.id && x.side === opp[na.side]);
+    if (!nb) continue;
+    const lo = horiz ? Math.max(a.x, b.x, p.x) : Math.max(a.y, b.y, p.y), hi = horiz ? Math.min(a.x + a.w, b.x + b.w, p.x + p.w) : Math.min(a.y + a.h, b.y + b.h, p.y + p.h);
+    if (hi - lo >= 900) return { sa: na.side, sb: nb.side, lo, hi };
+  }
+  return null;
+}
+/** Whether two rooms have archways onto the same passage that line up with each other. */
+function openTo(plan: Plan, a: Room, b: Room): boolean {
+  const x = across(plan, a, b);
+  if (!x) return false;
+  const span = (r: Room, s: Side) => plan.openings.filter((o) => o.kind === "opening" && o.roomId === r.id && o.side === s)
+    .map((o) => { const st = (s === "n" || s === "s" ? r.x : r.y) + o.offset; return [Math.max(st, x.lo), Math.min(st + o.width, x.hi)]; })
+    .some(([l, h]) => h - l >= 800);
+  return span(a, x.sa) && span(b, x.sb);
+}
+/**
+ * The family's "directly connected" rooms that the layout put across the passage from each other, on one floor:
+ * each gets a wide archway onto the passage, lined up, so you walk straight from one into the other. Doors on
+ * that stretch of wall give way to the archway. Runs before the furniture goes in, so the furniture keeps it clear.
+ */
+export function openAcross(plan: Plan, conns: { a: string; b: string; how: "direct" | "near" | "apart" }[], ground: boolean): string[] {
+  const done: string[] = [];
+  for (const c of conns) {
+    if (c.how !== "direct" || (!ground && (c.a === "Entrance" || c.b === "Entrance")) || connectionCheck([plan], c).ok) continue;
+    const A = roomsCalled([plan], c.a), B = roomsCalled([plan], c.b);
+    let made = false;
+    for (const x of A) for (const y of B) {
+      const ax = made ? null : across(plan, x.r, y.r);
+      if (!ax) continue;
+      const horiz = ax.sa === "n" || ax.sa === "s", w = Math.min(ax.hi - ax.lo, 1800), st = Math.round((ax.lo + ax.hi - w) / 2);
+      const mk = (r: Room, s: Side): Opening => ({ id: uid("o"), roomId: r.id, side: s, offset: st - (horiz ? r.x : r.y), width: w, kind: "opening", height: 2100, sill: 0, hinge: "start" });
+      const oa = mk(x.r, ax.sa), ob = mk(y.r, ax.sb);
+      // doors on the same stretch of wall give way to the archway (it lets you in just as well)
+      const hit = (o: Opening, n: Opening) => {
+        if (o.kind === "window") return false;
+        const g = openingGeom(plan, o), h = openingGeom(plan, n);
+        if (!g || !h || g.horiz !== h.horiz) return false;
+        return g.horiz ? Math.abs(g.y1 - h.y1) < 1 && g.x1 < h.x2 && g.x2 > h.x1 : Math.abs(g.x1 - h.x1) < 1 && g.y1 < h.y2 && g.y2 > h.y1;
+      };
+      plan.openings.push(oa, ob);
+      plan.openings = plan.openings.filter((o) => o === oa || o === ob || (!hit(o, oa) && !hit(o, ob)));
+      done.push(`the ${x.r.name.toLowerCase()} and the ${y.r.name.toLowerCase()}`);
+      made = true;
+    }
+  }
+  return done;
+}
+
 function connectionCheck(plans: Plan[], c: { a: string; b: string; how: "direct" | "near" | "apart" }): { ok: boolean; detail: string } {
   const A = roomsCalled(plans, c.a), B = roomsCalled(plans, c.b);
   if (!A.length || !B.length) return { ok: false, detail: `there's no ${(!A.length ? c.a : c.b).toLowerCase()} in the plan` };
   const touch = A.some((x) => B.some((y) => x.li === y.li && neighbours(plans[x.li], x.r.id).some((nb) => nb.room.id === y.r.id && nb.shared >= 900)));
   const sameFloor = A.some((x) => B.some((y) => x.li === y.li));
   const gap = Math.min(...A.flatMap((x) => B.filter((y) => y.li === x.li).map((y) => Math.max(0, Math.max(x.r.x, y.r.x) - Math.min(x.r.x + x.r.w, y.r.x + y.r.w), Math.max(x.r.y, y.r.y) - Math.min(x.r.y + x.r.h, y.r.y + y.r.h)))));
-  if (c.how === "direct") return touch ? { ok: true, detail: "they share a wall" } : { ok: false, detail: sameFloor ? "they don't share a wall" : "they're on different floors" };
+  const open = A.some((x) => B.some((y) => x.li === y.li && openTo(plans[x.li], x.r, y.r)));
+  if (c.how === "direct") return touch ? { ok: true, detail: "they share a wall" } : open ? { ok: true, detail: "open to each other across the passage" } : { ok: false, detail: sameFloor ? "they don't share a wall" : "they're on different floors" };
   if (c.how === "near") return touch || (sameFloor && gap <= 4000) ? { ok: true, detail: "close together" } : { ok: false, detail: sameFloor ? `${formatLen(gap)} apart` : "they're on different floors" };
   return !touch ? { ok: true, detail: sameFloor ? "not next to each other" : "on different floors" } : { ok: false, detail: "they share a wall" };
 }
@@ -1696,6 +1779,180 @@ export function clearAboveMandir(floors: LRect[][]): string[] {
       if (q) { moved.push(`swapped the mandir with the ${lower(q.name)}`); swap(p, q); continue; }
       // 3. else as much of the floor above as can move
       done.reverse().forEach(([u, v]) => { swap(u, v); moved.push(`swapped the ${lower(v.name)} with the ${lower(u.name)} on the floor above`); });
+    }
+  });
+  return moved;
+}
+
+/**
+ * Meet the family's links ("directly connected", "close to", "away from") on each floor by trading the places of
+ * rooms of about the same size: the living, dining, study, store, mandir and own rooms can move; the kitchen, baths,
+ * bedrooms, stair and outdoor spaces stay. A trade is kept only when the link it was for now meets, the links met
+ * in all (with the usual kitchen, dining and entrance pulls) go up, and no bedroom or bath ends up over the mandir.
+ * Works on the local layouts, before the floors are turned to face the road. Returns what moved, in words.
+ */
+export function meetConnections(floors: LRect[][], conns: { a: string; b: string; how: "direct" | "near" | "apart" }[], keepMandir: boolean): string[] {
+  const moved: string[] = [];
+  const shared = (a: LRect, b: LRect) => {
+    const v = a.x + a.w === b.x || b.x + b.w === a.x ? Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) : 0;
+    const h = a.y + a.h === b.y || b.y + b.h === a.y ? Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) : 0;
+    return Math.max(v, h, 0);
+  };
+  const touch = (a: LRect, b: LRect) => shared(a, b) >= 900;
+  const gap = (a: LRect, b: LRect) => Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w), Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
+  const close = (a: LRect, b: LRect) => touch(a, b) || gap(a, b) <= 4000;
+  const MOVE: RoomKind[] = ["living", "dining", "study", "store", "office", "other", "puja"];
+  const SIDE: Partial<Record<RoomKind, number>> = { living: 3000, dining: 2400, study: 2100, office: 2100, other: 2100, puja: 1200, store: 900 };
+  const fitsIn = (kind: RoomKind, from: LRect, to: LRect) => Math.min(to.w, to.h) >= Math.min(SIDE[kind] ?? 1200, Math.min(from.w, from.h)) * 0.9;
+  const sleeps = (r: LRect) => r.kind === "toilet" || r.kind === "bedroom";
+  const hit = (a: LRect, b: LRect) => a.x < b.x + b.w - 50 && a.x + a.w > b.x + 50 && a.y < b.y + b.h - 50 && a.y + a.h > b.y + 50;
+  const mandirOk = (li: number) => !keepMandir || [li - 1, li].every((k) => !floors[k] || !floors[k + 1]
+    || floors[k].filter((p) => p.kind === "puja").every((p) => !floors[k + 1].some((u) => sleeps(u) && hit(u, p))));
+  const swap = (a: LRect, b: LRect) => { const n = a.name, k = a.kind; a.name = b.name; a.kind = b.kind; b.name = n; b.kind = k; };
+  const own = conns.filter((c) => c.a !== c.b);
+  const mentioned = (x: string, y: string) => own.some((c) => (c.a === x && c.b === y) || (c.a === y && c.b === x));
+  const usual = ([["Kitchen", "Dining"], ["Kitchen", "Utility"], ["Kitchen", "Store"], ["Dining", "Living room"], ["Living room", "Entrance"], ["Drawing room", "Entrance"]] as const)
+    .filter(([x, y]) => !mentioned(x, y)).map(([x, y]) => ({ a: x as string, b: y as string, how: "near" as const, w: 0.5 }));
+  const links = [...own.map((c) => ({ ...c, w: c.how === "direct" ? 2 : c.how === "near" ? 1 : 2 })), ...usual];
+  floors.forEach((fl, li) => {
+    const pick = (n: string) => n === "Entrance"
+      ? (li === 0 ? fl.filter((r) => r.kind === "sitout" || r.kind === "porch") : [])
+      : fl.filter(called(n));
+    const met = (l: { a: string; b: string; how: "direct" | "near" | "apart" }) => {
+      const A = pick(l.a), B = pick(l.b);
+      if (!A.length || !B.length) return null;
+      const t = A.some((x) => B.some((y) => x !== y && touch(x, y)));
+      return l.how === "direct" ? t : l.how === "near" ? t || A.some((x) => B.some((y) => x !== y && close(x, y))) : !t;
+    };
+    const score = () => links.reduce((t, l) => t + (met(l) ? l.w : 0), 0);
+    /** After a trade for a link: the mandir must still have nothing above it. When the trade puts it under a bedroom,
+     *  the rooms above trade places to clear it (tried on a copy first); the moves that took, or null to undo. */
+    const settle = (l: { a: string; b: string }, apply: boolean): string[] | null => {
+      if (mandirOk(li)) return [];
+      if (!keepMandir) return [];
+      const copy = floors.map((f) => f.map((r) => ({ ...r })));
+      clearAboveMandir(copy);
+      const fine = copy.every((f, k) => !copy[k + 1] || f.filter((p) => p.kind === "puja").every((p) => !copy[k + 1].some((u) => sleeps(u) && hit(u, p))));
+      const still = copy[li].filter(called(l.a)).some((x) => copy[li].filter(called(l.b)).some((y) => x !== y && touch(x, y)));
+      if (!fine || !still) return null;
+      return apply ? clearAboveMandir(floors) : [];
+    };
+    const GREENS = ["Garden", "Terrace garden"];
+    const carve = (todo: typeof own): boolean => {
+      for (const l of todo) {
+        if (l.how !== "direct") continue;
+        const g = GREENS.includes(l.a) ? l.a : GREENS.includes(l.b) ? l.b : null;
+        if (!g) continue;
+        const smalls = pick(g === l.a ? l.b : l.a).filter((m) => MOVE.includes(m.kind) && m.w * m.h <= 4.5e6 && !/\(/.test(m.name));
+        for (const G of pick(g)) for (const m of smalls) {
+          // the room that takes the small room's old place: a neighbour sharing one whole side with it
+          const heir = fl.find((n) => n !== m && n !== G && MOVE.concat(["kitchen", "bedroom"] as RoomKind[]).includes(n.kind) && !/\(/.test(n.name)
+            && ((n.x === m.x && n.w === m.w && (n.y === m.y + m.h || n.y + n.h === m.y)) || (n.y === m.y && n.h === m.h && (n.x === m.x + m.w || n.x + n.w === m.x))));
+          if (!heir) continue;
+          // the far end of the garden: the end that doesn't open onto the passage, so the garden stays reachable
+          const byPassage = (end: "lo" | "hi", horiz: boolean) => fl.some((p) => p.kind === "passage" && (horiz
+            ? (end === "lo" ? p.y + p.h === G.y : p.y === G.y + G.h) && p.x < G.x + G.w && p.x + p.w > G.x
+            : (end === "lo" ? p.x + p.w === G.x : p.x === G.x + G.w) && p.y < G.y + G.h && p.y + p.h > G.y));
+          const along = G.h >= G.w; // the strip runs across the garden's short side
+          const across = along ? G.w : G.h, deep = Math.max(1200, Math.ceil((m.w * m.h) / across / 10) * 10);
+          if (across < 1200 || (along ? G.h : G.w) - deep < 2400 * 0.9) continue;
+          for (const end of (byPassage("lo", along) ? ["hi", "lo"] : ["lo", "hi"]) as ("lo" | "hi")[]) {
+          const before = { G: { ...G }, m: { ...m }, heir: { ...heir } }, s0 = score();
+          const strip: LRect = along ? { name: m.name, kind: m.kind, x: G.x, y: end === "lo" ? G.y : G.y + G.h - deep, w: G.w, h: deep }
+            : { name: m.name, kind: m.kind, x: end === "lo" ? G.x : G.x + G.w - deep, y: G.y, w: deep, h: G.h };
+          if (along) { G.h -= deep; if (end === "lo") G.y += deep; } else { G.w -= deep; if (end === "lo") G.x += deep; }
+          const nx = Math.min(heir.x, m.x), ny = Math.min(heir.y, m.y);
+          heir.w = heir.x === m.x ? heir.w : heir.w + m.w; heir.h = heir.y === m.y ? heir.h : heir.h + m.h; heir.x = nx; heir.y = ny;
+          // the small room's old cell is gone; the strip takes its name
+          fl.splice(fl.indexOf(m), 1, strip);
+          if (met(l) === true && score() >= s0) {
+            // the mandir's new place may sit under a bedroom: the rooms above trade places to clear it, or the move is undone
+            const extra = settle(l, true);
+            if (extra) {
+              const lower = (n: string) => n.toLowerCase();
+              moved.push(`moved the ${m.kind === "puja" ? "mandir" : lower(m.name)} into the end of the ${lower(G.name)}, beside it${floors.length > 1 ? ` on the ${levelName(li).toLowerCase()}` : ""}, and gave its old place to the ${lower(heir.name)}`, ...extra);
+              return true;
+            }
+          }
+          fl.splice(fl.indexOf(strip), 1, m);
+          Object.assign(G, before.G); Object.assign(m, before.m); Object.assign(heir, before.heir);
+          }
+        }
+      }
+      // or the garden moves into the far end of the room (a mandir stretched along the side has room to spare), on
+      // the outer wall, and its old place goes to the outdoor space (or room) beside it that shares that whole wall
+      for (const l of todo) {
+        if (l.how !== "direct") continue;
+        const g = GREENS.includes(l.a) ? l.a : GREENS.includes(l.b) ? l.b : null;
+        if (!g) continue;
+        for (const G of pick(g)) for (const m of pick(g === l.a ? l.b : l.a)) {
+          if (!MOVE.includes(m.kind) || /\(/.test(m.name)) continue;
+          const shares = (n: LRect, c: LRect) => (n.x === c.x && n.w === c.w && (n.y === c.y + c.h || n.y + n.h === c.y)) || (n.y === c.y && n.h === c.h && (n.x === c.x + c.w || n.x + n.w === c.x));
+          const heirs = fl.filter((n) => n !== m && n !== G && !/\(/.test(n.name) && shares(n, G) && (n.kind === "balcony" || MOVE.includes(n.kind)));
+          const heir = heirs.find((n) => n.kind === "balcony") ?? heirs[0];
+          if (!heir) continue;
+          const along = m.h >= m.w, across = along ? m.w : m.h, long = along ? m.h : m.w;
+          const deep = Math.max(1500, Math.ceil(Math.min(G.w * G.h, 4e6) / across / 10) * 10);
+          if (across < 1200 || long - deep < Math.max(SIDE[m.kind] ?? 1200, 1200)) continue;
+          // the end on the outer wall: one that meets an outdoor space and not the passage
+          const endOut = (end: "lo" | "hi") => {
+            const edge = along ? (end === "lo" ? m.y : m.y + m.h) : (end === "lo" ? m.x : m.x + m.w);
+            const at = (n: LRect) => along ? (end === "lo" ? n.y + n.h === edge : n.y === edge) && n.x < m.x + m.w && n.x + n.w > m.x
+              : (end === "lo" ? n.x + n.w === edge : n.x === edge) && n.y < m.y + m.h && n.y + n.h > m.y;
+            return !fl.some((n) => n.kind === "passage" && at(n)) && fl.some((n) => (n.kind === "garden" || n.kind === "balcony") && n !== G && at(n));
+          };
+          const end = endOut("lo") ? "lo" : endOut("hi") ? "hi" : null;
+          if (!end) continue;
+          const before = { G: { ...G }, m: { ...m }, heir: { ...heir } }, s0 = score();
+          const strip: LRect = along ? { name: G.name, kind: G.kind, x: m.x, y: end === "lo" ? m.y : m.y + m.h - deep, w: m.w, h: deep }
+            : { name: G.name, kind: G.kind, x: end === "lo" ? m.x : m.x + m.w - deep, y: m.y, w: deep, h: m.h };
+          if (along) { m.h -= deep; if (end === "lo") m.y += deep; } else { m.w -= deep; if (end === "lo") m.x += deep; }
+          const nx = Math.min(heir.x, G.x), ny = Math.min(heir.y, G.y);
+          heir.w = heir.x === G.x ? heir.w : heir.w + G.w; heir.h = heir.y === G.y ? heir.h : heir.h + G.h; heir.x = nx; heir.y = ny;
+          fl.splice(fl.indexOf(G), 1, strip);
+          if (met(l) === true && score() >= s0 && mandirOk(li)) {
+            const lower = (n: string) => n.toLowerCase();
+            moved.push(`made the ${lower(G.name)} at the outer end of the ${m.kind === "puja" ? "mandir" : lower(m.name)}${floors.length > 1 ? ` on the ${levelName(li).toLowerCase()}` : ""}`);
+            return true;
+          }
+          fl.splice(fl.indexOf(strip), 1, G);
+          Object.assign(G, before.G); Object.assign(m, before.m); Object.assign(heir, before.heir);
+        }
+      }
+      return false;
+    };
+    for (let guard = 0; guard < 8; guard++) {
+      const todo = own.filter((l) => l.how !== "apart" && met(l) === false);
+      if (!todo.length) break;
+      const base = score();
+      let best: { m: LRect; x: LRect; s: number; names: [string, string]; l: (typeof todo)[number] } | null = null;
+      for (const l of todo) {
+        for (const [ends, other] of [[pick(l.a), pick(l.b)], [pick(l.b), pick(l.a)]] as const) {
+          for (const m of ends) {
+            if (!MOVE.includes(m.kind)) continue;
+            for (const x of fl) {
+              if (x === m || !MOVE.includes(x.kind) || /\(/.test(x.name) || /\(/.test(m.name)) continue;
+              if (!other.some((o) => o !== x && (l.how === "direct" ? touch(x, o) : close(x, o)))) continue;
+              if (!fitsIn(m.kind, m, x) || !fitsIn(x.kind, x, m)) continue;
+              const names: [string, string] = [m.name, x.name];
+              swap(m, x);
+              const s = score(), ok = met(l) === true && !!settle(l, false);
+              swap(m, x);
+              if (ok && s > base && (!best || s > best.s)) best = { m, x, s, names, l };
+            }
+          }
+        }
+      }
+      if (!best) {
+        // no room of about the same size to trade: a small room (the mandir) linked to a garden moves into the
+        // garden's far end, and its old place goes to the room beside it that shares that whole wall
+        if (carve(todo)) continue;
+        break;
+      }
+      swap(best.m, best.x);
+      const above = settle(best.l, true) ?? [];
+      const lower = (n: string) => n.replace(/ \(more\)$/, "").toLowerCase();
+      moved.push(`swapped the ${lower(best.names[0])} and the ${lower(best.names[1])}${floors.length > 1 ? ` on the ${levelName(li).toLowerCase()}` : ""}`, ...above);
     }
   });
   return moved;

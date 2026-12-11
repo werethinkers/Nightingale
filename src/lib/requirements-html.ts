@@ -5,6 +5,7 @@ import { floorLabel, levelName } from "./generator";
 import { openingGeom, type Plan, type RoomKind } from "./plan";
 import { CREATING, requirementsDoc, type DocRows, type Generated, type Requirements } from "./requirements";
 import { formatFtIn, MM_PER_FT } from "./units";
+import { sheetDataTag } from "./requirements-file";
 
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const fmt = (v: number) => Math.round(v).toLocaleString("en-IN");
@@ -157,5 +158,6 @@ export function requirementsHtml(r: Requirements, opts: { generated?: Generated 
   addEventListener("afterprint", () => document.querySelectorAll("details").forEach((d) => { d.open = !!d.dataset.was; d.setAttribute("name", "brief"); }));
   document.querySelectorAll("details").forEach((d) => d.addEventListener("toggle", () => { if (d.open) document.querySelectorAll("details").forEach((o) => { if (o !== d && o.getAttribute("name")) o.open = false; }); }));
 </script>
+${sheetDataTag(r)}
 </body></html>`;
 }

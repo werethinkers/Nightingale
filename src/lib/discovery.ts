@@ -4,7 +4,7 @@
 // Nothing here is assumed for the client: a missing fact stays missing until they answer it.
 import { MAX_FLOORS, SPACE_LABEL, bedroomsByFloor, floorSpecs, levelName, type FloorSpec, type SpaceKey } from "./generator";
 import {
-  KITCHEN, LIVING, SPACE_CONN_NAME, VASTU, amenityFloor, lakhs, applyFix, customFloors, household, lowerLevel, parkingLevel, setParkingAt, staffBelow, syncFloorPlan, toBrief, toggleSpace,
+  KITCHEN, LIVING, SPACE_CONN_NAME, VASTU, amenityFloor, lakhs, applyFix, customFloors, household, lowerLevel, parkingLevel, setParkingAt, staffBelow, syncFloorPlan, toBrief,
   type DocRows, type DocSection, type Generated, type MandirAbove, type Member, type Requirements, type SideKey,
 } from "./requirements";
 import { STYLES } from "./styles";
@@ -159,25 +159,23 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
     const green = (li: number) => (li === 0 ? on(0, "garden") || on(0, "sitout") : on(li, "terrace") || on(li, "garden") || ownGreen(li));
     const floorN = (li: number) => levelName(li).toLowerCase();
     const dropLink = { id: "drop", label: "The garden link isn't needed", apply: (x: Requirements) => ({ ...x, mandirPrefs: { ...x.mandirPrefs, nearGarden: false } }) };
-    const toTop = { id: "top", label: `Move the mandir to the ${floorN(F - 1)} with a terrace garden beside it, open to the sky`, apply: (x: Requirements) => editPlan({ ...x, mandirPrefs: { ...x.mandirPrefs, lowFloor: false } }, (p) => p.map((f, i) => ({ ...f, spaces: i === F - 1 ? [...new Set([...f.spaces, "puja" as SpaceKey, "terrace" as SpaceKey])] : f.spaces.filter((k) => k !== "puja" && !(k === "terrace" && i === at)) }))) };
-    const toGround = { id: "down", label: "Move the mandir to the ground floor, beside the garden", apply: (x: Requirements) => moveSpace({ ...x, garden: true }, "puja", 0) };
+    // the family fixed the mandir's floor: the design brings the garden to it, so these only say what it does
+    const ok = { id: "ok", label: "Sounds good" };
     if (at >= 0 && r.mandirPrefs.nearGarden && !green(at)) add({
-      id: "mandir-garden", kind: "conflict", severity: "medium", title: "Mandir next to a garden",
-      question: at > 0 ? `You want the mandir next to a garden, but the mandir is on the ${floorN(at)} and there is no garden on that floor. How should they meet?` : "You want the mandir next to a garden, but there is no garden in the plan yet. Should I add one?",
-      why: "A garden beside the mandir only works when both are on the same floor.",
-      affects: ["Floor allocation", "Terrace use"], blocks: false,
-      choices: at === 0 ? [{ id: "garden", label: "Add a garden on the ground floor", apply: (x: Requirements) => editPlan(x, (p) => toggleSpace(p, "garden", true)) }, dropLink]
-        : at === F - 1 ? [{ id: "terrace", label: `A terrace garden next to the mandir on the ${floorN(at)}, open to the sky`, apply: (x: Requirements) => editPlan(x, (p) => p.map((f, i) => (i === at ? { ...f, spaces: [...new Set([...f.spaces, "terrace" as SpaceKey])] } : f))) }, toGround, dropLink]
-        : [toTop, toGround, dropLink],
+      id: "mandir-garden", kind: "verify", severity: "low", title: "Garden beside the mandir",
+      question: at > 0 ? `The mandir is on the ${floorN(at)}, which has no garden, so the design adds a planted garden balcony beside it wherever that floor has room. Is that right?` : "There is no garden on the ground floor yet, so the design adds one beside the mandir. Is that right?",
+      why: "A garden beside the mandir only works on the mandir's own floor, so the design places it there instead of moving the mandir.",
+      affects: ["Floor allocation"], blocks: false,
+      choices: [ok, dropLink],
     });
     // a terrace garden with floors built over it is a covered balcony, not a garden open to the sky
     const coveredGreen = at > 0 && at < F - 1 && green(at) && !on(at, "garden");
     if (r.mandirPrefs.nearGarden && coveredGreen) add({
-      id: "mandir-terrace-sky", kind: "conflict", severity: "high", title: "Terrace garden under other floors",
-      question: `The terrace garden beside the mandir is on the ${floorN(at)}, with ${F - 1 - at === 1 ? "a floor" : `${F - 1 - at} floors`} built over it, so it can't be open to the sky. Which do you prefer?`,
-      why: "A terrace garden needs sun and rain. Under the floors above it becomes a covered balcony with planters, and the area over the mandir would have to stay open on every floor above.",
-      affects: ["Mandir floor", "Upper-floor plans", "Terrace use"], blocks: true,
-      choices: [toTop, { id: "covered", label: "Keep it as a covered balcony garden on this floor" }, toGround, dropLink],
+      id: "mandir-terrace-sky", kind: "verify", severity: "low", title: "Covered garden beside the mandir",
+      question: `The terrace garden beside the mandir is on the ${floorN(at)}, with ${F - 1 - at === 1 ? "a floor" : `${F - 1 - at} floors`} built over it, so the design makes it a covered balcony garden with planters. Is that right?`,
+      why: "A garden under the floors above gets light from the side but no rain, so it needs planters that suit shade.",
+      affects: ["Terrace use", "Planting"], blocks: false,
+      choices: [ok, dropLink],
     });
     // the plan's own outcomes (a garden not beside the mandir, a room over it) are not asked: the family fixes the
     // floors and the rule, and the design arranges the rooms to meet them

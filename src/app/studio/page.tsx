@@ -26,6 +26,7 @@ import { splitViews } from "@/lib/cad";
 import { floorLabel } from "@/lib/generator";
 import { parseLength, formatFtIn } from "@/lib/units";
 import { supabase } from "@/lib/supabase";
+import { logError, watchPageErrors } from "@/lib/error-log";
 import type { Feature } from "@/lib/tiers";
 import type { ViewMode } from "@/lib/voice";
 import { cn } from "@/lib/utils";
@@ -116,11 +117,17 @@ export default function StudioPage() {
     const { data: prof } = await supabase().from("ng_profiles").select("firm_id").eq("id", data.user.id).maybeSingle();
     const row = { ...(st.cloudId ? {} : { user_id: data.user.id, firm_id: prof?.firm_id ?? null }), name: st.plan.name, plan: bundle(st), revision: st.plan.revision, status: st.plan.status ?? "in-progress", city: st.plan.city, updated_at: new Date().toISOString() };
     const res = st.cloudId ? await supabase().from("ng_projects").update(row).eq("id", st.cloudId).select("id").single() : await supabase().from("ng_projects").insert(row).select("id").single();
-    if (res.error) { setSync("error"); if (manual) say("Cloud save failed: " + res.error.message); return; }
+    if (res.error) {
+      setSync("error");
+      logError("save", `Cloud save failed${manual ? "" : " (autosave)"}: ${res.error.message}`, [res.error.code, res.error.details, res.error.hint].filter(Boolean).join(" · ") || undefined);
+      if (manual) say("Cloud save failed: " + res.error.message);
+      return;
+    }
     st.setCloudId(res.data.id); setSync("saved");
     if (manual) say("Saved to your projects, with every floor.");
   }, [router]);
   React.useEffect(() => { const t = setInterval(() => { if (useStudio.getState().cloudId) saveCloud(false); }, 30000); return () => clearInterval(t); }, [saveCloud]);
+  React.useEffect(() => watchPageErrors(), []);
 
   // keyboard
   React.useEffect(() => {

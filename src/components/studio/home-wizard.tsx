@@ -11,7 +11,7 @@
 // both rebuilt with this project's tokens. Picture cards and switches are credited in wizard-controls.
 import * as React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Bath, BedDouble, BookOpen, Check, ChevronDown, ChevronLeft, Download, LayoutGrid, RotateCcw, Lightbulb, Minus, Pencil, Plus, Shirt, Sun, Wand2, X } from "lucide-react";
+import { Bath, BedDouble, BookOpen, Check, ChevronDown, ChevronLeft, Download, LayoutGrid, RotateCcw, Lightbulb, Minus, Pencil, Plus, Shirt, Sun, Upload, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Logo } from "@/components/logo";
@@ -38,6 +38,8 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { useStudio } from "@/lib/store";
 import { designHouse, houseNote, type HouseStep } from "@/lib/design-ai/client";
+import { logError } from "@/lib/error-log";
+import { readRequirementsFile } from "@/lib/requirements-file";
 import { clientBrief } from "@/lib/design-ai/client-brief";
 
 const EASE = [0.23, 1, 0.32, 1] as const;
@@ -149,6 +151,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
 
   const finish = React.useCallback((levels: Plan[], report: GenReport, note: { ok: boolean; text: string; issues?: string[] } | null) => {
     setGenerating(false);
+    if (note && !note.ok) logError("design", note.text, note.issues?.slice(0, 5).join(" · "));
     if (!fits || !levels.length) return;
     const generated = { ...gen, plans: levels, report };
     onDone(levels, report, { text: requirementsHtml(req, { generated }), fileName: requirementsFileName(req, "html"), type: "text/html;charset=utf-8" });
@@ -179,7 +182,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
             exit={reduced ? { opacity: 0 } : { opacity: 0, x: dir * -24, transition: { duration: 0.12 } }}
             transition={{ duration: 0.22, ease: EASE }}
             className="absolute inset-0 overflow-y-auto pb-2 pr-1">
-            <StepBody id={cur.id} req={req} set={set} setReq={track} goTo={goTo} next={next} gen={gen} />
+            <StepBody id={cur.id} req={req} set={set} setReq={track} goTo={goTo} next={next} gen={gen} load={(r) => { setReq(r); goTo("review"); }} />
           </motion.div>
         </AnimatePresence>
       </div>
@@ -194,6 +197,32 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
             </span>
           : <Button onClick={next} className="min-w-32 sm:min-w-40" data-testid="wizard-next">{cur.id === "understood" ? "Looks good, continue" : cur.id === "surroundings" ? "Yes, correct" : "Continue"}</Button>}
       </div>
+    </div>
+  );
+}
+
+/** Start from a requirements sheet or project data file downloaded earlier. */
+function UploadSheet({ onLoad }: { onLoad: (r: Requirements) => void }) {
+  const [error, setError] = React.useState<string | null>(null);
+  const pick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > 5_000_000) { setError("That file is too large to be a requirements sheet."); return; }
+    const res = readRequirementsFile(await f.text());
+    if (!res.ok) { setError(res.error); logError("page", `Upload of ${f.name} failed`, res.error); return; }
+    setError(null);
+    onLoad(res.requirements);
+  };
+  return (
+    <div className="mt-4 rounded-xl border border-dashed border-border p-3">
+      <label className="flex cursor-pointer items-center gap-3 text-sm" data-testid="upload-sheet">
+        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary"><Upload className="size-4" /></span>
+        <span className="flex-1"><span className="block font-medium">Start from a sheet you downloaded</span>
+          <span className="block text-xs text-muted-foreground">Upload the requirements sheet (.html) or project data (.json) from an earlier design. Every answer comes back for you to check.</span></span>
+        <input type="file" accept=".html,.htm,.json,text/html,application/json" className="sr-only" onChange={pick} data-testid="upload-sheet-input" />
+      </label>
+      {error && <p className="mt-2 text-xs text-destructive" role="alert" data-testid="upload-sheet-error">{error}</p>}
     </div>
   );
 }
@@ -213,7 +242,7 @@ const Tip = ({ icon = <Lightbulb className="size-4" />, children, testId }: { ic
 const sel = "h-10 w-full rounded-lg border border-input bg-background px-3 text-sm";
 
 type Setter = <K extends keyof Requirements>(k: K, v: Requirements[K]) => void;
-type BodyProps = { req: Requirements; set: Setter; setReq: React.Dispatch<React.SetStateAction<Requirements>>; goTo: (id: string) => void; next: () => void; gen: Generated };
+type BodyProps = { req: Requirements; set: Setter; setReq: React.Dispatch<React.SetStateAction<Requirements>>; goTo: (id: string) => void; next: () => void; gen: Generated; load?: (r: Requirements) => void };
 
 function StepBody({ id, ...p }: { id: StepId } & BodyProps) {
   const { req: r, set } = p;
@@ -225,6 +254,7 @@ function StepBody({ id, ...p }: { id: StepId } & BodyProps) {
             <OptionCard key={k} testId={`creating-${k}`} title={CREATING[k].label} description={CREATING[k].sub} selected={r.creating === k} onClick={() => set("creating", k)} />
           ))}
           {r.creating !== "new-house" && <Tip>I&apos;ll draw a fresh layout on your plot from these answers. To keep existing walls, choose Use a drawing on the first screen and trace your current plan.</Tip>}
+          {p.load && <UploadSheet onLoad={p.load} />}
         </div>
       );
 
@@ -1275,6 +1305,8 @@ function KeySpaces({ req: r, set, setReq, goTo }: BodyProps) {
   const setReqAbove = (k: keyof typeof MANDIR_ABOVE) => setReq((x) => ({ ...x, mandirAbove: k, mandirPrefs: { ...x.mandirPrefs, nothingAbove: k !== "custom" } }));
   const multi = r.floors > 1, flats = multi && r.floorUse === "flats";
   const plan = flats ? [] : (r.floorPlan && byFloor ? r.floorPlan : floorSpecs(toBrief(r)));
+  // the floor the family put the mandir on settles where it goes: no option to tick
+  const mandirAt = byFloor && multi ? r.floorPlan!.findIndex((f) => f.spaces.includes("puja")) : -1;
   const has = (k: SpaceKey) => plan.some((f) => f.spaces.includes(k));
   const tabs = ["kitchen", "living", "bedrooms", ...(r.mandir ? ["mandir"] : []), ...(r.parking !== "none" ? ["parking"] : []), ...(has("gym") ? ["gym"] : []), ...(has("hall") ? ["hall"] : [])];
   const [tab, setTab] = React.useState<string>("kitchen");
@@ -1331,7 +1363,9 @@ function KeySpaces({ req: r, set, setReq, goTo }: BodyProps) {
           <OptionCard testId="mandir-integrated" title="An integrated unit" description="A mandir unit in the living or dining area" selected={r.mandirKind === "integrated"} onClick={() => set("mandirKind", "integrated")} />
           <Label>Preferences</Label>
           {vastu && <Tip testId="mandir-vastu">You chose Vastu, so the mandir already goes in the north-east with no toilet or bedroom above it.</Tip>}
-          {r.floors > 1 && <Check2 label="On the ground or first floor only" checked={r.mandirPrefs.lowFloor} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, lowFloor: v })} />}
+          {r.floors > 1 && (mandirAt >= 0
+            ? <p className="text-sm text-muted-foreground" data-testid="mandir-floor-fixed">On the {levelName(mandirAt).toLowerCase()}, where you placed it on the floor plan.</p>
+            : <Check2 label="On the ground or first floor only" checked={r.mandirPrefs.lowFloor} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, lowFloor: v })} />)}
           {!vastu && r.floors > 1 && <Check2 label="No toilet or bedroom above it" checked={r.mandirPrefs.nothingAbove} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, nothingAbove: v })} />}
           <Check2 label="Next to a garden or sit-out" checked={r.mandirPrefs.nearGarden} onChange={(v) => set("mandirPrefs", { ...r.mandirPrefs, nearGarden: v })} />
           {r.floors > 1 && !flats && <>
@@ -1377,7 +1411,7 @@ function Connections({ r, set, gen }: { r: Requirements; set: Setter; gen: Gener
             <span className="flex-1"><b className="font-medium">{c.a}</b> <span className="text-muted-foreground">{HOW[c.how]}</span> <b className="font-medium">{c.b}</b>
               {(!names.includes(c.a) || !names.includes(c.b)) ? <span className="block text-[11px] text-amber-300">Not in your plan any more</span>
                 : c.how !== "apart" && !sameFloor(floorsOf, c.a, c.b) ? <span className="block text-[11px] text-amber-300">These are on different floors, so they can&apos;t sit together</span>
-                : met(c) && <span className={cn("block text-[11px]", met(c)!.ok ? "text-emerald-300" : "text-amber-300")}>{met(c)!.ok ? "✓ The plan does this" : `Not yet: ${met(c)!.detail}`}</span>}
+                : met(c) && <span className={cn("block text-[11px]", met(c)!.ok ? "text-emerald-300" : "text-muted-foreground")}>{met(c)!.ok ? "✓ The plan does this" : c.how === "apart" ? "The architect keeps these apart on the final plan" : "The architect places these together on the final plan"}</span>}
             </span>
             <button aria-label={`Remove ${c.a} and ${c.b}`} onClick={() => set("connections", r.connections.filter((x) => key(x) !== key(c)))} className="rounded p-1 text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>
           </p>

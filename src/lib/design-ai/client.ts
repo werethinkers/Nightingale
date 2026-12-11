@@ -7,12 +7,13 @@ import { generateHome, hasBasement, type GenReport, type HomeBrief } from "../ge
 import { DEFAULT_MODEL, SCHEMA_VERSION, type Task } from "./contract";
 import type { Conflict, Recommendation, ElevationResult, Envelope, InteriorResult, PaletteItem, PlanningResult, RepairResult, ObjectItem } from "./contract";
 import { addToLedger, costOf, formatInr, type CallRecord, type Usage } from "./cost";
+import { logError } from "../error-log";
 import { designable, elevationInput, frontOpenings, interiorInput, planningInput, repairInput } from "./input";
 import { validate, type Ctx } from "./validate";
 import { applyElevation, applyInterior, applyRepair, planningToBrief, type InteriorLog, type Match, type PlaceLog } from "./apply";
 
 export type FnReply = {
-  ok: boolean; error?: string; json?: unknown; raw?: string; parse_error?: string; usage?: Usage;
+  ok: boolean; error?: string; detail?: string; json?: unknown; raw?: string; parse_error?: string; usage?: Usage;
   model?: string; model_version?: string; finish_reason?: string; latency_ms?: number; attempts?: number;
 };
 /** The transport. Tests pass their own; the app calls the edge function as the signed-in user. */
@@ -22,12 +23,30 @@ export const edgeCaller: Caller = async (body) => {
   if (error) {
     // a 4xx/5xx from the function carries its own message ("Sign in first.", the daily limit…) in the response body
     const ctx = (error as { context?: Response }).context;
-    let msg = error.message;
-    try { const j = ctx && typeof ctx.json === "function" ? await ctx.clone().json() : null; if (j?.error) msg = String(j.error); } catch { /* keep the generic message */ }
-    return { ok: false, error: msg };
+    let msg = error.message, detail = "";
+    try {
+      const j = ctx && typeof ctx.json === "function" ? await ctx.clone().json() : null;
+      if (j?.error) msg = String(j.error);
+      // the reason Google gave (its status and message), so the note and the error log say what actually went wrong
+      if (j?.detail) detail = String(j.detail);
+    } catch { /* keep the generic message */ }
+    logError("gemini", `${String(body.task ?? body.action ?? "call")}: ${msg}`, [ctx?.status ? `HTTP ${ctx.status}` : "", detail].filter(Boolean).join(" · ") || undefined);
+    return { ok: false, error: detail ? `${msg} ${googleReason(detail)}` : msg, detail };
   }
   return data as FnReply;
 };
+
+/** Google's own words for a failed call, in a short sentence: "Google said: API key not valid (400)." */
+export function googleReason(detail: string): string {
+  const m = detail.match(/^(\d{3})\s*([\s\S]*)$/);
+  const status = m?.[1], body = (m?.[2] ?? detail).trim();
+  let text = body;
+  try { const j = JSON.parse(body); text = j?.error?.message ?? j?.message ?? body; } catch {
+    const mm = body.match(/"message"\s*:\s*"([^"]+)/); if (mm) text = mm[1];
+  }
+  text = text.replace(/\s+/g, " ").replace(/[.\s]+$/, "").slice(0, 160);
+  return text ? `Google said: ${text}${status ? ` (${status})` : ""}.` : status ? `Google answered ${status}.` : "";
+}
 
 export type Opts = { call?: Caller; model?: string; project?: string; ledger?: (r: CallRecord) => void; maxRetries?: number };
 export type Outcome<T> = { env: Envelope<T> | null; errors: string[]; records: CallRecord[]; error?: string };
@@ -49,6 +68,7 @@ export async function runTask<T>(task: Task, input: unknown, ctx: Ctx, scope: st
     };
     records.push(rec); (o.ledger ?? addToLedger)(rec);
     if (!r.ok) return { env: null, errors: [r.error ?? "the design service did not answer"], records, error: r.error };
+    if (!checked?.ok && attempt === maxRetries) logError("gemini", `${task}: the answer did not pass the checks`, (checked?.errors ?? [r.parse_error ?? "not JSON"]).slice(0, 5).join(" · "));
     last = { env: checked?.env ?? null, errors: checked ? checked.errors : [r.parse_error ?? "the answer was not JSON"], records };
     // usable: keep it, with its listed problems; unusable: ask again with the problems named
     if (last.env && last.env.status !== "infeasible" && (last.errors.length <= 6 || attempt === maxRetries)) return last;

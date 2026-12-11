@@ -4,6 +4,7 @@
 import { BED_TYPES, levelName, type SpaceKey } from "./generator";
 import { MANDIR_ABOVE, bedSlots, planOf, readiness, reviewIssues, sleepers } from "./discovery";
 import { SPACE_CONN_NAME, toBrief, type Generated, type Requirements } from "./requirements";
+import { sheetPayload } from "./requirements-file";
 
 export type Status = "confirmed" | "default" | "missing" | "delegated";
 const MM_PER_FT = 304.8;
@@ -104,6 +105,8 @@ export function projectData(r: Requirements, gen?: Generated | null) {
       log: r.resolved,
     },
     notes: r.notes || null,
+    /** The answers as given, so this file can be uploaded to start a new design from them. */
+    source: sheetPayload(r),
   };
 }
 

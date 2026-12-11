@@ -2,7 +2,7 @@
 // Design assistant: Gemini suggests room sizes, interiors and the facade; the engine checks and applies them.
 // Cost card layout after "Cost Display" by aadixc0de on 21st.dev (https://21st.dev/@aadixc0de/components/cost-display).
 import * as React from "react";
-import { Building2, LayoutGrid, Loader2, Receipt, Sofa } from "lucide-react";
+import { Building2, LayoutGrid, Loader2, Receipt, Sofa, TriangleAlert } from "lucide-react";
 import { useStudio } from "@/lib/store";
 import type { Plan } from "@/lib/plan";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { MODELS, DEFAULT_MODEL, type Conflict, type Recommendation } from "@/lib/design-ai/contract";
 import { designFacade, designInteriors, planRooms } from "@/lib/design-ai/client";
 import { readLedger, totals, byTask, formatInr, USD_INR, type CallRecord } from "@/lib/design-ai/cost";
+import { readErrors, clearErrors, onErrorsChange, errorsText, type ErrorEntry } from "@/lib/error-log";
 
 type Run = { busy: boolean; note?: string; error?: string; recs?: Recommendation[]; conflicts?: Conflict[]; issues?: string[] };
 const PRI = { critical: "text-red-500", high: "text-amber-500", medium: "text-foreground", low: "text-muted-foreground" } as const;
@@ -152,6 +153,40 @@ export function DesignAssistant() {
         )}
         <p className="text-[11px] text-muted-foreground">Kept on this device. Rupees at ₹{USD_INR} to the dollar.</p>
       </Item>
+      <ErrorLog />
     </div>
+  );
+}
+
+const SOURCE: Record<ErrorEntry["source"], string> = { gemini: "Gemini", design: "Design", save: "Cloud save", page: "Page" };
+
+/** What went wrong on this device, newest first, with a download for the team. */
+function ErrorLog() {
+  const [list, setList] = React.useState<ErrorEntry[]>([]);
+  React.useEffect(() => { const f = () => setList(readErrors()); f(); return onErrorsChange(f); }, []);
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([errorsText(list)], { type: "text/plain" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `nightingale-errors-${new Date().toISOString().slice(0, 10)}.txt` });
+    a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <Item icon={TriangleAlert} title="Error log" summary={list.length ? `${list.length} recorded` : "none yet"}>
+      {list.length ? (
+        <ul className="max-h-48 space-y-2 overflow-y-auto font-mono" data-testid="error-log">
+          {list.slice(-30).reverse().map((e, i) => (
+            <li key={i}>
+              <span className="text-muted-foreground">{new Date(e.at).toLocaleString()} · {SOURCE[e.source]}</span>
+              <span className="block break-words">{e.message}</span>
+              {e.detail && <span className="block break-words text-muted-foreground">{e.detail}</span>}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-muted-foreground">Nothing has gone wrong on this device yet.</p>}
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" disabled={!list.length} onClick={download} data-testid="error-log-download">Download</Button>
+        <Button size="sm" variant="ghost" disabled={!list.length} onClick={clearErrors}>Clear</Button>
+      </div>
+      <p className="text-[11px] text-muted-foreground">Kept on this device, with keys and tokens cut out.</p>
+    </Item>
   );
 }
