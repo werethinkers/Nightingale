@@ -10,7 +10,7 @@ import { costOf, totals } from "../src/lib/design-ai/cost";
 import { validate } from "../src/lib/design-ai/validate";
 import { applyInterior, applyElevation, planningToBrief } from "../src/lib/design-ai/apply";
 import { interiorInput, planningInput, elevationInput, designable } from "../src/lib/design-ai/input";
-import { runTask, designInteriors, designFacade, planRooms, type Caller } from "../src/lib/design-ai/client";
+import { runTask, designInteriors, designFacade, planRooms, designHouse, houseNote, type Caller } from "../src/lib/design-ai/client";
 import type { CallRecord } from "../src/lib/design-ai/cost";
 
 const gen = generateHome(DEFAULT_BRIEF);
@@ -232,5 +232,40 @@ describe("client with a stand-in service", () => {
     const r = await planRooms(DEFAULT_BRIEF, levels, gen.report, { call, ledger: () => {} });
     expect(r.errors).toEqual([]);
     expect(r.generated?.plans.length).toBe(levels.length);
+  });
+});
+
+describe("New design runs the whole house through Gemini", () => {
+  const usage = { promptTokenCount: 4000, candidatesTokenCount: 1500 };
+  const byTask: Caller = async (body) => {
+    const task = body.task as string;
+    if (task === "planning") return { ok: true, json: envelope("planning", { concept: "Family home", vertical: { strategy: "stacked", floors: [{ floor: 0, use: "public" }] }, rooms: [{ name: living.name, floor: 0, zone: "public", pref_w: 4800, pref_d: 4200, min_w: 3600, min_d: 3300, max_w: 6000, max_d: 5400, why: "" }], links: [] }), usage };
+    if (task === "interior") { const id = (body.input as { r: [string][] }).r[0][0]; return { ok: true, json: interior(id), usage }; }
+    if (task === "elevation") return { ok: true, json: envelope("elevation", { style: "Modern classic", palette: [{ id: "E1", role: "exterior_primary", hex: "#EEE6D8", cat: "paint" }], surfaces: [{ s: "main_wall", c: "E1" }], frames: [], lighting: [] }), usage };
+    return { ok: true, json: envelope(task, { objects: [] }), usage };
+  };
+  it("sizes the rooms, designs the interiors and the facade, in that order", async () => {
+    const steps: string[] = [];
+    const r = await designHouse(DEFAULT_BRIEF, levels, gen.report, { call: byTask, ledger: () => {}, onStep: (s) => steps.push(s) });
+    expect(steps).toEqual(["plan", "interior", "facade"]);
+    expect(r.done).toEqual(["plan", "interior", "facade"]);
+    expect(r.levels[0].facade).toBe("Modern classic");
+    expect(r.placed).toBeGreaterThan(0);
+    const n = houseNote(r);
+    expect(n.ok).toBe(true);
+    expect(n.text).toMatch(/^Gemini designed the room sizes, interiors \(\d+ pieces placed.*\) and facade\. \d+ calls, ₹/);
+  });
+  it("keeps the engine's plan and stops when the service is down", async () => {
+    let n = 0;
+    const down: Caller = async () => { n++; return { ok: false, error: "Sign in first." }; };
+    const r = await designHouse(DEFAULT_BRIEF, levels, gen.report, { call: down, ledger: () => {} });
+    expect(n).toBe(1);
+    expect(r.levels).toBe(levels);
+    expect(r.done).toEqual([]);
+    expect(houseNote(r).text).toMatch(/did not change this design \(Sign in first\.\)/);
+  });
+  it("stops after the stage it is on when skipped", async () => {
+    const r = await designHouse(DEFAULT_BRIEF, levels, gen.report, { call: byTask, ledger: () => {}, stopped: () => true });
+    expect(r.done).toEqual(["plan"]);
   });
 });

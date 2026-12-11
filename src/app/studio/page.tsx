@@ -68,6 +68,10 @@ export default function StudioPage() {
 
   const say = (m: string) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), 3500); };
   const gateTo = (f: Feature) => { setGate(f); setUpgradeOpen(true); };
+  // after New design, say what Gemini did (or why it didn't run); the Design assistant keeps the full note
+  React.useEffect(() => {
+    if (s.aiNote) say(s.aiNote.text);
+  }, [s.aiNote]);
 
   // restore: ?project=<id> from cloud, ?new=1 opens the generator, else the last local plan
   React.useEffect(() => {

@@ -46,13 +46,13 @@ function Result({ run }: { run: Run }) {
 }
 
 export function DesignAssistant() {
-  const { plan, levels, levelIndex, genReport, requirements, setLevels, replaceLevels, cloudId } = useStudio();
+  const { plan, levels, levelIndex, genReport, requirements, setLevels, replaceLevels, cloudId, aiNote } = useStudio();
   const [model, setModel] = React.useState(DEFAULT_MODEL);
   const [ledger, setLedger] = React.useState<CallRecord[]>([]);
   const [plan1, setPlan1] = React.useState<Run>({ busy: false });
   const [inner, setInner] = React.useState<Run>({ busy: false });
   const [front, setFront] = React.useState<Run>({ busy: false });
-  React.useEffect(() => setLedger(readLedger()), []);
+  React.useEffect(() => setLedger(readLedger()), [aiNote]);
   const all = (): Plan[] => (levels ? levels.map((l, i) => (i === levelIndex ? plan : l)) : [plan]);
   const opts = { model, project: cloudId ?? plan.name };
   const done = () => setLedger(readLedger());
@@ -102,6 +102,12 @@ export function DesignAssistant() {
   const busy = plan1.busy || inner.busy || front.busy;
   return (
     <div className="space-y-2" data-testid="design-assistant">
+      {aiNote && (
+        <div className={cn("rounded-lg border p-2.5 text-xs", aiNote.ok ? "border-emerald-500/30 bg-emerald-500/10" : "border-amber-500/30 bg-amber-500/10")} data-testid="ai-note">
+          <p>{aiNote.text}</p>
+          {!!aiNote.issues?.length && <ul className="mt-1 list-disc pl-4 text-muted-foreground">{aiNote.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+        </div>
+      )}
       <label className="block text-xs text-muted-foreground">Model
         <select value={model} onChange={(e) => setModel(e.target.value)} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs" aria-label="Design model">
           {MODELS.map((m) => <option key={m.id} value={m.id}>{m.label} · ${m.input}/${m.output} per 1M tokens</option>)}

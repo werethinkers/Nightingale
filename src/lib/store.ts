@@ -5,6 +5,8 @@ import type { Edit, ParseResult, ViewMode } from "./voice";
 import { costPlan, formatINR } from "./cost";
 import { generateHome, type GenReport } from "./generator";
 
+export type AiNote = { ok: boolean; text: string; issues?: string[] };
+
 export type InspectMode = "solid" | "xray" | "exploded" | "section";
 export type Change = {
   label: string; at: number;
@@ -33,6 +35,9 @@ type State = {
   /** The client's requirements brief from New design, as a plain-text file to download. */
   requirements: { text: string; fileName: string; type?: string } | null;
   lastChange: Change | null;
+  /** What Gemini did when New design last built the house (or why it didn't run). */
+  aiNote: AiNote | null;
+  setAiNote: (n: AiNote | null) => void;
   marginRate: number;
   overlays: { clearance: boolean; lux: boolean; dims: boolean };
   /** Options page (room → category → product → estimate); null = closed */
@@ -104,6 +109,8 @@ export const useStudio = create<State>((set, get) => ({
   genReport: null,
   requirements: null,
   lastChange: null,
+  aiNote: null,
+  setAiNote: (n) => set({ aiNote: n }),
   marginRate: 0.25,
   overlays: { clearance: true, lux: false, dims: true },
   setCloudId: (id) => set({ cloudId: id }),
@@ -115,7 +122,7 @@ export const useStudio = create<State>((set, get) => ({
   endDrag: (label = "Drag") => set((s) => (s.dragStart && s.dragStart !== s.plan
     ? { past: [...s.past, s.dragStart].slice(-100), future: [], dragStart: null, lastChange: changeOf(s.dragStart, s.plan, label) }
     : { dragStart: null })),
-  setPlan: (p, opts) => set((s) => ({ ...(opts?.resetHistory || opts?.newDesign ? { levels: null, levelIndex: 0, genReport: null, requirements: null } : {}), plan: migrate(p), past: opts?.resetHistory ? [] : [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: opts?.label ? changeOf(s.plan, p, opts.label) : s.lastChange })),
+  setPlan: (p, opts) => set((s) => ({ ...(opts?.resetHistory || opts?.newDesign ? { levels: null, levelIndex: 0, genReport: null, requirements: null, aiNote: null } : {}), plan: migrate(p), past: opts?.resetHistory ? [] : [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: opts?.label ? changeOf(s.plan, p, opts.label) : s.lastChange })),
   update: (fn, label = "Edit") => set((s) => {
     const next = fn(clone(s.plan));
     return { past: [...s.past, s.plan].slice(-100), future: [], plan: next, lastChange: changeOf(s.plan, next, label) };
@@ -125,7 +132,7 @@ export const useStudio = create<State>((set, get) => ({
   setInspect: (i) => set({ inspect: i, view: i ? "inspect" : get().view === "inspect" ? "3d" : get().view }),
   undo: () => set((s) => (s.past.length ? { plan: s.past[s.past.length - 1], past: s.past.slice(0, -1), future: [s.plan, ...s.future], lastChange: changeOf(s.plan, s.past[s.past.length - 1], "Undo") } : s)),
   redo: () => set((s) => (s.future.length ? { plan: s.future[0], future: s.future.slice(1), past: [...s.past, s.plan], lastChange: changeOf(s.plan, s.future[0], "Redo") } : s)),
-  setLevels: (levels, report, requirements = null) => set((s) => ({ levels, levelIndex: 0, genReport: report, requirements, plan: levels[0], past: [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: changeOf(s.plan, levels[0], "Generated plan") })),
+  setLevels: (levels, report, requirements = null) => set((s) => ({ levels, levelIndex: 0, genReport: report, requirements, aiNote: null, plan: levels[0], past: [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: changeOf(s.plan, levels[0], "Generated plan") })),
   replaceLevels: (levels, label) => set((s) => {
     if (!levels.length) return s;
     const i = Math.min(s.levelIndex, levels.length - 1);

@@ -6,7 +6,7 @@ import type { Plan } from "../plan";
 import { generateHome, type GenReport, type HomeBrief } from "../generator";
 import { DEFAULT_MODEL, SCHEMA_VERSION, type Task } from "./contract";
 import type { Conflict, Recommendation, ElevationResult, Envelope, InteriorResult, PaletteItem, PlanningResult, RepairResult, ObjectItem } from "./contract";
-import { addToLedger, costOf, type CallRecord, type Usage } from "./cost";
+import { addToLedger, costOf, formatInr, type CallRecord, type Usage } from "./cost";
 import { designable, elevationInput, frontOpenings, interiorInput, planningInput, repairInput } from "./input";
 import { validate, type Ctx } from "./validate";
 import { applyElevation, applyInterior, applyRepair, planningToBrief, type InteriorLog, type Match, type PlaceLog } from "./apply";
@@ -19,7 +19,13 @@ export type FnReply = {
 export type Caller = (body: Record<string, unknown>) => Promise<FnReply>;
 export const edgeCaller: Caller = async (body) => {
   const { data, error } = await supabase().functions.invoke("ng-design-ai", { body: { ...body, env: process.env.NEXT_PUBLIC_DB_SCHEMA ?? "public" } });
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    // a 4xx/5xx from the function carries its own message ("Sign in first.", the daily limit…) in the response body
+    const ctx = (error as { context?: Response }).context;
+    let msg = error.message;
+    try { const j = ctx && typeof ctx.json === "function" ? await ctx.clone().json() : null; if (j?.error) msg = String(j.error); } catch { /* keep the generic message */ }
+    return { ok: false, error: msg };
+  }
   return data as FnReply;
 };
 
@@ -125,6 +131,76 @@ export async function designFacade(levels: Plan[], opts: { style?: string; palet
   if (!res.env) return { ...res, levels: null as Plan[] | null, matches: [] as Match[] };
   const a = applyElevation(levels, res.env.result);
   return { ...res, levels: a.levels, matches: a.matches };
+}
+
+// ---------------------------------------------------------------------------
+// The whole house in one go, as New design runs it: sizes, interiors, then the facade.
+// Each stage is kept only if the engine could use it; a stage that fails leaves the house as it was,
+// and a failed call (not signed in, not set up, daily limit) stops the stages after it.
+// ---------------------------------------------------------------------------
+export type HouseStep = "plan" | "interior" | "facade";
+export type HouseRun = {
+  levels: Plan[]; report: GenReport; records: CallRecord[];
+  done: HouseStep[]; failed: { step: HouseStep; error: string }[];
+  recommendations: Recommendation[]; conflicts: Conflict[]; placed: number; leftOut: number;
+};
+export async function designHouse(brief: HomeBrief, plans: Plan[], report: GenReport,
+  o: Opts & { onStep?: (s: HouseStep, levels: Plan[], report: GenReport) => void; stopped?: () => boolean } = {}): Promise<HouseRun> {
+  const run: HouseRun = { levels: plans, report, records: [], done: [], failed: [], recommendations: [], conflicts: [], placed: 0, leftOut: 0 };
+  const stop = () => !!o.stopped?.();
+  const note = (env: { recommendations?: Recommendation[]; conflicts?: Conflict[] } | null | undefined) => {
+    run.recommendations.push(...(env?.recommendations ?? [])); run.conflicts.push(...(env?.conflicts ?? []));
+  };
+
+  o.onStep?.("plan", run.levels, run.report);
+  const p = await planRooms(brief, run.levels, run.report, o);
+  run.records.push(...p.records);
+  if (p.error) { run.failed.push({ step: "plan", error: p.error }); return run; }
+  // the engine's own plan stands unless Gemini's sizes still give a house that fits
+  if (p.generated && p.generated.report.ok && p.generated.plans.length) {
+    run.levels = p.generated.plans; run.report = p.generated.report; run.done.push("plan"); note(p.env);
+  } else run.failed.push({ step: "plan", error: p.env ? "the suggested sizes did not fit the plot, so the engine's sizes stay" : "the answer could not be used" });
+  if (stop()) return run;
+
+  o.onStep?.("interior", run.levels, run.report);
+  const first = run.levels[0];
+  const i = await designInteriors(run.levels, { ...o, style: first?.style, city: first?.city, brief: run.report.brief ?? brief });
+  run.records.push(...i.records);
+  const usedFloors = i.floors.filter((f) => f.log);
+  if (usedFloors.length) {
+    run.levels = i.levels; run.done.push("interior");
+    run.recommendations.push(...i.recommendations); run.conflicts.push(...i.conflicts);
+    run.placed = usedFloors.reduce((s, f) => s + f.log!.placed.length + f.log!.resized.length + f.log!.fallback.length, 0);
+    run.leftOut = usedFloors.reduce((s, f) => s + f.log!.failed.length, 0);
+  } else {
+    const err = i.floors.flatMap((f) => f.errors)[0] ?? "the answer could not be used";
+    run.failed.push({ step: "interior", error: err });
+    if (i.records.some((r) => r.status === "failed")) return run;
+  }
+  if (stop()) return run;
+
+  o.onStep?.("facade", run.levels, run.report);
+  const f = await designFacade(run.levels, { ...o, style: first?.facade, palette: i.palette ?? undefined });
+  run.records.push(...f.records);
+  if (f.levels) { run.levels = f.levels; run.done.push("facade"); note(f.env); }
+  else run.failed.push({ step: "facade", error: f.error ?? "the answer could not be used" });
+  return run;
+}
+
+const STEP_NAME: Record<HouseStep, string> = { plan: "room sizes", interior: "interiors", facade: "facade" };
+const list = (xs: string[]) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+
+/** One line for the studio on what Gemini did to the house New design built. */
+export function houseNote(run: HouseRun): { ok: boolean; text: string; issues: string[] } {
+  const cost = formatInr(run.records.reduce((s, r) => s + r.inr, 0));
+  const calls = run.records.length;
+  const issues = run.failed.map((f) => `${STEP_NAME[f.step][0].toUpperCase() + STEP_NAME[f.step].slice(1)}: ${f.error}`);
+  if (!run.done.length) {
+    const why = run.failed[0]?.error ?? "nothing came back";
+    return { ok: false, text: `Gemini did not change this design (${why}). The engine's own plan is shown.${calls ? ` ${calls} calls, ${cost}.` : ""}`, issues };
+  }
+  const parts = run.done.map((d) => d === "interior" ? `interiors (${run.placed} pieces placed${run.leftOut ? `, ${run.leftOut} left out for lack of room` : ""})` : STEP_NAME[d]);
+  return { ok: !run.failed.length, text: `Gemini designed the ${list(parts)}. ${calls} calls, ${cost}.`, issues };
 }
 
 export { SCHEMA_VERSION };
