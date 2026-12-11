@@ -11,6 +11,15 @@ export type Envelope<T> = {
   recommendations?: Recommendation[]; conflicts?: Conflict[]; unsupported?: string[];
 };
 
+/** One room as a block of grid cells. Columns run west to east, rows north to south; c1/r1 are one past the last. */
+export type CellRoom = { name: string; kind: string; c0: number; r0: number; c1: number; r1: number; why?: string };
+export type LayoutResult = {
+  concept: string;
+  grid: { cols: number[]; rows: number[] };
+  floors: { floor: number; rooms: CellRoom[] }[];
+  links?: { a: string; b: string; how: "direct" | "near" | "apart"; why?: string }[];
+};
+
 export type RoomPlanItem = {
   name: string; floor: number; zone: string;
   pref_w: number; pref_d: number; min_w: number; min_d: number; max_w?: number; max_d?: number;
@@ -46,4 +55,4 @@ export type ElevationResult = {
 };
 
 export type RepairResult = { objects?: ObjectItem[]; rooms?: RoomPlanItem[]; note?: string };
-export type ResultOf<T extends Task> = T extends "planning" ? PlanningResult : T extends "interior" ? InteriorResult : T extends "elevation" ? ElevationResult : RepairResult;
+export type ResultOf<T extends Task> = T extends "layout" ? LayoutResult : T extends "planning" ? PlanningResult : T extends "interior" ? InteriorResult : T extends "elevation" ? ElevationResult : RepairResult;

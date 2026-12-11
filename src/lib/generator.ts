@@ -1257,24 +1257,12 @@ function generateHomeOnce(input: HomeBrief): { plans: Plan[]; report: GenReport 
   const bhk = `${brief.bedrooms}BHK`;
   const plot = `${formatLen(brief.plotW)} × ${formatLen(brief.plotD)} ${({ n: "North", s: "South", e: "East", w: "West" })[brief.facing]}-facing`;
   const arches: string[] = [];
-  const makePlan = (rooms: Room[], li: number): Plan => {
-    const plan: Plan = {
-      version: 2, level: li,
-      name: brief.name ? (F > 1 ? `${brief.name} · ${levelName(li)}` : brief.name)
-        : flats ? (li === 0 && brief.stilt ? `Ground floor stilt parking · ${plot}` : `${levelName(li)} flat · ${bhk} · ${plot}`) : `${bhk} · ${plot}${F > 1 ? ` · ${floorLabel(F)} · ${levelName(li)}` : ""}`,
-      width: W, height: H, footprint: { x: 0, y: 0, w: W, h: H }, wallHeight: 3000,
-      rooms, openings: [], furniture: [], lights: [], palette: {}, city: brief.city, facing: brief.facing, facade: brief.facade, revision: "A", status: "in-progress",
-      notes: [`Generated from your brief${F > 1 ? ` (${floorLabel(F)}, ${levelName(li).toLowerCase()})` : ""}. Every room is sized to at least the NBC 2016 minimum and the rooms tile the plot exactly. Change any size and the neighbouring rooms adjust.`],
-    };
-    for (const r of plan.rooms) r.name = dedupeName(plan.rooms, r);
-    addDoorsAndWindows(plan, brief);
-    if (li === 0) markEntrance(plan);
-    // rooms the family linked that ended up across the passage from each other open onto it, before the furniture goes in
-    for (const a of openAcross(plan, brief.connections ?? [], li === 0)) arches.push(F > 1 && li >= 0 ? `${a} on the ${levelName(li).toLowerCase()}` : a);
-    furnish(plan, brief);
-    for (const r of plan.rooms) if (!isOutdoor(r) && r.name !== "Lift") plan.lights.push({ id: uid("l"), roomId: r.id, x: r.x + r.w / 2, y: r.y + r.h / 2, kind: r.kind === "living" || r.kind === "dining" ? "pendant" : "ceiling", lumens: r.kind === "kitchen" || r.kind === "study" ? 2800 : r.kind === "toilet" ? 900 : 1800, beam: 120, cct: r.kind === "kitchen" || r.kind === "study" ? 4000 : 3000, mountH: plan.wallHeight });
-    return applyStyle(plan, brief.style);
-  };
+  const makePlan = (rooms: Room[], li: number): Plan => planFromRooms(rooms, brief, li, {
+    W, H, arches,
+    name: brief.name ? (F > 1 ? `${brief.name} · ${levelName(li)}` : brief.name)
+      : flats ? (li === 0 && brief.stilt ? `Ground floor stilt parking · ${plot}` : `${levelName(li)} flat · ${bhk} · ${plot}`) : `${bhk} · ${plot}${F > 1 ? ` · ${floorLabel(F)} · ${levelName(li)}` : ""}`,
+    note: `Generated from your brief${F > 1 ? ` (${floorLabel(F)}, ${levelName(li).toLowerCase()})` : ""}. Every room is sized to at least the NBC 2016 minimum and the rooms tile the plot exactly. Change any size and the neighbouring rooms adjust.`,
+  });
   const plans: Plan[] = pick.floorsRooms.map((rooms, li) => makePlan(rooms, li));
   const basePlan = res.base ? makePlan(world(res.base.local, pick.mirror), -1) : null;
   if (basePlan) basePlan.notes = [
@@ -1705,6 +1693,9 @@ function addDoorsAndWindows(plan: Plan, brief: HomeBrief) {
     if ((r.kind === "dining" || r.kind === "kitchen") && !target) target = nb.find((n) => n.room.kind === "living" || n.room.kind === "dining");
     // a room off the stair landing (the linen store beside a lift) opens onto the stair
     if (!target) target = nb.find((n) => n.room.kind === "stair" && n.shared >= 1000);
+    // nothing is left sealed: open it onto whichever neighbour shares the most wall, a dry room first
+    if (!target) target = [...nb].filter((n) => !n.room.site && n.shared >= 800)
+      .sort((a, b) => Number(isWet(a.room)) - Number(isWet(b.room)) || b.shared - a.shared)[0];
     if (target) {
       const len = target.side === "n" || target.side === "s" ? r.w : r.h;
       // position the door within the shared span
@@ -2034,6 +2025,82 @@ function furnish(plan: Plan, brief: HomeBrief) {
   }
 }
 
+/**
+ * Check floors that are already built — by the engine's own layout or by the design layer's grid — and
+ * write the same report: do the rooms tile the plot, does every room meet NBC 2016 and have a door, do
+ * the stair and lift line up, is the mandir clear, and are the client's links met.
+ */
+export function reportFor(plans: Plan[], input: HomeBrief): GenReport {
+  const brief: HomeBrief = { ...DEFAULT_BRIEF, ...input };
+  const errors: string[] = [], warnings: string[] = [];
+  const checks: GenReport["checks"] = [];
+  const W = plans[0]?.width ?? brief.plotW, H = plans[0]?.height ?? brief.plotD;
+  const above = plans.filter((p) => (p.level ?? 0) >= 0).sort((a, b) => (a.level ?? 0) - (b.level ?? 0));
+  for (const p of plans) {
+    const gaps = findGaps(p), overlaps = findOverlaps(p);
+    checks.push({ label: `${p.name}: rooms tile the plot`, ok: !gaps.length && !overlaps.length, detail: gaps.length || overlaps.length ? `${gaps.length} gaps, ${overlaps.length} overlaps` : "no gaps, no overlaps" });
+    for (const r of p.rooms) {
+      const m = MIN_ROOM[r.kind];
+      if (!m || isOutdoor(r) || r.kind === "passage" || r.site) continue;
+      const ok = roomAreaSqm(r) >= m.area - 0.005 && Math.min(r.w, r.h) >= m.side - 1;
+      if (!ok) checks.push({ label: `${r.name} meets NBC minimum`, ok, detail: `${roomAreaSqm(r).toFixed(2)} m², ${formatLen(Math.min(r.w, r.h))} across (needs ${m.area} m², ${formatLen(m.side)})` });
+    }
+    const unreached = p.rooms.filter((r) => !isOutdoor(r) && r.kind !== "passage" && !r.site && !p.openings.some((o) => (o.kind === "door" || o.kind === "opening") && o.roomId === r.id));
+    checks.push({ label: `${p.name}: every room has a door`, ok: !unreached.length, detail: unreached.length ? unreached.map((r) => r.name).join(", ") : "all rooms reachable" });
+    // a habitable room with no window has no light or air
+    const dark = p.rooms.filter((r) => ["bedroom", "living", "dining", "kitchen", "study"].includes(r.kind) && !p.openings.some((o) => o.kind === "window" && o.roomId === r.id));
+    if (dark.length) checks.push({ label: `${p.name}: every habitable room has a window`, ok: false, detail: `${dark.map((r) => r.name).join(", ")} has no outside wall` });
+  }
+  if (plans.length > 1) {
+    const key = (p: Plan) => p.rooms.filter((r) => r.kind === "stair" || r.name === "Lift").map((r) => `${r.name}:${r.x},${r.y},${r.w},${r.h}`).sort().join("|");
+    const aligned = plans.every((p) => key(p) === key(plans[0])) && !!key(plans[0]);
+    checks.push({ label: `Stair${brief.lift ? " and lift" : ""} line up on all ${plans.length} levels`, ok: aligned, detail: aligned ? "same position on every floor" : "the core moves between floors" });
+  }
+  const connections = (brief.connections ?? []).map((c) => ({ ...c, ...connectionCheck(above, c) }));
+  if (brief.pujaClear && above.length > 1) {
+    const bad: string[] = [];
+    above.forEach((p, li) => p.rooms.filter((r) => r.kind === "puja").forEach((pj) => {
+      const over = above[li + 1]?.rooms.filter((r) => (r.kind === "toilet" || r.kind === "bedroom") && r.x < pj.x + pj.w - 50 && r.x + r.w > pj.x + 50 && r.y < pj.y + pj.h - 50 && r.y + r.h > pj.y + 50) ?? [];
+      bad.push(...over.map((r) => `${r.name} on the ${levelName(li + 1).toLowerCase()}`));
+    }));
+    connections.push({ a: "Mandir", b: "Toilet or bedroom above", how: "apart", ok: !bad.length, detail: bad.length ? `${bad.join(", ")} sits above it` : "nothing above it" });
+  }
+  const v = vastuScore(plans.flatMap((p) => p.rooms), W, H);
+  const cars = brief.parking === "none" ? 0 : brief.parking === "two-cars" ? 2 : brief.parking === "bike" ? 0 : 1;
+  const ok = checks.every((c) => c.ok || c.soft);
+  return {
+    ok, errors, warnings, brief: input, checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks],
+    vastu: brief.vastu ? v.checks : [], connections,
+    parking: { at: brief.parkingAt ?? "ground", cars, note: brief.parking === "none" ? "No parking" : brief.parking === "bike" ? "Two-wheelers in a porch at the front" : `${cars} car${cars === 1 ? "" : "s"} at the front` },
+  };
+}
+
+/**
+ * One floor's rooms, already in world coordinates, finished into a Plan: names made unique, doors and
+ * windows cut, the entrance marked on the entry floor, rooms the client linked opened to each other,
+ * furniture and lights placed and the style applied. Shared by the engine's own layout and by the
+ * grid the design layer plans, so both produce the same kind of drawing.
+ */
+export function planFromRooms(rooms: Room[], brief: HomeBrief, li: number, opts: {
+  W: number; H: number; name: string; note?: string; arches?: string[]; furnish?: boolean;
+}): Plan {
+  const F = brief.floors;
+  const plan: Plan = {
+    version: 2, level: li, name: opts.name,
+    width: opts.W, height: opts.H, footprint: { x: 0, y: 0, w: opts.W, h: opts.H }, wallHeight: 3000,
+    rooms, openings: [], furniture: [], lights: [], palette: {}, city: brief.city, facing: brief.facing, facade: brief.facade, revision: "A", status: "in-progress",
+    notes: opts.note ? [opts.note] : [],
+  };
+  for (const r of plan.rooms) r.name = dedupeName(plan.rooms, r);
+  addDoorsAndWindows(plan, brief);
+  if (li === 0) markEntrance(plan);
+  // rooms the family linked that ended up across the passage from each other open onto it, before the furniture goes in
+  for (const a of openAcross(plan, brief.connections ?? [], li === 0)) opts.arches?.push(F > 1 && li >= 0 ? `${a} on the ${levelName(li).toLowerCase()}` : a);
+  if (opts.furnish !== false) furnish(plan, brief);
+  for (const r of plan.rooms) if (!isOutdoor(r) && r.name !== "Lift") plan.lights.push({ id: uid("l"), roomId: r.id, x: r.x + r.w / 2, y: r.y + r.h / 2, kind: r.kind === "living" || r.kind === "dining" ? "pendant" : "ceiling", lumens: r.kind === "kitchen" || r.kind === "study" ? 2800 : r.kind === "toilet" ? 900 : 1800, beam: 120, cct: r.kind === "kitchen" || r.kind === "study" ? 4000 : 3000, mountH: plan.wallHeight });
+  return applyStyle(plan, brief.style);
+}
+
 /** Parse a spoken or typed brief ("3BHK on a 30 by 40 feet plot, east facing, with car parking"). */
 export function briefFromText(text: string, base: HomeBrief = DEFAULT_BRIEF): { brief: HomeBrief; missing: string[]; understood: string[] } {
   const t = text.toLowerCase().replace(/×/g, " x ");
@@ -2113,6 +2180,33 @@ export function bedroomsByFloor(input: HomeBrief): { level: string; rooms: (BedS
     const rooms = spec?.rooms?.length === a.beds.length ? spec.rooms : autoRooms(b, li, a.beds, a.baths, flats);
     return { level: levelName(li), rooms: rooms.map((r, i) => ({ ...r, name: a.beds[i], type: bedTypeOf(a.beds[i]) })) };
   });
+}
+
+/** One room the brief asks for, with the size it wants and the smallest it may be. */
+export type ProgrammeRoom = { name: string; kind: RoomKind; area: number; minW: number; minD: number };
+/**
+ * Every room this brief needs, floor by floor, with its target area and minimum sides — the stair and
+ * lift core included. This is the list the design layer must place: it may size and position the rooms
+ * and add circulation, but the rooms themselves are the client's, so their names stay exactly as the
+ * rest of the app knows them.
+ */
+export function roomProgramme(input: HomeBrief): { floor: number; rooms: ProgrammeRoom[] }[] {
+  const b: HomeBrief = withParking({ ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount });
+  const alloc = allocate(b, []);
+  const flat = (c: Cell): ProgrammeRoom[] => [
+    ...(c.group ?? c.row ?? [c]).map((x) => ({ name: x.name, kind: x.kind, area: x.area, minW: x.minW, minD: x.minD })),
+    ...(c.split ?? []).map((s) => ({ name: s.name, kind: s.kind, area: Math.max(2, s.depth * 2000 / 1e6), minW: 1200, minD: s.depth })),
+  ];
+  const core: ProgrammeRoom[] = hasCore(b)
+    ? [{ name: "Staircase", kind: "stair", area: 7.5, minW: 2400, minD: 2700 }, ...(b.lift ? [{ name: "Lift", kind: "other" as RoomKind, area: 3.3, minW: LIFT, minD: LIFT }] : [])]
+    : [];
+  const out = Array.from({ length: b.floors }, (_, li) => {
+    const p = programme(b, li, alloc);
+    return { floor: li, rooms: [...p.front, ...p.pub, ...p.priv].flatMap(flat).concat(core) };
+  });
+  if (!hasBasement(b)) return out;
+  const base = programme({ ...b, basementLevel: true, sitout: false, garden: false }, 0, alloc);
+  return [{ floor: -1, rooms: [...base.front, ...base.pub, ...base.priv].flatMap(flat).concat(core) }, ...out];
 }
 
 export function floorSummary(input: HomeBrief): { level: string; text: string }[] {

@@ -5,7 +5,21 @@
 export type FurnitureKind =
   | "sofa" | "bed" | "single-bed" | "dining-table" | "coffee-table" | "wardrobe" | "tv-unit" | "desk"
   | "armchair" | "ottoman" | "bedside-table" | "lounge-chair" | "dining-chair" | "bookshelf"
-  | "kitchen-counter" | "toilet-wc" | "basin" | "shower" | "rug" | "plant" | "car";
+  | "kitchen-counter" | "toilet-wc" | "basin" | "shower" | "rug" | "plant" | "car"
+  // seating, tables and loose pieces
+  | "bench" | "swing" | "side-table" | "console" | "office-chair"
+  // bedroom
+  | "bunk-bed" | "crib" | "dresser" | "chest-of-drawers"
+  // storage and display
+  | "tv" | "sideboard" | "bar-unit" | "shoe-rack" | "shelving-rack" | "tall-unit" | "altar"
+  // kitchen
+  | "kitchen-island" | "breakfast-counter" | "hob" | "sink" | "fridge" | "chimney" | "oven" | "dishwasher" | "microwave"
+  // bath and utility
+  | "vanity" | "bathtub" | "mirror" | "towel-rail" | "washing-machine" | "dryer"
+  // gym
+  | "treadmill" | "exercise-bike" | "weight-rack" | "gym-mirror" | "yoga-mat"
+  // soft furnishing and outdoor
+  | "curtain" | "outdoor-table" | "outdoor-chair";
 
 export type ParamDef =
   | { key: string; label: string; type: "number"; min: number; max: number; step: number; unit: "mm" | "deg" | "kg/m³" | "count" }
@@ -72,6 +86,10 @@ export type TemplateId = "armchair" | "ottoman" | "bed" | "bedside" | "sofa" | "
 export type CatalogItem = {
   name: string; code?: string; w: number; h: number; height: number; color: string; aliases: string[];
   placement: "wall" | "centre" | "corner" | "free"; template: TemplateId; labourHours?: Partial<Record<"carpentry" | "upholstery" | "polish", number>>;
+  /** mm above the floor for a piece that hangs on the wall (a TV, a mirror, a chimney). Floor-standing when absent. */
+  mount?: number;
+  /** A bought appliance, not joinery: it is drawn and scheduled, and priced from the product list, never as carpentry. */
+  appliance?: boolean;
 };
 
 export const FURNITURE_CATALOG: Record<FurnitureKind, CatalogItem> = {
@@ -96,6 +114,59 @@ export const FURNITURE_CATALOG: Record<FurnitureKind, CatalogItem> = {
   rug: { name: "Rug", w: 1829, h: 2743, height: 10, color: "#A2553D", aliases: ["rug", "carpet", "dhurrie", "durrie", "tapestry"], placement: "centre", template: "simple" },
   plant: { name: "Planter", w: 450, h: 450, height: 1100, color: "#4F7A3A", aliases: ["plant", "planter", "pot"], placement: "corner", template: "simple" },
   car: { name: "Car", w: 1800, h: 4400, height: 1500, color: "#C8CCD2", aliases: ["car", "gaadi"], placement: "centre", template: "simple" },
+
+  // ---- seating, tables and loose pieces ----
+  bench: { name: "Bench", code: "FT-BN-01", w: 1400, h: 400, height: 450, color: "#8A6E5A", aliases: ["bench", "entrance bench", "shoe bench"], placement: "wall", template: "table", labourHours: { carpentry: 6, polish: 3 } },
+  swing: { name: "Swing (jhula)", code: "FT-SW-01", w: 1500, h: 700, height: 1900, color: "#6B4A33", aliases: ["swing", "jhula", "jhoola", "oonjal"], placement: "free", template: "simple", labourHours: { carpentry: 14, polish: 6 } },
+  "side-table": { name: "Side table", code: "FT-ST-01", w: 450, h: 450, height: 550, color: "#7A4E2E", aliases: ["side table", "end table", "lamp table"], placement: "free", template: "table", labourHours: { carpentry: 4, polish: 2 } },
+  console: { name: "Console table", code: "FT-CN-01", w: 1200, h: 350, height: 800, color: "#7A4E2E", aliases: ["console", "console table", "entrance table"], placement: "wall", template: "table", labourHours: { carpentry: 6, polish: 3 } },
+  "office-chair": { name: "Study chair", code: "FT-OC-01", w: 600, h: 600, height: 1050, color: "#3A3D42", aliases: ["office chair", "study chair", "desk chair", "revolving chair"], placement: "free", template: "simple" },
+
+  // ---- bedroom ----
+  "bunk-bed": { name: "Bunk bed", code: "FT-BD-03", w: 1000, h: 2050, height: 1700, color: "#8C8F96", aliases: ["bunk bed", "bunk", "double decker bed"], placement: "wall", template: "bed", labourHours: { carpentry: 16, polish: 5 } },
+  crib: { name: "Cot (baby)", code: "FT-CR-01", w: 700, h: 1300, height: 950, color: "#E6DCCB", aliases: ["crib", "cot", "baby cot", "cradle"], placement: "wall", template: "simple", labourHours: { carpentry: 8, polish: 3 } },
+  dresser: { name: "Dressing table", code: "FT-DR-01", w: 1200, h: 450, height: 750, color: "#8A6E5A", aliases: ["dresser", "dressing table", "vanity table", "makeup table"], placement: "wall", template: "table", labourHours: { carpentry: 10, polish: 5 } },
+  "chest-of-drawers": { name: "Chest of drawers", code: "FT-CD-01", w: 900, h: 500, height: 900, color: "#7A6B5A", aliases: ["chest of drawers", "drawer unit", "dresser chest"], placement: "wall", template: "storage", labourHours: { carpentry: 12, polish: 5 } },
+
+  // ---- storage and display ----
+  tv: { name: "Television", w: 1300, h: 80, height: 750, color: "#17191C", aliases: ["tv", "television", "screen", "led tv"], placement: "wall", template: "simple", mount: 900, appliance: true },
+  sideboard: { name: "Crockery unit", code: "FT-SB-01", w: 1500, h: 450, height: 900, color: "#7A6B5A", aliases: ["sideboard", "crockery unit", "buffet", "display unit"], placement: "wall", template: "storage", labourHours: { carpentry: 14, polish: 6 } },
+  "bar-unit": { name: "Bar unit", code: "FT-BR-01", w: 1200, h: 500, height: 1800, color: "#5A4636", aliases: ["bar", "bar unit", "bar cabinet"], placement: "wall", template: "storage", labourHours: { carpentry: 14, polish: 6 } },
+  "shoe-rack": { name: "Shoe rack", code: "FT-SR-01", w: 900, h: 350, height: 900, color: "#7A6B5A", aliases: ["shoe rack", "shoe cabinet", "shoe storage"], placement: "wall", template: "storage", labourHours: { carpentry: 8, polish: 3 } },
+  "shelving-rack": { name: "Storage rack", code: "FT-SH-01", w: 1200, h: 450, height: 1950, color: "#8A8275", aliases: ["rack", "storage rack", "shelving", "store shelf"], placement: "wall", template: "storage", labourHours: { carpentry: 8 } },
+  "tall-unit": { name: "Tall unit", code: "FT-TU-01", w: 900, h: 600, height: 2100, color: "#D9D4CB", aliases: ["tall unit", "pantry unit", "larder", "larder unit"], placement: "wall", template: "storage", labourHours: { carpentry: 18, polish: 6 } },
+  altar: { name: "Mandir unit", code: "FT-MN-01", w: 900, h: 500, height: 1800, color: "#C9A227", aliases: ["altar", "mandir", "mandir unit", "temple", "puja unit", "pooja unit"], placement: "wall", template: "storage", labourHours: { carpentry: 16, polish: 10 } },
+
+  // ---- kitchen ----
+  "kitchen-island": { name: "Kitchen island", code: "FT-KI-01", w: 1800, h: 900, height: 900, color: "#D9D4CB", aliases: ["island", "kitchen island"], placement: "centre", template: "table", labourHours: { carpentry: 14 } },
+  "breakfast-counter": { name: "Breakfast counter", code: "FT-BC-01", w: 1500, h: 600, height: 1050, color: "#D9D4CB", aliases: ["breakfast counter", "breakfast bar", "counter seating"], placement: "wall", template: "table", labourHours: { carpentry: 10 } },
+  hob: { name: "Hob and burner", w: 760, h: 520, height: 920, color: "#2B2D31", aliases: ["hob", "stove", "gas stove", "cooktop", "burner"], placement: "wall", template: "simple", appliance: true },
+  sink: { name: "Kitchen sink", w: 600, h: 500, height: 900, color: "#C7CBCF", aliases: ["kitchen sink", "sink"], placement: "wall", template: "simple", appliance: true },
+  fridge: { name: "Refrigerator", w: 700, h: 700, height: 1800, color: "#D5D8DC", aliases: ["fridge", "refrigerator", "freezer"], placement: "wall", template: "simple", appliance: true },
+  chimney: { name: "Chimney", w: 900, h: 500, height: 600, color: "#2B2D31", aliases: ["chimney", "hood", "extractor"], placement: "wall", template: "simple", mount: 1500, appliance: true },
+  oven: { name: "Built-in oven", w: 600, h: 550, height: 600, color: "#2B2D31", aliases: ["oven", "built in oven", "microwave oven"], placement: "wall", template: "simple", appliance: true },
+  dishwasher: { name: "Dishwasher", w: 600, h: 600, height: 850, color: "#D5D8DC", aliases: ["dishwasher", "dish washer"], placement: "wall", template: "simple", appliance: true },
+  microwave: { name: "Microwave", w: 500, h: 400, height: 300, color: "#2B2D31", aliases: ["microwave"], placement: "wall", template: "simple", mount: 1400, appliance: true },
+
+  // ---- bath and utility ----
+  vanity: { name: "Basin counter", code: "FT-VN-01", w: 1200, h: 550, height: 850, color: "#CFC8BC", aliases: ["vanity", "basin counter", "wash counter", "basin cabinet"], placement: "wall", template: "storage", labourHours: { carpentry: 10, polish: 4 } },
+  bathtub: { name: "Bathtub", w: 1700, h: 750, height: 550, color: "#F4F4F2", aliases: ["bathtub", "tub", "bath"], placement: "wall", template: "simple", appliance: true },
+  mirror: { name: "Mirror", w: 900, h: 40, height: 1000, color: "#CBD6DB", aliases: ["mirror", "wall mirror", "bathroom mirror"], placement: "wall", template: "simple", mount: 1000 },
+  "towel-rail": { name: "Towel rail", w: 600, h: 60, height: 60, color: "#C9CCD0", aliases: ["towel rail", "towel rod", "towel bar"], placement: "wall", template: "simple", mount: 1100 },
+  "washing-machine": { name: "Washing machine", w: 600, h: 600, height: 850, color: "#D5D8DC", aliases: ["washing machine", "washer"], placement: "wall", template: "simple", appliance: true },
+  dryer: { name: "Dryer", w: 600, h: 600, height: 850, color: "#D5D8DC", aliases: ["dryer", "tumble dryer"], placement: "wall", template: "simple", appliance: true },
+
+  // ---- gym ----
+  treadmill: { name: "Treadmill", w: 900, h: 1900, height: 1400, color: "#2E3238", aliases: ["treadmill", "running machine"], placement: "wall", template: "simple", appliance: true },
+  "exercise-bike": { name: "Exercise bike", w: 600, h: 1100, height: 1300, color: "#2E3238", aliases: ["exercise bike", "cycle", "spin bike", "cross trainer"], placement: "free", template: "simple", appliance: true },
+  "weight-rack": { name: "Weight rack", w: 1800, h: 600, height: 1800, color: "#3A3D42", aliases: ["weight rack", "dumbbell rack", "weights", "free weights"], placement: "wall", template: "simple", appliance: true },
+  "gym-mirror": { name: "Mirror wall", w: 2400, h: 50, height: 1800, color: "#CBD6DB", aliases: ["gym mirror", "mirror wall", "full length mirror"], placement: "wall", template: "simple", mount: 300 },
+  "yoga-mat": { name: "Yoga mat", w: 700, h: 1800, height: 15, color: "#6E8F7A", aliases: ["yoga mat", "mat", "exercise mat"], placement: "centre", template: "simple" },
+
+  // ---- soft furnishing and outdoor ----
+  curtain: { name: "Curtains", w: 1800, h: 120, height: 2400, color: "#D8CFBE", aliases: ["curtain", "curtains", "drapes", "blinds"], placement: "wall", template: "simple", mount: 300 },
+  "outdoor-table": { name: "Outdoor table", code: "FT-OT-02", w: 900, h: 900, height: 740, color: "#6E6256", aliases: ["outdoor table", "garden table", "patio table"], placement: "centre", template: "table", labourHours: { carpentry: 6, polish: 3 } },
+  "outdoor-chair": { name: "Outdoor chair", w: 550, h: 550, height: 850, color: "#6E6256", aliases: ["outdoor chair", "garden chair", "patio chair"], placement: "free", template: "simple" },
 };
 
 export const PARAM_SCHEMA: Record<TemplateId, ParamDef[]> = {

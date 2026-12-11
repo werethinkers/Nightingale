@@ -6,7 +6,8 @@ import { openingGeom, isOutdoor, type Plan, type Room, type Side } from "../plan
 import { MIN_ROOM } from "../plan";
 import { PRODUCTS } from "../products";
 import { FURNITURE_KINDS, type PaletteItem } from "./contract";
-import { hasBasement, type HomeBrief, type GenReport } from "../generator";
+import { hasBasement, levelName, roomProgramme, type HomeBrief, type GenReport } from "../generator";
+import { envelopeOf } from "./grid";
 import { DESIGN_GOALS } from "./client-brief";
 
 const levelOf = (p: Plan, i: number) => p.level ?? i;
@@ -24,6 +25,68 @@ export function capabilityCatalog() {
 
 /** Rooms the interior stage designs: everything but circulation, cores and parking. */
 export const designable = (r: Room) => !["stair", "passage"].includes(r.kind) && !/lift|parking|drive-in|car lift/i.test(r.name);
+
+// ---------------------------------------------------------------------------
+// Stage 0: the layout — the whole building on one structural grid
+// ---------------------------------------------------------------------------
+const SIDE_NAME: Record<Side, string> = { n: "north", s: "south", e: "east", w: "west" };
+
+/** Everything the design layer needs to lay the whole house out itself. */
+export function layoutInput(b: HomeBrief, opts: { retry?: string[] } = {}) {
+  const env = envelopeOf(b);
+  const prog = roomProgramme(b);
+  const nbc = Object.fromEntries(Object.entries(MIN_ROOM).map(([k, v]) => [k, [v!.area, v!.side]]));
+  // the engine reads the compass in thirds, so give the same lines the checker uses
+  const third = { north_to_y: Math.round(env.H / 3), south_from_y: Math.round((2 * env.H) / 3), west_to_x: Math.round(env.W / 3), east_from_x: Math.round((2 * env.W) / 3) };
+  const vastu = b.vastu ? [
+    "mandir in the north-east, and never under a toilet or a bedroom on the floor above",
+    "kitchen in the south-east; the cook faces east at the hob",
+    "master bedroom in the south-west, and the heaviest storage on the south and west walls",
+    "no toilet in the north-east, and none in the middle of the plan",
+    "the middle of the plan (the brahmasthan) stays open: circulation or a light well, never a toilet or a stair",
+    "water (sump, overhead tank, borewell) to the north-east; staircase clockwise, in the south or west",
+  ] : null;
+  return {
+    legend: {
+      must: "the rooms this floor must hold: [name, kind, target area m², smallest width mm, smallest depth mm]. Place every one of them, with these exact names",
+      grid: "you invent one grid for the whole building: cols west→east, rows north→south, in mm",
+      cells: "each room takes a block of cells [c0, r0, c1, r1), c1 and r1 one past the last",
+      nbc: "kind: [smallest legal area m², smallest legal side mm]. Never go under these",
+      compass: "the plot in mm with north at row 0; the thirds are the lines the Vastu check uses",
+      client: "everything the client told us: design for this family",
+      goals: "how to design: follow these",
+      links: "pairs the client wants together or apart",
+    },
+    client: b.client ?? null,
+    goals: DESIGN_GOALS.layout,
+    units: "mm",
+    property: {
+      plot: [env.W, env.H], plot_ft: [Math.round(b.plotW / 304.8), Math.round(b.plotD / 304.8)],
+      road_on: SIDE_NAME[b.facing], city: b.city, floors: b.floors, use: b.floorUse,
+      buildable: { x: env.x, y: env.y, w: env.w, h: env.h },
+      setbacks: { front: env.front, rear: env.rear, side: env.side, status: b.frontSetback ? "given by the client" : "planning default, unverified" },
+    },
+    grid_rules: {
+      cols: `between 4 and 14 numbers adding up to exactly ${env.w}`,
+      rows: `between 4 and 14 numbers adding up to exactly ${env.h}`,
+      shared: "the same grid serves every floor, so walls, the stair and the wet shafts stack",
+      cover: "on every floor, every cell belongs to exactly one room: no gap, no overlap, nothing left over",
+      core: "the stair (and the lift when there is one) take the same cells on every floor",
+      passage: "add your own passage rooms for circulation; keep them under about an eighth of the floor and give them daylight at one end",
+      origin: `cell (0,0) is the north-west corner of the buildable rectangle, at x ${env.x}, y ${env.y}`,
+    },
+    compass: { ...third, note: `north is at y 0, south at y ${env.H}, west at x 0, east at x ${env.W}; the road is on the ${SIDE_NAME[b.facing]}` },
+    vastu,
+    nbc,
+    household: { adults: b.adults, kids: b.kids, elderly: b.elderly, elderly_ground: b.elderlyGround, wheelchair: b.wheelchair },
+    floors: prog.map((f) => ({
+      floor: f.floor, name: levelName(f.floor),
+      must: f.rooms.map((r) => [r.name, r.kind, Math.round(r.area * 10) / 10, r.minW, r.minD]),
+    })),
+    links: (b.connections ?? []).map((c) => [c.a, c.b, c.how]),
+    ...(opts.retry?.length ? { previous_answer_problems: opts.retry.slice(0, 10) } : {}),
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Stage 1: planning

@@ -25,6 +25,9 @@ export type Room = {
   accentWall?: { side: Side; ref: string };
   /** Dimension text exactly as written on the source drawing, kept for comparison. */
   labelled?: string;
+  /** Open ground the building does not stand on: a setback strip or the plot's own garden. It is drawn
+   *  and dimensioned, but it has no finishes, no furniture and no cost, and it gets no room folder. */
+  site?: boolean;
 };
 
 export type Opening = {

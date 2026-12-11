@@ -37,6 +37,21 @@ export function clientBrief(r: Requirements): ClientBrief {
 
 /** How each stage should design, sent with its input. */
 export const DESIGN_GOALS = {
+  layout: [
+    "Lay out this house for this family. Read the client block first: who sleeps where, how many eat together, who climbs stairs, how they cook and pray. Every decision below is made for them, not for a generic family.",
+    "Arrival: from the road, into parking or a porch, through an entrance with somewhere to drop shoes and keys, into the living. A guest should reach the drawing room and a toilet without walking past a bedroom door or through the kitchen.",
+    "Zone the floor: public rooms (living, drawing, dining) towards the road, private rooms (bedrooms) deep or upstairs, service rooms (kitchen, utility, wash, store) grouped on one side with their own back access where the plot allows.",
+    "Every bedroom, living, dining, kitchen and study must sit on an outside wall and get a real window. If a room would be landlocked, change the plan, do not accept it.",
+    "Stack the wet rooms: toilets over toilets, kitchen over utility, so one shaft serves them all. Keep the stair and lift in the same cells on every floor.",
+    "Proportion: a habitable room's long side no more than about 1.6 times its short side. A bedroom you can fit a bed, two side tables and a wardrobe into without blocking the door. A toilet 1.5 m wide before it is 3 m long.",
+    "Size rooms by what goes in them, not by what is left over. The dining must seat the number the client gave. The drawing room must seat its number. A dressing room is 1.2 to 1.5 m wide and does not need to match the toilet beside it.",
+    "Circulation earns its place: one clear passage, daylight at one end, under about an eighth of the floor. No corridor longer than about 8 m without a window or a widening.",
+    "Nothing is left over. If cells remain after the brief's rooms, give them to the rooms that will use them, widen the balcony, or make a room the family actually named. Never return a room called open space, spare, extra or similar.",
+    "Indian house sense: a utility or wash with a dry balcony off the kitchen, a store the family can walk into, a puja that is not beside or above a toilet, a dustbin and shoe point at the entrance, grills and sills where children sleep.",
+    "Elders and anyone with access needs go on the entrance floor, close to a toilet, away from the stair's traffic. Children's rooms within sight of the family lounge.",
+    "Privacy from the neighbours: where a side is built up or overlooks the plot, put service rooms, stairs and high windows there, and open the bedrooms and living to the free sides.",
+    "Honour the client's Vastu level when one is given. Where Vastu and daylight genuinely conflict, follow Vastu for the mandir, kitchen and master bedroom, and say so in a conflict rather than quietly breaking either.",
+  ],
   planning: [
     "Design this family's home, not a generic one: every size and link follows the client brief, its priorities and notes.",
     "A clear arrival: road, entrance, a foyer or sit-out, then living; guests reach the drawing room without passing private rooms.",
@@ -49,13 +64,14 @@ export const DESIGN_GOALS = {
     "When mandir_clear_above is true, no bedroom or toilet sits over the mandir on the floor above: put a lounge, study, store, passage or open terrace there.",
   ],
   interior: [
-    "Design rooms this family would love to live in, in the chosen interior style, consistent across the whole house.",
-    "A calm palette: about 60% base, 30% secondary, 10% accent; one feature wall or focal point per main room, not more.",
-    "Furniture in scale with the room, arranged around its focal point and the view, with 900 mm walkways and door swings clear.",
-    "Layered light: ambient, task where people work or cook, accent on the feature; warm white in living and bedrooms.",
-    "Storage built in where Indian homes need it: bedrooms, kitchen, the entrance for shoes, the mandir for its things.",
-    "Materials that suit the budget, the city's climate and low upkeep; seats as many as the client asked for.",
-    "Respect the family's needs: elders, children, pets, wheelchair or work from home change the layout and finishes.",
+    "Furnish every room completely, as a family would actually live in it. A room with a bed and nothing else, or a kitchen with only a counter, is a failure. Walk the room in your head: where do you put your clothes, your keys, your phone at night, the washing, the shoes, the spare mattress.",
+    "What each room needs at a minimum. Bedroom: bed of the size the client asked for, two bedside tables (one for a single), a wardrobe, a dressing table or chest, curtains, a rug. Kitchen: counter runs, hob, sink, fridge, a tall unit, chimney, plus every appliance the client listed. Dining: a table that seats the number given, that many chairs, a crockery unit. Living and drawing: seating for the number given, a coffee table, side tables, a TV and TV unit where the family watches, a rug, curtains, plants. Bath: WC, basin or a basin counter, shower or bath, a mirror, a towel rail. Dressing room: wardrobe runs down the long walls, a dresser and a full-height mirror. Mandir: the mandir unit and a place to sit. Study: desk, chair, bookshelf. Gym: the equipment the client named and a mirror wall. Utility: washing machine, sink, storage. Entrance: shoe rack, a bench or console. Store: shelving.",
+    "Scale the pieces to the room and to the family. Eight people eating together need a table for eight, not a four-seater in a 20 m² dining.",
+    "Arrange around a focal point and the view, with 900 mm to walk past anything, door swings clear, and nothing tall across a window.",
+    "A calm palette: about 60% base, 30% secondary, 10% accent; one feature wall or focal point per main room, not more. The same palette reads through the whole house.",
+    "Layered light: ambient for the room, task over the counter, the desk and the mirror, accent on the feature wall; warm white in living and bedrooms, neutral in kitchen and study.",
+    "Materials that suit the budget, the city's climate and low upkeep. Anti-skid in wet areas. Nothing that needs polishing twice a year in a house with small children.",
+    "Respect the family's needs: elders, children, pets, a wheelchair or working from home change what goes in the room and what it is made of.",
   ],
   elevation: [
     "A beautiful, balanced street front in the chosen exterior style that matches the interiors.",

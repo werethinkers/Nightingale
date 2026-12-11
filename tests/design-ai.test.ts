@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { generateHome, DEFAULT_BRIEF } from "../src/lib/generator";
+import { generateHome, DEFAULT_BRIEF, roomProgramme } from "../src/lib/generator";
 import { FURNITURE_CATALOG } from "../src/lib/furniture";
 import { productsFor } from "../src/lib/products";
 import { resolveMaterial, fitsAt, type Plan } from "../src/lib/plan";
@@ -10,6 +10,7 @@ import { costOf, totals } from "../src/lib/design-ai/cost";
 import { validate } from "../src/lib/design-ai/validate";
 import { applyInterior, applyElevation, planningToBrief } from "../src/lib/design-ai/apply";
 import { interiorInput, planningInput, elevationInput, designable } from "../src/lib/design-ai/input";
+import { envelopeOf } from "../src/lib/design-ai/grid";
 import { runTask, designInteriors, designFacade, planRooms, designHouse, houseNote, type Caller } from "../src/lib/design-ai/client";
 import type { CallRecord } from "../src/lib/design-ai/cost";
 
@@ -60,7 +61,7 @@ describe("contract matches the app", () => {
     expect(["minimal", "low"]).toContain(d.thinking.level);
     expect(MODELS.every((m) => !/pro/.test(m.id))).toBe(true);
     expect(SYSTEM_INSTRUCTION).toMatch(/Nightingale/);
-    expect(Object.keys(SCHEMAS).sort()).toEqual(["elevation", "interior", "planning", "repair"]);
+    expect(Object.keys(SCHEMAS).sort()).toEqual(["elevation", "interior", "layout", "planning", "repair"]);
   });
 });
 
@@ -246,22 +247,57 @@ describe("New design runs the whole house through Gemini", () => {
     if (task === "elevation") return { ok: true, json: envelope("elevation", { style: "Modern classic", palette: [{ id: "E1", role: "exterior_primary", hex: "#EEE6D8", cat: "paint" }], surfaces: [{ s: "main_wall", c: "E1" }], frames: [], lighting: [] }), usage };
     return { ok: true, json: envelope(task, { objects: [] }), usage };
   };
-  it("Gemini plans first, the engine builds from that plan, then interiors and the facade", async () => {
+  /** A plain tiling of the grid, rooms laid out in reading order, so the layout stage has a usable answer. */
+  const grid = (nc = 4) => {
+    const env = envelopeOf(DEFAULT_BRIEF);
+    const prog = roomProgramme(DEFAULT_BRIEF);
+    const nr = Math.max(...prog.map((f) => Math.ceil(f.rooms.length / nc)), 2);
+    return {
+      concept: "A calm family home", grid: { cols: Array.from({ length: nc }, () => Math.round(env.w / nc)), rows: Array.from({ length: nr }, () => Math.round(env.h / nr)) },
+      floors: prog.map((f) => ({
+        floor: f.floor,
+        rooms: f.rooms.map((room, i) => {
+          const r = Math.min(nr - 1, Math.floor(i / nc)), c = i % nc;
+          return { name: room.name, kind: room.kind, c0: c, r0: r, c1: c + 1, r1: r + 1 };
+        }),
+      })),
+      links: [],
+    };
+  };
+  const withLayout: Caller = async (body) => (body.task === "layout" ? { ok: true, json: envelope("layout", grid()), usage } : byTask(body));
+  // the engine's draft here is deliberately poor, so the layout it draws is the better of the two and is
+  // the one kept. Whether a real layout beats the engine is covered by the grid tests, not by this one.
+  const poorDraft = { ...gen.report, checks: [...gen.report.checks, ...Array.from({ length: 60 }, (_, i) => ({ label: `draft problem ${i}`, ok: false, detail: "" }))] };
+
+  it("lays the whole house out first, then furnishes it and designs the facade", async () => {
     const steps: string[] = [];
     const tasks: string[] = [];
+    const call: Caller = async (body) => { tasks.push(body.task as string); return withLayout(body); };
+    const r = await designHouse(DEFAULT_BRIEF, levels, poorDraft, { call, ledger: () => {}, onStep: (s) => steps.push(s) });
+    expect(tasks[0]).toBe("layout");
+    expect(steps.slice(0, 2)).toEqual(["layout", "engine"]);
+    expect(steps).toContain("interior");
+    expect(steps).toContain("facade");
+    expect(r.builtFrom).toBe("gemini");
+    expect(r.done).toContain("layout");
+    expect(r.concept).toBe("A calm family home");
+    // the floors are the ones it laid out, not the engine's draft
+    expect(r.levels).not.toBe(levels);
+    expect(r.levels[0].facade).toBe("Modern classic");
+    expect(houseNote(r).text).toMatch(/It laid out every floor itself/);
+  });
+  it("falls back to asking only for room sizes when the layout cannot be used", async () => {
+    const steps: string[] = [];
+    const tasks: string[] = [];
+    // byTask answers an unknown task with an empty envelope, so the layout stage has nothing usable
     const call: Caller = async (body) => { tasks.push(body.task as string); return byTask(body); };
     const r = await designHouse(DEFAULT_BRIEF, levels, gen.report, { call, ledger: () => {}, onStep: (s) => steps.push(s) });
-    expect(steps).toEqual(["plan", "engine", "interior", "facade"]);
-    expect(tasks[0]).toBe("planning");
+    expect(steps).toEqual(["layout", "engine", "plan", "interior", "facade"]);
     expect(r.builtFrom).toBe("gemini");
+    expect(r.done).toEqual(["plan", "interior", "facade"]);
     // the engine's build carries Gemini's room size
     expect(r.report.brief?.roomSizes?.some((x) => x.name === living.name)).toBe(true);
-    expect(r.done).toEqual(["plan", "interior", "facade"]);
-    expect(r.levels[0].facade).toBe("Modern classic");
     expect(r.placed).toBeGreaterThan(0);
-    const n = houseNote(r);
-    expect(n.ok).toBe(true);
-    expect(n.text).toMatch(/^Gemini designed the room plan, interiors \(\d+ pieces placed.*\) and facade\. The engine built every floor from Gemini's plan\. \d+ calls, ₹/);
   });
   it("keeps the engine's plan and stops when the service is down", async () => {
     let n = 0;
@@ -274,7 +310,7 @@ describe("New design runs the whole house through Gemini", () => {
     expect(houseNote(r).text).toMatch(/did not change this design \(Sign in first\.\)/);
   });
   it("stops after the stage it is on when skipped", async () => {
-    const r = await designHouse(DEFAULT_BRIEF, levels, gen.report, { call: byTask, ledger: () => {}, stopped: () => true });
-    expect(r.done).toEqual(["plan"]);
+    const r = await designHouse(DEFAULT_BRIEF, levels, poorDraft, { call: withLayout, ledger: () => {}, stopped: () => true });
+    expect(r.done).toEqual(["layout"]);
   });
 });

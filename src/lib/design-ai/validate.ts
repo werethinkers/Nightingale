@@ -3,9 +3,9 @@
 // and listed, so a partial answer still helps and the errors can drive a targeted repair.
 import {
   FACADE_STYLES, FACADE_SURFACES, FINISHES, FURNITURE_KINDS, LIGHT_KINDS, LINKS, MATERIAL_CATEGORIES, PALETTE_ROLES, PLACEMENTS,
-  PRODUCT_KINDS, STATUSES, ZONES, type Task,
+  PRODUCT_KINDS, ROOM_KINDS, STATUSES, ZONES, type Task,
 } from "./contract";
-import type { ElevationResult, Envelope, InteriorResult, ObjectItem, PaletteItem, PlanningResult, RepairResult, RoomPlanItem } from "./contract";
+import type { CellRoom, ElevationResult, Envelope, InteriorResult, LayoutResult, ObjectItem, PaletteItem, PlanningResult, RepairResult, RoomPlanItem } from "./contract";
 import { normHex } from "./colour";
 
 export type Ctx = { roomIds?: Set<string>; roomNames?: Set<string>; openingIds?: Set<string>; objectIds?: Set<string>; floors?: number[]; palette?: PaletteItem[] };
@@ -79,7 +79,34 @@ export function validate<T>(task: Task, raw: unknown, ctx: Ctx = {}): Checked<T>
   if (!j.result || typeof j.result !== "object") return { ok: false, status: j.status ?? "invalid", errors: [...errors, "no result"], env: null };
   let result: unknown = j.result;
 
-  if (task === "planning") {
+  if (task === "layout") {
+    const p = j.result as LayoutResult;
+    const run = (xs: unknown, what: string) => {
+      const v = (Array.isArray(xs) ? xs : []).map(Number).filter((n) => Number.isFinite(n) && n > 0).map(Math.round);
+      if (v.length < 2) errors.push(`grid: ${what} needs at least two positive lengths`);
+      if (v.length > 16) errors.push(`grid: ${v.length} ${what} is more than the 16 allowed`);
+      return v.slice(0, 16);
+    };
+    const cols = run(p.grid?.cols, "columns"), rows = run(p.grid?.rows, "rows");
+    const floors = (Array.isArray(p.floors) ? p.floors : []).flatMap((f) => {
+      const floor = Math.round(Number(f?.floor));
+      if (!Number.isFinite(floor) || (ctx.floors && !ctx.floors.includes(floor))) { errors.push(`floor ${f?.floor} does not exist`); return []; }
+      const rooms = (Array.isArray(f.rooms) ? f.rooms : []).flatMap((r: CellRoom) => {
+        const tag = `${r?.name ?? "?"} on floor ${floor}`;
+        if (!r?.name || typeof r.name !== "string") { errors.push(`a room on floor ${floor} has no name`); return []; }
+        if (!inList(r.kind, ROOM_KINDS)) { errors.push(`${tag}: unknown kind ${r.kind}`); return []; }
+        const c0 = Math.round(Number(r.c0)), r0 = Math.round(Number(r.r0)), c1 = Math.round(Number(r.c1)), r1 = Math.round(Number(r.r1));
+        if (![c0, r0, c1, r1].every(Number.isFinite)) { errors.push(`${tag}: cells are not whole numbers`); return []; }
+        if (c1 <= c0 || r1 <= r0) { errors.push(`${tag}: empty cell block ${c0},${r0} to ${c1},${r1}`); return []; }
+        if (c0 < 0 || r0 < 0 || c1 > cols.length || r1 > rows.length) { errors.push(`${tag}: cells ${c0},${r0} to ${c1},${r1} fall outside the ${cols.length} × ${rows.length} grid`); return []; }
+        return [{ name: r.name.trim(), kind: r.kind, c0, r0, c1, r1, why: r.why }];
+      });
+      if (!rooms.length) { errors.push(`floor ${floor} has no rooms the engine can read`); return []; }
+      return [{ floor, rooms }];
+    });
+    const links = (Array.isArray(p.links) ? p.links : []).filter((l) => l?.a && l?.b && inList(l.how, LINKS));
+    result = { concept: String(p.concept ?? ""), grid: { cols, rows }, floors, links };
+  } else if (task === "planning") {
     const p = j.result as PlanningResult;
     const rooms = (Array.isArray(p.rooms) ? p.rooms : []).map((r) => checkRoom(r, ctx, errors)).filter((r): r is RoomPlanItem => !!r);
     const links = (Array.isArray(p.links) ? p.links : []).filter((l) => {
@@ -141,8 +168,9 @@ export function validate<T>(task: Task, raw: unknown, ctx: Ctx = {}): Checked<T>
   }
 
   // an answer with nothing the engine can use is not applied at all
-  const r = result as { rooms?: unknown[]; objects?: unknown[]; surfaces?: unknown[]; lights?: unknown[]; style?: string };
-  const empty = task === "planning" ? !r.rooms?.length
+  const r = result as { rooms?: unknown[]; objects?: unknown[]; surfaces?: unknown[]; lights?: unknown[]; style?: string; floors?: unknown[]; grid?: { cols: number[] } };
+  const empty = task === "layout" ? !r.floors?.length || !r.grid?.cols.length
+    : task === "planning" ? !r.rooms?.length
     : task === "interior" ? !r.objects?.length && !r.surfaces?.length && !r.lights?.length
     : task === "elevation" ? !r.surfaces?.length && !inList((j.result as ElevationResult).style, FACADE_STYLES) : false;
   if (empty) return { ok: false, status: j.status ?? "invalid", errors: [...errors, "the answer had nothing the engine can use"], env: null };

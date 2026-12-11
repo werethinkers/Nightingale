@@ -100,8 +100,12 @@ describe("Gemini designs for this family", () => {
       ledger: () => {},
       call: async (body) => { seen[body.task as string] ??= body.input as never; return { ok: false, error: "stop" }; },
     });
-    expect(seen.planning.client?.client_notes).toMatch(/Courtyard/);
-    expect(seen.planning.goals?.length).toBeGreaterThan(3);
+    // the layout is the first thing asked for, and it is told everything about the family
+    expect(seen.layout.client?.client_notes).toMatch(/Courtyard/);
+    expect(seen.layout.goals?.length).toBeGreaterThan(3);
+    // so are the room sizes, when the layout cannot be used and that stage has to stand in
+    const { planningInput } = await import("../src/lib/design-ai/input");
+    expect((planningInput(b, g.plans, g.report).client as { client_notes: string }).client_notes).toMatch(/Courtyard/);
     // interiors and facade see it too
     const { interiorInput, elevationInput } = await import("../src/lib/design-ai/input");
     expect((interiorInput(g.plans[0], { level: 0, brief: b }).client as { client_notes: string }).client_notes).toMatch(/Courtyard/);

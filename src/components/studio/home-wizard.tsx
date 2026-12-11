@@ -1513,13 +1513,13 @@ function Review({ req: r, goTo, gen, setReq }: BodyProps) {
 }
 
 const GEN_STEPS: { id: HouseStep | "engine" | "model"; label: (floors: number) => string }[] = [
-  { id: "plan", label: () => "Gemini plans the rooms, sizes and links" },
-  { id: "engine", label: (f) => `The engine builds ${f > 1 ? `all ${f} floors` : "the floor"} to Vastu and NBC` },
-  { id: "interior", label: () => "Gemini designs the interiors" },
+  { id: "layout", label: (f) => `Gemini lays out ${f > 1 ? `all ${f} floors` : "the floor"} room by room` },
+  { id: "engine", label: () => "The engine checks every room against Vastu and NBC" },
+  { id: "interior", label: () => "Gemini furnishes every room" },
   { id: "facade", label: () => "Gemini designs the facade" },
   { id: "model", label: () => "Building the 3D model and cost" },
 ];
-const AI_STEPS = new Set(["plan", "interior", "facade"]);
+const AI_STEPS = new Set(["layout", "plan", "interior", "facade"]);
 type GenNote = { ok: boolean; text: string; issues?: string[] } | null;
 
 function Generating({ floors, run, onDone }: {
@@ -1543,7 +1543,8 @@ function Generating({ floors, run, onDone }: {
   React.useEffect(() => {
     if (started.current) return; // one run, even when React mounts the effect twice in development
     started.current = true;
-    run((s) => { if (mounted.current) setAt(GEN_STEPS.findIndex((x) => x.id === s)); }, latest.current, () => over.current || !mounted.current)
+    // the room-sizes fallback shows on the same row as the layout it stands in for
+    run((s) => { if (mounted.current) setAt(Math.max(0, GEN_STEPS.findIndex((x) => x.id === (s === "plan" ? "layout" : s)))); }, latest.current, () => over.current || !mounted.current)
       .then((note) => setTimeout(() => { if (mounted.current) end(note); }, 350))
       .catch((e: unknown) => { if (mounted.current) end({ ok: false, text: `Gemini did not run (${(e as Error).message}). The engine's own plan is shown.` }); });
   }, [run, end]);

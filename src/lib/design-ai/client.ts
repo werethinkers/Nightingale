@@ -3,12 +3,13 @@
 // back for a targeted repair, at most twice. Each call's tokens and cost go into the ledger.
 import { supabase } from "../supabase";
 import type { Plan } from "../plan";
-import { generateHome, hasBasement, type GenReport, type HomeBrief } from "../generator";
+import { generateHome, hasBasement, reportFor, roomProgramme, type GenReport, type HomeBrief } from "../generator";
 import { DEFAULT_MODEL, SCHEMA_VERSION, type Task } from "./contract";
-import type { Conflict, Recommendation, ElevationResult, Envelope, InteriorResult, PaletteItem, PlanningResult, RepairResult, ObjectItem } from "./contract";
+import type { Conflict, Recommendation, ElevationResult, Envelope, InteriorResult, LayoutResult, PaletteItem, PlanningResult, RepairResult, ObjectItem } from "./contract";
+import { buildFromGrid, gridProblems } from "./grid";
 import { addToLedger, costOf, formatInr, type CallRecord, type Usage } from "./cost";
 import { logError } from "../error-log";
-import { designable, elevationInput, frontOpenings, interiorInput, planningInput, repairInput } from "./input";
+import { designable, elevationInput, frontOpenings, interiorInput, layoutInput, planningInput, repairInput } from "./input";
 import { validate, type Ctx } from "./validate";
 import { applyElevation, applyInterior, applyRepair, planningToBrief, type InteriorLog, type Match, type PlaceLog } from "./apply";
 
@@ -78,6 +79,51 @@ export async function runTask<T>(task: Task, input: unknown, ctx: Ctx, scope: st
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+// ---------------------------------------------------------------------------
+// Stage 0: the design layer lays the whole house out on one structural grid
+// ---------------------------------------------------------------------------
+export type LayoutRun = {
+  plans: Plan[] | null; report: GenReport | null; records: CallRecord[];
+  concept: string; problems: string[]; error?: string;
+  /** The service itself could not be reached, so the later stages will fail the same way. */
+  down?: boolean;
+  recommendations: Recommendation[]; conflicts: Conflict[];
+};
+
+/** Failed checks that matter, as short lines the next attempt is told about. */
+const hardProblems = (r: GenReport) => r.checks.filter((c) => !c.ok && !c.soft).map((c) => `${c.label}: ${c.detail}`);
+/** How bad a set of floors is: a failed check counts once, a room the brief asked for and never got counts five. */
+const penalty = (r: GenReport, missing = 0) => r.checks.filter((c) => !c.ok && !c.soft).length + missing * 5;
+
+/**
+ * Ask for the whole building as a grid, build it, and if the answer does not hold up, say exactly what
+ * was wrong and ask once more. Returns null plans when nothing usable came back, so the caller can fall
+ * back to the engine's own layout.
+ */
+export async function layoutHouse(brief: HomeBrief, o: Opts = {}): Promise<LayoutRun> {
+  const floors = roomProgramme(brief).map((p) => p.floor);
+  const records: CallRecord[] = [];
+  const out: LayoutRun = { plans: null, report: null, records, concept: "", problems: [], recommendations: [], conflicts: [] };
+  let problems: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await runTask<LayoutResult>("layout", layoutInput(brief, { retry: problems }), { floors }, "house", { ...o, maxRetries: 0 });
+    records.push(...res.records);
+    if (!res.env) { out.error = res.error ?? res.errors[0] ?? "the design service did not answer"; out.down = !!res.error; return out; }
+    out.recommendations = res.env.recommendations ?? [];
+    out.conflicts = res.env.conflicts ?? [];
+    out.concept = res.env.result.concept ?? "";
+    const g = buildFromGrid(brief, res.env.result);
+    if (!g.plans.length) { problems = gridProblems(g); if (attempt) { out.error = problems[0] ?? "the grid could not be built"; out.problems = problems; } continue; }
+    const report = reportFor(g.plans, brief);
+    const found = [...gridProblems(g), ...hardProblems(report)];
+    out.plans = g.plans; out.report = report; out.problems = found;
+    // good enough on the first go, or out of attempts: keep it and let the caller weigh it against the engine
+    if (!found.length || attempt) return out;
+    problems = found;
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // Stage 1: room sizes and relationships, then the engine lays the floors out again
@@ -159,13 +205,15 @@ export async function designFacade(levels: Plan[], opts: { style?: string; palet
 // Gemini designs the interiors and the facade on the built house. If Gemini's plan does not fit the plot, or
 // Gemini cannot be reached, the engine builds from the brief alone; a failed call stops the stages after it.
 // ---------------------------------------------------------------------------
-export type HouseStep = "plan" | "interior" | "facade";
+export type HouseStep = "layout" | "plan" | "interior" | "facade";
 export type HouseRun = {
   levels: Plan[]; report: GenReport; records: CallRecord[];
   done: HouseStep[]; failed: { step: HouseStep; error: string }[];
   recommendations: Recommendation[]; conflicts: Conflict[]; placed: number; leftOut: number;
-  /** what the engine built from: Gemini's plan, or the brief alone */
+  /** what the floors were built from: the design layer's own layout, its room sizes, or the brief alone */
   builtFrom: "gemini" | "brief";
+  /** how the design layer says this house works for this family */
+  concept?: string;
 };
 export async function designHouse(brief: HomeBrief, plans: Plan[], report: GenReport,
   o: Opts & { onStep?: (s: HouseStep | "engine", levels: Plan[], report: GenReport) => void; stopped?: () => boolean } = {}): Promise<HouseRun> {
@@ -176,22 +224,36 @@ export async function designHouse(brief: HomeBrief, plans: Plan[], report: GenRe
     run.recommendations.push(...(env?.recommendations ?? [])); run.conflicts.push(...(env?.conflicts ?? []));
   };
 
-  // 1. Gemini plans the rooms, sizes and links
-  o.onStep?.("plan", run.levels, run.report);
-  const names = new Set(plans.flatMap((p) => p.rooms.map((r) => norm(r.name))));
-  const floors = [...new Set(plans.map((p, i) => p.level ?? i))];
-  if (hasBasement(brief) && !floors.includes(-1)) floors.push(-1);
-  const p = await runTask<PlanningResult>("planning", planningInput(brief, plans, report), { roomNames: names, floors }, "house", o);
-  run.records.push(...p.records);
+  // 1. the design layer lays the whole house out on a grid of its own
+  o.onStep?.("layout", run.levels, run.report);
+  const laid = await layoutHouse(brief, o);
+  run.records.push(...laid.records);
+  run.recommendations.push(...laid.recommendations); run.conflicts.push(...laid.conflicts);
 
-  // 2. the engine builds every floor from Gemini's plan, or from the brief when there is none it can use
+  // 2. keep whichever plan holds up better: the one it laid out, or the engine's own
   o.onStep?.("engine", run.levels, run.report);
-  if (p.error) { run.failed.push({ step: "plan", error: p.error }); return run; }
-  const next = p.env ? planningToBrief(brief, p.env.result, names) : null;
-  const built = next ? generateHome(next) : null;
-  if (built && built.report.ok && built.plans.length) {
-    run.levels = built.plans; run.report = built.report; run.done.push("plan"); run.builtFrom = "gemini"; note(p.env);
-  } else run.failed.push({ step: "plan", error: p.env ? "Gemini's sizes did not fit the plot, so the engine built from your brief" : "the answer could not be used" });
+  if (laid.plans && laid.report) {
+    const theirs = penalty(laid.report), ours = penalty(report);
+    if (theirs <= ours) { run.levels = laid.plans; run.report = laid.report; run.done.push("layout"); run.builtFrom = "gemini"; run.concept = laid.concept; }
+    else run.failed.push({ step: "layout", error: `the layout it drew failed ${theirs} checks against the engine's ${ours}, so the engine's plan is shown` });
+  } else run.failed.push({ step: "layout", error: laid.error ?? "the layout could not be used" });
+
+  // the layout did not take: fall back to asking only for room sizes, which the engine then lays out.
+  // No point when the service itself is down — the next call would fail the same way.
+  if (laid.down) return run;
+  if (run.builtFrom !== "gemini" && !stop()) {
+    o.onStep?.("plan", run.levels, run.report);
+    const names = new Set(plans.flatMap((pl) => pl.rooms.map((r) => norm(r.name))));
+    const floors = [...new Set(plans.map((pl, i) => pl.level ?? i))];
+    if (hasBasement(brief) && !floors.includes(-1)) floors.push(-1);
+    const p = await runTask<PlanningResult>("planning", planningInput(brief, plans, report), { roomNames: names, floors }, "house", o);
+    run.records.push(...p.records);
+    if (p.error) { run.failed.push({ step: "plan", error: p.error }); return run; }
+    const built = p.env ? generateHome(planningToBrief(brief, p.env.result, names)) : null;
+    if (built && built.report.ok && built.plans.length) {
+      run.levels = built.plans; run.report = built.report; run.done.push("plan"); run.builtFrom = "gemini"; note(p.env);
+    } else run.failed.push({ step: "plan", error: p.env ? "the room sizes it chose did not fit the plot, so the engine built from your brief" : "the answer could not be used" });
+  }
   if (stop()) return run;
 
   // 3. interiors, floor by floor
@@ -221,7 +283,7 @@ export async function designHouse(brief: HomeBrief, plans: Plan[], report: GenRe
   return run;
 }
 
-const STEP_NAME: Record<HouseStep, string> = { plan: "room plan", interior: "interiors", facade: "facade" };
+const STEP_NAME: Record<HouseStep, string> = { layout: "floor plans", plan: "room sizes", interior: "interiors", facade: "facade" };
 const list = (xs: string[]) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 
 /** One line for the studio on what Gemini did to the house New design built. */
@@ -234,7 +296,8 @@ export function houseNote(run: HouseRun): { ok: boolean; text: string; issues: s
     return { ok: false, text: `Gemini did not change this design (${why}). The engine's own plan is shown.${calls ? ` ${calls} calls, ${cost}.` : ""}`, issues };
   }
   const parts = run.done.map((d) => d === "interior" ? `interiors (${run.placed} pieces placed${run.leftOut ? `, ${run.leftOut} left out for lack of room` : ""})` : STEP_NAME[d]);
-  const built = run.builtFrom === "gemini" ? " The engine built every floor from Gemini's plan." : " The engine built the floors from your brief.";
+  const built = run.done.includes("layout") ? " It laid out every floor itself; the engine checked and drew them."
+    : run.builtFrom === "gemini" ? " The engine built every floor from the sizes it chose." : " The engine built the floors from your brief.";
   return { ok: !run.failed.length, text: `Gemini designed the ${list(parts)}.${built} ${calls} calls, ${cost}.`, issues };
 }
 

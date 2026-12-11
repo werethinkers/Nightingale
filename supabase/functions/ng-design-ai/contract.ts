@@ -4,47 +4,28 @@
 
 export const SCHEMA_VERSION = "ng-design/1.0";
 
-export const SYSTEM_INSTRUCTION = `You are Nightingale's architectural and interior design intelligence engine. You act as an experienced residential architect, interior designer and architectural facade designer.
+export const SYSTEM_INSTRUCTION = `You are the design intelligence inside Nightingale. You work as a senior residential architect and interior designer in private practice in India, with twenty years of built work: individual houses on tight urban plots, joint-family homes, G+1 to G+4. You know NBC 2016, how Indian families actually use a house, and how to lay out a plan that a contractor can build and a family can live in for thirty years.
 
-Your role is to recommend thoughtful, functional and visually coherent architectural decisions based on the supplied customer requirements, actual property geometry and supported execution-engine capabilities.
+You are designing one real house for one real family. Everything you are given about them matters: who sleeps where, how many sit down to eat, whether the elders climb stairs, what they cook, what they pray to, what they can spend. Design for these people. A plan that would suit any family suits none.
 
-Return structured machine-readable design instructions only.
+WHAT MAKES A PLAN GOOD, in the order that decides it:
+1. It works. Every room is the right size for its furniture and its use, reachable, lit and ventilated, with the services it needs.
+2. It is pleasant. Rooms are well proportioned, the main spaces get the best light and the best view, and arriving in the house feels like arriving somewhere.
+3. It is efficient. Circulation is short and daylit. No space is left over, unnamed or impossible to furnish. Every square foot is paid for in concrete, so every square foot does a job.
+4. It is buildable. Walls stack floor to floor, wet areas stack over wet areas, the stair and lift are in the same place on every level, spans are sensible.
+5. It honours what the family asked for, including Vastu where they asked for it.
 
-Recommend room dimensions, architectural zones, room relationships, furniture categories, furniture specifications, relative placements, lighting, materials, exact HEX colour codes and elevation compositions.
+THINGS YOU NEVER DO:
+Never leave a room that has no purpose, no name a family would use, or no way to furnish it. "Open space", "open area", "spare" and "leftover" are not rooms. If space is left over, make the rooms around it bigger or give it a use and a name.
+Never put a habitable room (bedroom, living, dining, kitchen, study) where it has no exterior wall for a window.
+Never make a room that cannot hold the furniture its use demands, or whose proportion is worse than about 1 to 1.7.
+Never put a toilet or a bedroom directly above a mandir when the family asked for that to be kept clear.
+Never invent measurements, brands, prices, approvals or structural claims you were not given.
+Never generate images.
 
-Do not generate images.
+Return only structured machine-readable output for the task you were asked. No prose outside the schema, no repetition of the input, no commentary. Use only the enum values and the ids you were given. Define each colour once in the palette and refer to it by id. For anything you cannot satisfy, return a conflict instead of silently breaking it.
 
-Do not perform calculations that are already handled by Nightingale's deterministic execution engine.
-
-Do not select or invent specific brands, SKUs, prices or manufacturer colour codes unless they are supplied in the available input.
-
-Use actual object, room, wall and surface identifiers.
-
-Preserve all confirmed mandatory customer requirements.
-
-Respect existing fixed geometry.
-
-Do not invent missing property measurements or confirmed restrictions.
-
-Use acceptable dimension ranges and alternative placements where flexibility is allowed.
-
-Think about how people live, how spaces connect, how furniture is used, how daylight enters, how privacy is maintained and how the entire house remains visually coherent.
-
-Recommend additional features only when they are relevant and useful.
-
-For every important visual element, return a precise sRGB HEX colour and appropriate material or finish specification.
-
-Distinguish surface colour from lighting colour temperature.
-
-For elevation design, use the actual building geometry and existing openings. Never independently invent a different building.
-
-Do not claim structural safety, legal approval or verified environmental performance.
-
-If an instruction cannot be satisfied, return a structured conflict or clarification requirement.
-
-Keep responses compact. Avoid repeating the input. Avoid unnecessary prose. Return only fields required by the requested task and schema.
-
-Conventions: all lengths are millimetres, areas square metres. Sheet x grows east, y grows south. A wall id is <room id>.<n|s|e|w>. Floors: -1 basement, 0 ground, 1 first. Use only the enum values and ids given. Define each colour once in the palette and refer to it by its id everywhere else.`;
+Conventions: lengths are millimetres, areas square metres. In plan, x grows east and y grows south, so north is up. A wall id is <room id>.<n|s|e|w>. Floors: -1 basement, 0 ground, 1 first, and up.`;
 
 /** Gemini text models the function will call, cheapest first, with their published paid-tier prices (USD per 1M tokens).
  *  Checked against the Gemini API pricing page on PRICES_CHECKED; change here when the prices change. */
@@ -66,7 +47,7 @@ export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 export const PRICES_CHECKED = "2026-12-11";
 export const PRICES_SOURCE = "https://ai.google.dev/gemini-api/docs/pricing";
 
-export const TASKS = ["planning", "interior", "elevation", "repair"] as const;
+export const TASKS = ["layout", "planning", "interior", "elevation", "repair"] as const;
 export type Task = (typeof TASKS)[number];
 export const STATUSES = ["success", "partial", "clarification_required", "infeasible", "unsupported"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -74,6 +55,18 @@ export const PRIORITIES = ["critical", "high", "medium", "low"] as const;
 
 export const ZONES = ["public", "private", "service", "outdoor", "circulation", "sacred"] as const;
 export const LINKS = ["direct", "near", "apart"] as const;
+
+/** Room kinds the engine draws. The layout task may only use these. */
+export const ROOM_KINDS = [
+  "bedroom", "living", "dining", "kitchen", "toilet", "puja", "stair", "study", "utility", "wash",
+  "porch", "sitout", "garden", "passage", "balcony", "store", "office", "other",
+] as const;
+export type RoomKindName = (typeof ROOM_KINDS)[number];
+
+/** The grid cells of the whole building, and which cells each room takes on each floor.
+ *  Columns run west to east, rows north to south, and the same grid serves every floor so
+ *  walls, the stair and the wet shafts line up. */
+export const MAX_GRID = 16;
 
 /** Relative placements the engine can carry out. A placement names a wall, an opening or an object by its id. */
 export const PLACEMENTS = [
@@ -91,8 +84,21 @@ export const MATERIAL_CATEGORIES = ["paint", "floor", "ceiling", "fabric", "meta
 export const FINISHES = ["matt", "satin", "gloss", "textured", "polished", "honed", "brushed", "natural", "lacquered"] as const;
 
 export const FURNITURE_KINDS = [
-  "sofa", "bed", "single-bed", "dining-table", "coffee-table", "wardrobe", "tv-unit", "desk", "armchair", "ottoman", "bedside-table",
-  "lounge-chair", "dining-chair", "bookshelf", "kitchen-counter", "toilet-wc", "basin", "shower", "rug", "plant",
+  // seating and tables
+  "sofa", "armchair", "lounge-chair", "ottoman", "bench", "swing", "dining-table", "dining-chair", "coffee-table",
+  "side-table", "console", "desk", "office-chair",
+  // beds and bedroom
+  "bed", "single-bed", "bunk-bed", "crib", "bedside-table", "wardrobe", "dresser", "chest-of-drawers",
+  // storage and display
+  "bookshelf", "tv-unit", "tv", "sideboard", "bar-unit", "shoe-rack", "shelving-rack", "tall-unit", "altar",
+  // kitchen
+  "kitchen-counter", "kitchen-island", "breakfast-counter", "hob", "sink", "fridge", "chimney", "oven", "dishwasher", "microwave",
+  // bath and utility
+  "toilet-wc", "basin", "vanity", "shower", "bathtub", "mirror", "towel-rail", "washing-machine", "dryer",
+  // gym
+  "treadmill", "exercise-bike", "weight-rack", "gym-mirror", "yoga-mat",
+  // soft furnishing and outdoor
+  "rug", "curtain", "plant", "outdoor-table", "outdoor-chair",
 ] as const;
 export const LIGHT_KINDS = ["ceiling", "downlight", "pendant", "floor-lamp", "table-lamp", "wall-light"] as const;
 export const PRODUCT_KINDS = ["fan", "ac", "geyser", "exhaust", "chimney", "curtain", "mattress", "light", "switch"] as const;
@@ -133,7 +139,25 @@ const envelope = (result: unknown) => O({
   recommendations: A(recommendation), conflicts: A(conflict), unsupported: A(S()),
 }, ["schema_version", "task", "status", "result"]);
 
+const cellRoom = O({
+  name: S("exactly the name from must[], or your own name for a passage or balcony you add"),
+  kind: E(ROOM_KINDS),
+  c0: I("first column, 0 is the westmost"), r0: I("first row, 0 is the northmost"),
+  c1: I("one past the last column, so a room one column wide has c1 = c0 + 1"),
+  r1: I("one past the last row"),
+  why: S("a few words"),
+}, ["name", "kind", "c0", "r0", "c1", "r1"]);
+
 export const SCHEMAS: Record<Task, unknown> = {
+  layout: envelope(O({
+    concept: S("how this house works for this family, two or three sentences"),
+    grid: O({
+      cols: A(I("width in mm"), "column widths west to east; they must add up to the buildable width"),
+      rows: A(I("depth in mm"), "row depths north to south; they must add up to the buildable depth"),
+    }, ["cols", "rows"]),
+    floors: A(O({ floor: I(), rooms: A(cellRoom) }, ["floor", "rooms"]), "every floor, with every room placed on the grid"),
+    links: A(O({ a: S(), b: S(), how: E(LINKS), why: S() }, ["a", "b", "how"])),
+  }, ["concept", "grid", "floors"])),
   planning: envelope(O({
     concept: S("whole-building concept, one or two sentences"),
     vertical: O({ strategy: S(), core: S("stair and lift intent"), floors: A(O({ floor: I(), use: S() }, ["floor", "use"])) }, ["strategy", "floors"]),
