@@ -66,7 +66,7 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
         className="mb-2 flex w-full items-start gap-3 rounded-lg border border-pink-500/40 bg-pink-500/5 p-3 text-left hover:border-pink-500 disabled:opacity-60">
         <FileArchive className="mt-0.5 size-5 shrink-0 text-pink-300" />
         <span className="flex-1">
-          <span className="block text-sm font-medium">Project folder · ZIP</span>
+          <span className="block text-sm font-medium">Full project export · ZIP</span>
           <span className="block text-xs text-muted-foreground">{busy === "zip" ? zipStep ?? "Working…" : "A folder for each floor, then one for each room with its details, furniture list and shop drawings. Plans, DXF, BOQ, front elevation and requirements included."}</span>
           {!can(tier, "dxf") || !can(tier, "boq") || !can(tier, "shop-drawing") ? <span className="mt-1 block text-[11px] text-muted-foreground">Your plan leaves out {[!can(tier, "dxf") && "DXF", !can(tier, "boq") && "BOQ", !can(tier, "shop-drawing") && "shop drawings"].filter(Boolean).join(", ")}; the Read me file says so.</span> : null}
         </span>

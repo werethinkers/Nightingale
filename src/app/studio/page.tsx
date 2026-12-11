@@ -161,7 +161,9 @@ export default function StudioPage() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
-      <header className="flex h-14 shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-3 [scrollbar-width:none]">
+      {/* The left part scrolls sideways on narrow screens; Export, Save, Options and Share stay pinned on the right so they never slide out of view. */}
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none]">
         <Link href="/" className="flex items-center gap-2 pr-1"><Logo className="size-7" /><span className="hidden font-semibold xl:inline">Nightingale</span></Link>
         <Input value={plan.name} onChange={(e) => s.update((p) => ({ ...p, name: e.target.value }), "Renamed")} className="hidden h-8 max-w-52 border-transparent bg-transparent font-medium hover:border-border sm:block" aria-label="Project name" />
         <span className="hidden rounded-md border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground md:inline" title="Revision">Rev {plan.revision}</span>
@@ -180,10 +182,13 @@ export default function StudioPage() {
         <Button variant="outline" size="sm" data-testid="open-new" onClick={() => setDlg("new")}><FilePlus2 /> <span className="hidden sm:inline">New</span></Button>
         <Button variant="outline" size="sm" data-testid="open-import" onClick={() => setDlg("import")}><FolderOpen /> <span className="hidden sm:inline">Import</span></Button>
         <Button variant="outline" size="sm" data-testid="open-revisions" onClick={() => setDlg("revisions")} className="hidden md:inline-flex"><GitCompare /> Revisions</Button>
-        <Button variant="outline" size="sm" data-testid="open-export" onClick={() => setDlg("export")}><Download /> <span className="hidden sm:inline">Export</span></Button>
-        <Button variant="outline" size="sm" onClick={() => saveCloud(true)} data-testid="save-cloud">{user ? "Save" : "Sign in to save"}</Button>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 border-l border-border pl-2">
+        <Button variant="outline" size="sm" data-testid="open-export" onClick={() => setDlg("export")} title="Export: project ZIP, plans, DXF, BOQ, renders"><Download /> <span className="hidden sm:inline">Export</span></Button>
+        <Button variant="outline" size="sm" onClick={() => saveCloud(true)} data-testid="save-cloud">{user ? "Save" : <><span className="hidden lg:inline">Sign in to save</span><span className="lg:hidden">Save</span></>}</Button>
         <Button variant="outline" size="sm" data-testid="open-options" onClick={() => s.setOptions({ roomId: s.plan.rooms.find((r) => r.id === s.selectedId)?.id, tab: "browse" })} className="border-primary/40"><ShoppingBag /> <span className="hidden sm:inline">Options</span></Button>
-        <Button size="sm" data-testid="open-share" onClick={() => setDlg("share")}><Share2 /> Share</Button>
+        <Button size="sm" data-testid="open-share" onClick={() => setDlg("share")}><Share2 /> <span className="hidden sm:inline">Share</span></Button>
+        </div>
       </header>
 
       <div className="flex min-h-0 flex-1">

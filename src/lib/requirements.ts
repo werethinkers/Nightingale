@@ -1,7 +1,7 @@
 // The client's answers to the New design questions, kept as a requirements brief.
 // toBrief() turns them into what the floor-plan generator understands, and requirementsText()
 // writes everything out as a detailed plain-text document the client can read and download.
-import { DEFAULT_BRIEF, GROUND_ONLY, floorLabel, floorSpecs, floorSummary, levelName, maxBedrooms, type FloorCount, type FloorSpec, type FloorUse, type GenReport, type HomeBrief, type SpaceKey } from "./generator";
+import { DEFAULT_BRIEF, GROUND_ONLY, attachedOn, bedroomsByFloor, floorLabel, floorSpecs, floorSummary, levelName, maxBedrooms, type FloorCount, type FloorSpec, type FloorUse, type GenReport, type HomeBrief, type SpaceKey } from "./generator";
 import { STYLES, type StyleId } from "./styles";
 import { formatFtIn, MM_PER_FT } from "./units";
 import { costPlan, formatINR } from "./cost";
@@ -225,8 +225,8 @@ export const startFloorPlan = (r: Requirements): FloorSpec[] => floorSpecs({ ...
 /** Keep the answers that the whole house reads (bedrooms, dining, parking …) in step with the floors. */
 export function syncFloorPlan(r: Requirements): Requirements {
   if (!r.floorPlan) return r;
-  let plan = r.floorPlan.slice(0, r.floors).map((f, li) => ({ ...f, spaces: li === 0 ? f.spaces : f.spaces.filter((k) => !GROUND_ONLY.includes(k)) }));
-  while (plan.length < r.floors) plan = [...plan, { beds: 1, baths: 1, spaces: ["lounge"] }];
+  let plan = r.floorPlan.slice(0, r.floors).map((f, li) => tidyFloor({ ...f, spaces: li === 0 ? f.spaces : f.spaces.filter((k) => !GROUND_ONLY.includes(k)) }));
+  while (plan.length < r.floors) plan = [...plan, { beds: 1, baths: 1, spaces: ["lounge"], rooms: [{ type: "bedroom", attached: false, dressing: false }] }];
   const any = (k: SpaceKey) => plan.some((f) => f.spaces.includes(k));
   const g = plan[0].spaces;
   return {
@@ -235,6 +235,12 @@ export function syncFloorPlan(r: Requirements): Requirements {
     dining: any("dining"), drawingRoom: any("drawing"), mandir: any("puja"), study: any("study"), utility: any("utility"), store: any("store"),
     sitout: g.includes("sitout"), garden: g.includes("garden"), parking: g.includes("parking") ? (r.parking === "none" ? "car" : r.parking) : "none",
   };
+}
+
+/** A floor's bedroom count follows its bedroom list, and it has at least one bath and one per attached bedroom. */
+export function tidyFloor(f: FloorSpec): FloorSpec {
+  if (!f.rooms) return f;
+  return { ...f, beds: f.rooms.length, baths: Math.max(1, attachedOn(f), Math.round(f.baths)) };
 }
 
 /** Turn a space on (it goes on the floor where it usually sits) or off (off every floor). */
@@ -250,7 +256,13 @@ export function changeBeds(plan: FloorSpec[], delta: 1 | -1): FloorSpec[] {
   const idx = plan.map((_, i) => i).filter((i) => plan.length === 1 || i > 0 || delta < 0);
   const pick = delta > 0 ? idx.reduce((a, b) => (plan[b].beds < plan[a].beds ? b : a)) : idx.reduce((a, b) => (plan[b].beds >= plan[a].beds ? b : a));
   if (delta < 0 && plan[pick].beds === 0) return plan;
-  return plan.map((f, i) => (i === pick ? { ...f, beds: f.beds + delta } : f));
+  return plan.map((f, i) => {
+    if (i !== pick) return f;
+    if (!f.rooms) return { ...f, beds: f.beds + delta };
+    const rooms = delta > 0 ? [...f.rooms, { type: "bedroom" as const, attached: false, dressing: false }] : f.rooms.slice(0, -1);
+    const lost = delta < 0 && f.rooms.at(-1)?.attached ? 1 : 0;
+    return tidyFloor({ ...f, rooms, baths: f.baths - lost });
+  });
 }
 
 /** Answers filled from a brief that was said or typed, so the client can check them. */
@@ -362,7 +374,10 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
         ...(customFloors(r) && multi ? [["Rooms on each floor", "Chosen floor by floor by the client"] as [string, string]] : []),
         ...(multi ? [["Staircase", "At the same place on every floor"] as [string, string], ["Lift", r.lift ? "Yes, beside the stair, stopping at every floor" : "No"] as [string, string]] : []),
       ],
-      groups: [{ title: "What goes on each floor", rows: floorSummary(toBrief(r)).map((f) => [f.level, f.text] as [string, string]) }],
+      groups: [
+        { title: "What goes on each floor", rows: floorSummary(toBrief(r)).map((f) => [f.level, f.text] as [string, string]) },
+        ...(flats ? [] : [{ title: "Bedrooms", rows: bedroomsByFloor(toBrief(r)).flatMap((f) => f.rooms.map((b) => [`${b.name}${multi ? ` (${f.level.toLowerCase()})` : ""}`, list([b.attached ? "attached bathroom" : "uses the common bathroom", b.dressing && "dressing area"])] as [string, string])) }]),
+      ],
     },
     {
       id: "family", step: "household", title: "Who lives here",

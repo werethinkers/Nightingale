@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { generateHome, floorSpecs, floorSummary } from "../src/lib/generator";
-import { DEFAULT_REQUIREMENTS, toBrief, startFloorPlan, syncFloorPlan, toggleSpace, changeBeds, customFloors, type Requirements } from "../src/lib/requirements";
+import { DEFAULT_REQUIREMENTS, toBrief, startFloorPlan, syncFloorPlan, tidyFloor, toggleSpace, changeBeds, customFloors, type Requirements } from "../src/lib/requirements";
 
 const req = (o: Partial<Requirements> = {}): Requirements => ({ ...DEFAULT_REQUIREMENTS, plotW: 12192, plotD: 18288, ...o });
 const names = (plan: { rooms: { name: string }[] }) => plan.rooms.map((r) => r.name.toLowerCase()).join(" | ");
@@ -66,5 +66,42 @@ describe("choosing the spaces on each floor", () => {
     const r = req({ floors: 2, floorUse: "flats", floorPlan: startFloorPlan(req({ floors: 2 })) });
     expect(customFloors(r)).toBe(false);
     expect(floorSpecs(toBrief(r))).toHaveLength(2);
+  });
+});
+
+describe("bedroom kinds, attached baths and dressing", () => {
+  it("starts every floor with its bedrooms and which have their own bath", () => {
+    const plan = startFloorPlan(req({ floors: 2, bedrooms: 3, bathrooms: 3 }));
+    for (const f of plan) expect(f.rooms).toHaveLength(f.beds);
+    expect(plan.flatMap((f) => f.rooms ?? []).some((b) => b.type === "master" && b.attached)).toBe(true);
+  });
+
+  it("plans the bedrooms the client set up, with attached toilets and dressing", () => {
+    const r = syncFloorPlan(req({
+      floors: 2,
+      floorPlan: [
+        { beds: 1, baths: 2, spaces: ["living", "kitchen", "dining"], rooms: [{ type: "guest", attached: true, dressing: false }] },
+        { beds: 2, baths: 2, spaces: ["lounge"], rooms: [{ type: "master", attached: true, dressing: true }, { type: "kids", attached: false, dressing: false }] },
+      ],
+    }));
+    expect(tidyFloor({ ...r.floorPlan![1], baths: 0 }).baths).toBe(1); // at least the master's own
+    const g = generateHome(toBrief(r));
+    expect(g.report.ok).toBe(true);
+    expect(names(g.plans[0])).toMatch(/guest bedroom/);
+    expect(names(g.plans[0])).toMatch(/toilet \(guest\)/);
+    expect(names(g.plans[1])).toMatch(/master bedroom/);
+    expect(names(g.plans[1])).toMatch(/dressing \(master\)/);
+    expect(names(g.plans[1])).toMatch(/kids' bedroom/);
+    expect(floorSummary(toBrief(r))[1].text).toMatch(/1 dressing/);
+  });
+
+  it("adds and removes bedroom cards with the bedroom count", () => {
+    const plan = startFloorPlan(req({ floors: 2, bedrooms: 3, bathrooms: 3 }));
+    const more = changeBeds(plan, 1);
+    const at = more.findIndex((f, i) => f.beds !== plan[i].beds);
+    expect(more[at].rooms).toHaveLength(more[at].beds);
+    const fewer = changeBeds(more, -1);
+    expect(fewer.reduce((t, f) => t + f.beds, 0)).toBe(plan.reduce((t, f) => t + f.beds, 0));
+    expect(tidyFloor({ beds: 0, baths: 0, spaces: [], rooms: [{ type: "master", attached: true, dressing: false }, { type: "bedroom", attached: true, dressing: false }] })).toMatchObject({ beds: 2, baths: 2 });
   });
 });

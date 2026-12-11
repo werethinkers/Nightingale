@@ -49,7 +49,20 @@ export type HomeBrief = {
 
 /** Spaces the client can place on a floor. Parking, sit-out and garden are ground floor only. */
 export type SpaceKey = "living" | "drawing" | "kitchen" | "dining" | "puja" | "study" | "utility" | "store" | "lounge" | "hall" | "gym" | "parking" | "sitout" | "garden";
-export type FloorSpec = { beds: number; baths: number; spaces: SpaceKey[] };
+export type FloorSpec = { beds: number; baths: number; spaces: SpaceKey[]; rooms?: BedSpec[] };
+/** A bedroom the client set up on a floor: what kind it is, and whether it has its own bath and a dressing area. */
+export type BedType = "master" | "parents" | "kids" | "guest" | "bedroom";
+export type BedSpec = { type: BedType; attached: boolean; dressing: boolean };
+export const BED_TYPES: Record<BedType, { label: string; name: string; area: number }> = {
+  master: { label: "Master bedroom", name: "Master Bedroom", area: 12.5 },
+  parents: { label: "Parents' bedroom", name: "Parents' Bedroom", area: 12 },
+  kids: { label: "Kids' bedroom", name: "Kids' Bedroom", area: 10 },
+  guest: { label: "Guest bedroom", name: "Guest Bedroom", area: 10 },
+  bedroom: { label: "Bedroom", name: "Bedroom", area: 10.5 },
+};
+/** Attached baths a floor's bedrooms ask for. */
+export const attachedOn = (f: FloorSpec) => f.rooms?.filter((r) => r.attached).length ?? 0;
+const bedTypeOf = (name: string): BedType => (name.startsWith("Master") ? "master" : name.startsWith("Parents") ? "parents" : name.startsWith("Kids") ? "kids" : name.startsWith("Guest") ? "guest" : "bedroom");
 export const GROUND_ONLY: SpaceKey[] = ["parking", "sitout", "garden"];
 export const SPACE_LABEL: Record<SpaceKey, string> = {
   living: "living", drawing: "drawing room", kitchen: "kitchen", dining: "dining", puja: "mandir", study: "study", utility: "utility",
@@ -191,10 +204,24 @@ function allocate(b: HomeBrief, warn: string[]): FloorAlloc[] {
     const k = onMaster.at(-1) ?? generic[0];
     beds[k.li][k.i] = "Kids' Bedroom";
   }
+  if (customOn(b) && b.custom!.some((f) => f.rooms?.length === Math.max(0, Math.round(f.beds)))) {
+    // the client's own bedroom kinds: numbered across the house, a second master is "Master Bedroom 2"
+    const seen: Partial<Record<BedType, number>> = {};
+    let k = 0;
+    b.custom!.forEach((f, li) => {
+      if (f.rooms?.length !== counts[li]) { k += counts[li]; return; }
+      beds[li] = f.rooms.map((rm) => {
+        k++;
+        if (rm.type === "bedroom") return `Bedroom ${k}`;
+        const c = (seen[rm.type] = (seen[rm.type] ?? 0) + 1);
+        return c > 1 ? `${BED_TYPES[rm.type].name} ${c}` : BED_TYPES[rm.type].name;
+      });
+    });
+  }
   if (customOn(b)) {
     const short = b.custom!.map((f, li) => (f.baths < 1 ? levelName(li) : "")).filter(Boolean);
     if (short.length) warn.push(`Every floor needs a bathroom, so ${short.join(" and ").toLowerCase()} get${short.length > 1 ? "" : "s"} one.`);
-    return counts.map((c, li) => ({ beds: beds[li], baths: Math.max(1, Math.round(b.custom![li].baths)), hall: li === 0 ? "living" : c > 0 ? "lounge" : "hall" }));
+    return counts.map((c, li) => ({ beds: beds[li], baths: Math.max(1, attachedOn(b.custom![li]), Math.round(b.custom![li].baths)), hall: li === 0 ? "living" : c > 0 ? "lounge" : "hall" }));
   }
   // bathrooms: every floor needs one; the rest go where the bedrooms are, master's floor first
   let baths = b.bathrooms;
@@ -298,21 +325,31 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
     if (b.study && li === 1) pub.push({ name: "Study", kind: "study", area: 7.5, minW: 2400, minD: 2400 });
   }
   const names = here.beds, bedsHere = names.length, bathsHere = here.baths;
-  // one common toilet when there's a living area on this floor or more than one bedroom; the rest are attached
-  const needCommon = li === 0 || flats || bedsHere !== 1 ? 1 : 0;
-  let attached = Math.max(0, Math.min(bedsHere, bathsHere - needCommon));
-  const common = bathsHere - attached;
+  const rooms = spec?.rooms?.length === bedsHere ? spec.rooms : autoRooms(b, li, names, bathsHere, flats);
   const priv: Cell[] = [];
-  for (const n of names) {
-    const area = n.includes("Master") ? 12.5 : n.includes("Kids") ? 10 : 10.5;
-    priv.push({ name: n, kind: "bedroom", area, minW: 3000, minD: 3000 });
-    const takes = (n.includes("Master") && b.attachedMaster) || n.includes("Parents") || attached >= priv.filter((c) => c.kind === "bedroom").length;
-    if (attached > 0 && takes) {
-      attached--; priv.push({ name: `Toilet (${n.replace(" Bedroom", "").replace("'s", "")})`, kind: "toilet", area: 3.2, minW: 1500, minD: 1500 });
-    }
-  }
-  for (let i = 0; i < common + attached; i++) priv.push({ name: common + attached > 1 ? `Common Toilet ${i + 1}` : bedsHere ? "Common Toilet" : "Toilet", kind: "toilet", area: 3, minW: 1500, minD: 1500 });
+  let used = 0;
+  rooms.forEach((rm, i) => {
+    const n = names[i], tag = n.replace(" Bedroom", "").replace("'s", "");
+    priv.push({ name: n, kind: "bedroom", area: BED_TYPES[bedTypeOf(n)].area, minW: 3000, minD: 3000 });
+    if (rm.attached && used < bathsHere) { used++; priv.push({ name: `Toilet (${tag})`, kind: "toilet", area: 3.2, minW: 1500, minD: 1500 }); }
+    if (rm.dressing) priv.push({ name: `Dressing (${tag})`, kind: "other", area: 3.2, minW: 1500, minD: 1800 });
+  });
+  const common = bathsHere - used;
+  for (let i = 0; i < common; i++) priv.push({ name: common > 1 ? `Common Toilet ${i + 1}` : bedsHere ? "Common Toilet" : "Toilet", kind: "toilet", area: 3, minW: 1500, minD: 1500 });
   return { front, pub, priv };
+}
+
+/** Which bedrooms get an attached bath when the client hasn't said: one common toilet when the floor has a
+ *  living area or more than one bedroom, the master (if asked) and parents first, the rest in order. */
+function autoRooms(b: HomeBrief, li: number, names: string[], baths: number, flats: boolean): BedSpec[] {
+  const needCommon = li === 0 || flats || names.length !== 1 ? 1 : 0;
+  let attached = Math.max(0, Math.min(names.length, baths - needCommon));
+  return names.map((n, i) => {
+    const takes = (n.includes("Master") && b.attachedMaster) || n.includes("Parents") || attached >= i + 1;
+    const on = attached > 0 && takes;
+    if (on) attached--;
+    return { type: bedTypeOf(n), attached: on, dressing: false };
+  });
 }
 
 /** Rooms that can be left out with a warning when a floor is full: the extras, not the rooms a home needs. */
@@ -743,8 +780,8 @@ export function briefFromText(text: string, base: HomeBrief = DEFAULT_BRIEF): { 
 /** What goes on each floor (the client's own split, or the automatic one) in the shape the client edits. */
 export function floorSpecs(input: HomeBrief): FloorSpec[] {
   const b: HomeBrief = { ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount };
-  if (customOn(b)) return b.custom!.map((f) => ({ ...f, spaces: [...f.spaces] }));
   const alloc = allocate(b, []);
+  if (customOn(b)) return b.custom!.map((f, li) => ({ ...f, spaces: [...f.spaces], rooms: (f.rooms ?? autoRooms(b, li, alloc[li].beds, alloc[li].baths, false)).map((r) => ({ ...r })) }));
   return alloc.map((a, li) => {
     const sp: SpaceKey[] = [];
     if (li === 0) {
@@ -756,7 +793,19 @@ export function floorSpecs(input: HomeBrief): FloorSpec[] {
       sp.push(a.hall === "hall" ? "hall" : "lounge");
       if (b.study && li === 1) sp.push("study");
     }
-    return { beds: a.beds.length, baths: a.baths, spaces: sp };
+    return { beds: a.beds.length, baths: a.baths, spaces: sp, rooms: autoRooms(b, li, a.beds, a.baths, false) };
+  });
+}
+
+/** The bedrooms on each floor with their names, as the plan will call them. */
+export function bedroomsByFloor(input: HomeBrief): { level: string; rooms: { name: string; type: BedType; attached: boolean; dressing: boolean }[] }[] {
+  const b: HomeBrief = { ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount };
+  const flats = b.floorUse === "flats" && b.floors > 1;
+  const alloc = allocate(b, []);
+  return alloc.map((a, li) => {
+    const spec = customOn(b) ? b.custom![li] : null;
+    const rooms = spec?.rooms?.length === a.beds.length ? spec.rooms : autoRooms(b, li, a.beds, a.baths, flats);
+    return { level: levelName(li), rooms: rooms.map((r, i) => ({ ...r, name: a.beds[i], type: bedTypeOf(a.beds[i]) })) };
   });
 }
 
@@ -770,6 +819,8 @@ export function floorSummary(input: HomeBrief): { level: string; text: string }[
       if (names.length) parts.push(names.join(", "));
       if (f.beds) parts.push(`${f.beds} bed${f.beds > 1 ? "s" : ""}`);
       parts.push(`${Math.max(1, f.baths)} bath${f.baths > 1 ? "s" : ""}`);
+      const dress = f.rooms?.filter((x) => x.dressing).length ?? 0;
+      if (dress) parts.push(`${dress} dressing`);
       if (li === 0 && f.spaces.includes("parking")) parts.push(b.parking === "bike" ? "bike parking" : b.parking === "two-cars" ? "2 cars" : "car parking");
       if (li === 0 && f.spaces.includes("sitout")) parts.push("sit-out");
       if (li === 0 && f.spaces.includes("garden")) parts.push("garden");
