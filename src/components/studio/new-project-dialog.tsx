@@ -47,9 +47,9 @@ export function NewProjectDialog({ open, onClose, onLevels, onPlan, onFloorPlans
   React.useEffect(() => { if (open && startWith) setMode(startWith); }, [open, startWith]);
   const title = mode === "talk" ? "Talk to your architect" : mode === "room" ? "Start with one room" : mode === "plans" ? "Your floor plans" : "New design";
   return (
-    <Dialog open={open} onClose={close} title={title} description={mode === "start" ? "How would you like to begin?" : undefined} fullScreen>
+    <Dialog open={open} onClose={close} title={title} description={mode === "start" ? "How would you like to begin?" : undefined} sheet>
       {mode === "start" && (
-        <div className="grid content-start gap-2 md:grid-cols-2 md:gap-3" data-testid="new-start">
+        <div className="grid content-start gap-2 @xl:grid-cols-2 @xl:gap-3" data-testid="new-start">
           <OptionCard testId="new-guided" icon={<ListChecks className="size-4.5" />} title="Guided setup" description="One question at a time, then a requirements brief to check and download" selected={false} onClick={() => { setStartAt(0); setMode("guided"); }} />
           <OptionCard testId="new-voice" icon={<Mic className="size-4.5" />} title="Talk to my architect" description="Say or type what you need. I fill in the answers for you to check." selected={false} onClick={() => setMode("talk")} />
           {onFloorPlans && <OptionCard testId="new-plans" icon={<Layers className="size-4.5" />} title="I already have floor plans" description="One plan per floor, or one DWG with every floor. Arrange them floor by floor and we build the model" selected={false} onClick={() => setMode("plans")} />}
@@ -148,7 +148,7 @@ function RoomWizard({ onDone, onExit }: { onDone: (p: Plan) => void; onExit: () 
   return (
     <div className="space-y-4" data-testid="room-wizard">
       <ol className="flex gap-1">{steps.map((s, i) => <li key={s} className={cn("flex-1 rounded-full py-1 text-center text-[11px]", i === step ? "bg-pink-500 text-white" : i < step ? "bg-pink-500/20 text-pink-200" : "bg-secondary text-muted-foreground")}>{i + 1}. {s}</li>)}</ol>
-      {step === 0 && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">{ROOM_TYPES.map((t, i) => <button key={t.name} onClick={() => { setType(i); setW(t.size[0]); setH(t.size[1]); setStep(1); }} className={cn("rounded-xl border p-4 text-left text-sm", type === i ? "border-pink-500 bg-pink-500/10" : "border-border hover:bg-secondary")}>{t.name}<span className="block text-xs text-muted-foreground">{t.furniture.length} pieces placed for you</span></button>)}</div>}
+      {step === 0 && <div className="grid grid-cols-2 gap-2 @md:grid-cols-3 @2xl:grid-cols-4">{ROOM_TYPES.map((t, i) => <button key={t.name} onClick={() => { setType(i); setW(t.size[0]); setH(t.size[1]); setStep(1); }} className={cn("rounded-xl border p-4 text-left text-sm", type === i ? "border-pink-500 bg-pink-500/10" : "border-border hover:bg-secondary")}>{t.name}<span className="block text-xs text-muted-foreground">{t.furniture.length} pieces placed for you</span></button>)}</div>}
       {step === 1 && (
         <div className="grid max-w-md gap-3">
           <Row label="Width"><RoomLen mm={w} onMm={setW} testId="room-w" /></Row>
@@ -157,7 +157,7 @@ function RoomWizard({ onDone, onExit }: { onDone: (p: Plan) => void; onExit: () 
         </div>
       )}
       {step === 2 && <ColourDetect onApply={(s) => { setPalette({ wall: s.wall.id, accent: s.accent.id, floor: s.floor.id, fabric: s.fabric.id }); setStep(3); }} />}
-      {step === 3 && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">{STYLES.map((s) => <button key={s.id} onClick={() => { setStyle(s.id); setPalette(null); setStep(4); }} className={cn("rounded-xl border p-3 text-left text-xs", style === s.id ? "border-pink-500 bg-pink-500/10" : "border-border hover:bg-secondary")}><span className="mb-2 flex h-6 overflow-hidden rounded">{s.swatch.map((c) => <span key={c} className="flex-1" style={{ background: c }} />)}</span><b className="text-sm">{s.name}</b><span className="block text-muted-foreground">{s.blurb}</span></button>)}</div>}
+      {step === 3 && <div className="grid grid-cols-2 gap-2 @md:grid-cols-3 @2xl:grid-cols-4">{STYLES.map((s) => <button key={s.id} onClick={() => { setStyle(s.id); setPalette(null); setStep(4); }} className={cn("rounded-xl border p-3 text-left text-xs", style === s.id ? "border-pink-500 bg-pink-500/10" : "border-border hover:bg-secondary")}><span className="mb-2 flex h-6 overflow-hidden rounded">{s.swatch.map((c) => <span key={c} className="flex-1" style={{ background: c }} />)}</span><b className="text-sm">{s.name}</b><span className="block text-muted-foreground">{s.blurb}</span></button>)}</div>}
       {step === 4 && <div className="rounded-lg border border-border p-3 text-sm"><p><b>{plan.name}</b> · {formatFtIn(w)} × {formatFtIn(h)} · {plan.furniture.length} pieces · {STYLES.find((s) => s.id === style)?.name}{palette ? " + your photo palette" : ""}</p><p className="mt-1 text-xs text-muted-foreground">Opens in the studio in 3D. Nothing is saved to the cloud until you choose to save.</p></div>}
       <div className="flex justify-between border-t border-border pt-3">
         <Button variant="ghost" onClick={() => (step === 0 ? onExit() : setStep((s) => s - 1))}>Back</Button>

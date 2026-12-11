@@ -213,7 +213,7 @@ export function toBrief(r: Requirements): HomeBrief {
     style: r.style,
     facade: r.facade === "Architect decides" ? undefined : r.facade,
     ...setbacks(r),
-    ...(custom ? { custom, bedrooms: custom.reduce((t, f) => t + f.beds, 0), bathrooms: custom.reduce((t, f) => t + Math.max(1, f.baths), 0) } : {}),
+    ...(custom ? { custom, bedrooms: custom.reduce((t, f) => t + f.beds, 0), bathrooms: Math.max(1, custom.reduce((t, f) => t + Math.max(0, f.baths), 0)) } : {}),
   };
 }
 
@@ -231,16 +231,16 @@ export function syncFloorPlan(r: Requirements): Requirements {
   const g = plan[0].spaces;
   return {
     ...r, floorPlan: plan,
-    bedrooms: Math.max(1, plan.reduce((t, f) => t + f.beds, 0)), bathrooms: plan.reduce((t, f) => t + Math.max(1, f.baths), 0),
+    bedrooms: Math.max(1, plan.reduce((t, f) => t + f.beds, 0)), bathrooms: Math.max(1, plan.reduce((t, f) => t + Math.max(0, f.baths), 0)),
     dining: any("dining"), drawingRoom: any("drawing"), mandir: any("puja"), study: any("study"), utility: any("utility"), store: any("store"),
     sitout: g.includes("sitout"), garden: g.includes("garden"), parking: g.includes("parking") ? (r.parking === "none" ? "car" : r.parking) : "none",
   };
 }
 
-/** A floor's bedroom count follows its bedroom list, and it has at least one bath and one per attached bedroom. */
+/** A floor's bedroom count follows its bedroom list, and it has a bath for every attached bedroom (none otherwise, if the client wants). */
 export function tidyFloor(f: FloorSpec): FloorSpec {
   if (!f.rooms) return f;
-  return { ...f, beds: f.rooms.length, baths: Math.max(1, attachedOn(f), Math.round(f.baths)) };
+  return { ...f, beds: f.rooms.length, baths: Math.max(0, attachedOn(f), Math.round(f.baths)) };
 }
 
 /** Turn a space on (it goes on the floor where it usually sits) or off (off every floor). */

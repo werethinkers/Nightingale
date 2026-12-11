@@ -505,7 +505,7 @@ function AddBedroom({ onAdd, onCancel, testId }: { onAdd: (b: BedSpec) => void; 
           </div>
         ))}
       </div>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <div className="mt-3 grid gap-3 @md:grid-cols-2">
         <div><p className="mb-1.5 flex items-center gap-1.5 text-sm font-medium"><Bath className="size-4 text-muted-foreground" />Attached bathroom?</p><Chips testId={`${testId}-attached`} value={b.attached ? "yes" : "no"} onChange={(v) => setB({ ...b, attached: v === "yes" })} options={yes} /></div>
         <div><p className="mb-1.5 flex items-center gap-1.5 text-sm font-medium"><Shirt className="size-4 text-muted-foreground" />Dressing area?</p><Chips testId={`${testId}-dressing`} value={b.dressing ? "yes" : "no"} onChange={(v) => setB({ ...b, dressing: v === "yes" })} options={yes} /></div>
       </div>
@@ -548,11 +548,11 @@ function FloorPlanner({ req: r, set, gen }: BodyProps) {
   const dropRoom = (li: number, i: number) => edit(li, (f) => ({ ...f, rooms: (f.rooms ?? []).filter((_, j) => j !== i), baths: f.baths - (f.rooms?.[i]?.attached ? 1 : 0) }));
   const fits = gen.plans.length > 0 && gen.report.ok;
   const warn = gen.report.warnings.find((w) => /No floor has/.test(w));
-  const totals = { beds: specs.reduce((t, f) => t + f.beds, 0), baths: specs.reduce((t, f) => t + Math.max(1, f.baths), 0) };
+  const totals = { beds: specs.reduce((t, f) => t + f.beds, 0), baths: specs.reduce((t, f) => t + Math.max(0, f.baths), 0) };
   return (
     <div data-testid="floor-editor">
       <div className={cn("mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs", fits && !warn ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-200")} data-testid="floor-fit">
-        <span>{!fits ? `This is more than the plot holds: ${gen.report.errors[0] ?? "try fewer rooms on a floor"}` : warn ?? `✓ Everything fits: ${totals.beds} bedrooms and ${totals.baths} bathrooms over ${floorLabel(r.floors)}.`}</span>
+        <span>{!fits ? `This is more than the plot holds: ${gen.report.errors[0] ?? "try fewer rooms on a floor"}` : warn ?? `✓ Everything fits: ${totals.beds} bedroom${totals.beds === 1 ? "" : "s"} and ${totals.baths} bathroom${totals.baths === 1 ? "" : "s"} over ${floorLabel(r.floors)}.`}</span>
         {r.floorPlan && <button type="button" onClick={() => set("floorPlan", null)} className="flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground" data-testid="floor-reset"><RotateCcw className="size-3" />Reset to suggested</button>}
       </div>
       <div className="space-y-2" data-testid="floor-summary">
@@ -560,7 +560,7 @@ function FloorPlanner({ req: r, set, gen }: BodyProps) {
           const on = open === li;
           const rooms = f.rooms ?? [];
           const attached = rooms.filter((x) => x.attached).length;
-          const common = Math.max(0, Math.max(1, f.baths) - attached);
+          const common = Math.max(0, f.baths - attached);
           const cards = li === 0 ? GROUND_CARDS : UPPER_CARDS;
           const spaces = cards.filter((c) => f.spaces.includes(c.k));
           return (
@@ -570,7 +570,7 @@ function FloorPlanner({ req: r, set, gen }: BodyProps) {
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-semibold">{levelName(li)}</span>
                   <span className="mt-1 flex flex-nowrap gap-1 overflow-x-auto [scrollbar-width:none]">
-                    {[`${rooms.length} bedroom${rooms.length === 1 ? "" : "s"}`, `${Math.max(1, f.baths)} bath${f.baths > 1 ? "s" : ""}`, ...spaces.map((c) => c.title)].map((t) => <span key={t} className="shrink-0 whitespace-nowrap rounded-md bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground">{t}</span>)}
+                    {[`${rooms.length} bedroom${rooms.length === 1 ? "" : "s"}`, f.baths > 0 ? `${f.baths} bath${f.baths > 1 ? "s" : ""}` : "No bath", ...spaces.map((c) => c.title)].map((t) => <span key={t} className="shrink-0 whitespace-nowrap rounded-md bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground">{t}</span>)}
                   </span>
                 </span>
                 <span className="hidden shrink-0 text-xs text-primary sm:inline">{on ? "Done" : "Customise"}</span>
@@ -579,7 +579,7 @@ function FloorPlanner({ req: r, set, gen }: BodyProps) {
               {on && (
                 <div className="space-y-5 border-t border-border p-3 sm:p-4" data-testid={`floor-grid-${li}`}>
                   <Section icon={BedDouble} title="Bedrooms" note={rooms.length ? `${rooms.length} on this floor` : "None on this floor"}>
-                    <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                    <div className="grid gap-2 @xl:grid-cols-2">
                       {rooms.map((b, i) => <BedroomCard key={i} testId={`floor-${li}-bed-${i}`} name={named[li]?.rooms[i]?.name ?? BED_TYPES[b.type].label} spec={b} onChange={(x) => setRoom(li, i, x)} onRemove={() => dropRoom(li, i)} />)}
                       {rooms.length < MAX_PER_FLOOR && adding !== li && (
                         <button type="button" onClick={() => setAdding(li)} className="flex min-h-20 items-center justify-center gap-2 rounded-xl border border-dashed border-border text-sm text-muted-foreground hover:border-primary/60 hover:text-foreground" data-testid={`floor-${li}-add-bed`}>
@@ -589,13 +589,13 @@ function FloorPlanner({ req: r, set, gen }: BodyProps) {
                     </div>
                     {adding === li && <AddBedroom testId={`floor-${li}-new-bed`} onCancel={() => setAdding(null)} onAdd={(b) => { edit(li, (x) => ({ ...x, rooms: [...(x.rooms ?? []), b], baths: x.baths + (b.attached ? 1 : 0) })); setAdding(null); }} />}
                   </Section>
-                  <Section icon={Bath} title="Bathrooms" note={`${attached} attached to bedrooms, ${common} common`}>
+                  <Section icon={Bath} title="Bathrooms" note={f.baths ? `${attached} attached to bedrooms, ${common} common` : "None on this floor"}>
                     <div className="max-w-md">
-                      <Counter label="Common bathrooms" hint="Shared, off the passage or living" value={common} min={attached ? 0 : 1} max={3} onChange={(v) => edit(li, (x) => ({ ...x, baths: attached + v }))} testId={`floor-${li}-common`} />
+                      <Counter label="Common bathrooms" hint="Shared, off the passage or living" value={common} min={0} max={3} onChange={(v) => edit(li, (x) => ({ ...x, baths: attached + v }))} testId={`floor-${li}-common`} />
                     </div>
                   </Section>
                   <Section icon={LayoutGrid} title="Other spaces" note="Tap to add or remove">
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-2 @md:grid-cols-3 @2xl:grid-cols-4">
                       {cards.map((c) => (
                         <PictureCard key={c.k} testId={`floor-${li}-${c.k}`} picture={<RoomArt kind={c.art} />} title={c.title} sub={c.sub} selected={f.spaces.includes(c.k)} onClick={() => flip(li, c.k)} />
                       ))}
@@ -645,7 +645,7 @@ function Spaces({ req: r, set, setReq, gen }: BodyProps) {
         {fits ? `✓ Everything fits on your ${Math.round(r.plotW / MM_PER_FT)} × ${Math.round(r.plotD / MM_PER_FT)} ft plot over ${floorLabel(r.floors)}.` : `This is more than the plot holds: ${gen.report.errors[0] ?? "try fewer rooms or another floor"}`}
       </div>
       {byFloor && <Tip testId="spaces-by-floor">You chose the rooms floor by floor. A change here goes on the floor where that space usually sits, and you can move it on the Plan each floor screen.</Tip>}
-      <div className={cn("grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4", byFloor && "mt-3")}>
+      <div className={cn("grid grid-cols-2 gap-2 @md:grid-cols-3 @2xl:grid-cols-4", byFloor && "mt-3")}>
         <PictureCard testId="space-bedrooms" picture={<RoomArt kind="bedroom" />} title={`Bedrooms (${r.bedrooms})`} sub={flats ? "Per flat" : `${r.bathrooms} bathrooms`} selected onClick={() => undefined}>
           <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-black/55 p-0.5">
             <button type="button" aria-label="Fewer bedrooms" disabled={r.bedrooms <= 1} onClick={() => beds(-1)} className="grid size-5 place-items-center rounded-full text-white disabled:opacity-30" data-testid="beds-minus"><Minus className="size-3" /></button>
@@ -690,7 +690,7 @@ function KeySpaces({ req: r, set }: BodyProps) {
       <div className="mt-4">
         {tab === "kitchen" && <>
           <p className="mb-2 text-sm font-medium">What kind of kitchen do you prefer?</p>
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-4">
             {kitchens.map((k) => <PictureCard key={k} testId={`kitchen-${k}`} picture={<RoomArt kind={`kitchen-${k}`} />} title={KITCHEN[k].label} sub={KITCHEN[k].sub} selected={r.kitchen === k} onClick={() => set("kitchen", k)} />)}
           </div>
           <button type="button" onClick={() => set("kitchen", "architect")} aria-pressed={r.kitchen === "architect"} data-testid="kitchen-architect"
@@ -703,7 +703,7 @@ function KeySpaces({ req: r, set }: BodyProps) {
         </>}
         {tab === "living" && <>
           <p className="mb-2 text-sm font-medium">What should the living room be like?</p>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
             {(Object.keys(LIVING) as LivingType[]).map((k) => <PictureCard key={k} testId={`living-${k}`} picture={<RoomArt kind={`living-${k}`} />} title={LIVING[k].label} sub={LIVING[k].sub} selected={r.livingType === k} onClick={() => set("livingType", k)} />)}
           </div>
           {r.livingType === "formal" && <Tip>A formal living adds a drawing room for guests, apart from the family area.</Tip>}
@@ -752,8 +752,8 @@ function Connections({ r, set }: { r: Requirements; set: Setter }) {
         {!r.connections.length && <p className="text-sm text-muted-foreground">No preferences yet.</p>}
       </div>
       <Label>Add a preference</Label>
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 @md:grid-cols-[1fr_auto]">
+        <div className="grid gap-2 @md:grid-cols-3">
           <select className={sel} value={a} onChange={(e) => setA(e.target.value)} aria-label="First space">{SPACE_NAMES.map((n) => <option key={n}>{n}</option>)}</select>
           <select className={sel} value={how} onChange={(e) => setHow(e.target.value as Connection["how"])} aria-label="How">{(Object.keys(HOW) as Connection["how"][]).map((h) => <option key={h} value={h}>{HOW[h]}</option>)}</select>
           <select className={sel} value={b} onChange={(e) => setB(e.target.value)} aria-label="Second space">{SPACE_NAMES.map((n) => <option key={n}>{n}</option>)}</select>

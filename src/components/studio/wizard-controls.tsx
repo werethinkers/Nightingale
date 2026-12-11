@@ -40,7 +40,7 @@ export function OptionGrid<T extends string | number>({
 }: { options: { value: T; label: string; sub?: string; swatch?: string[] }[]; value: T | T[]; onChange: (v: T) => void; columns?: 1 | 2 | 3; multiple?: boolean }) {
   const isOn = (v: T) => (multiple ? (value as T[]).includes(v) : value === v);
   return (
-    <div className={cn("grid gap-2", columns === 1 ? "grid-cols-1" : columns === 3 ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-2")}>
+    <div className={cn("grid gap-2", columns === 1 ? "grid-cols-1" : columns === 3 ? "grid-cols-2 @md:grid-cols-3" : "grid-cols-2")}>
       {options.map((o) => (
         <button key={String(o.value)} type="button" onClick={() => onChange(o.value)} aria-pressed={isOn(o.value)}
           className={cn("rounded-xl border p-3 text-left transition-colors", isOn(o.value) ? "border-primary bg-primary/10" : "border-border bg-card/60 hover:bg-secondary")}>

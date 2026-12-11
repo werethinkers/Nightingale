@@ -183,12 +183,64 @@ export const useStudio = create<State>((set, get) => ({
   },
 }));
 
-export function saveLocal(p: Plan) {
-  try { localStorage.setItem(LS_KEY, JSON.stringify(p)); } catch { /* quota: underlay images can be large */ }
+const strip = ({ building: _b, ...p }: Plan): Plan => p; // eslint-disable-line @typescript-eslint/no-unused-vars
+
+/** The whole design as one saved object: the open floor, plus every floor and the brief when it has more than one. */
+export function bundle(st: Pick<State, "plan" | "levels" | "levelIndex" | "requirements"> = useStudio.getState()): Plan {
+  const plan = strip(st.plan);
+  if (!st.levels?.length) return st.requirements ? { ...plan, building: { levels: [plan], levelIndex: 0, requirements: st.requirements } } : plan;
+  const levels = st.levels.map((l, i) => strip(i === st.levelIndex ? st.plan : l));
+  return { ...plan, building: { levels, levelIndex: st.levelIndex, requirements: st.requirements } };
 }
-export function loadLocal(): Plan | null {
+
+/** Open a saved design: all its floors when it was saved with them, else the one plan. */
+export function restore(saved: Plan) {
+  const b = saved.building;
+  if (b?.levels?.length) {
+    const levels = b.levels.map((l) => migrate(strip(l)));
+    const i = Math.min(Math.max(0, b.levelIndex ?? 0), levels.length - 1);
+    useStudio.getState().setPlan(levels[i], { resetHistory: true });
+    useStudio.setState({ levels: levels.length > 1 ? levels : null, levelIndex: levels.length > 1 ? i : 0, requirements: b.requirements ?? null });
+  } else useStudio.getState().setPlan(strip(saved), { resetHistory: true });
+}
+
+// The browser copy lives in IndexedDB, which holds plans with floor-plan pictures; localStorage (about 5 MB)
+// is only the fallback, and was silently dropping big designs before.
+const DB = "nightingale", STORE = "kv";
+function idb(): Promise<IDBDatabase> {
+  return new Promise((ok, fail) => {
+    if (typeof indexedDB === "undefined") { fail(new Error("no IndexedDB")); return; }
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => fail(r.error);
+  });
+}
+async function idbDo<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await idb();
   try {
-    const t = localStorage.getItem(LS_KEY) ?? localStorage.getItem("nightingale:plan:v1");
-    return t ? migrate(JSON.parse(t)) : null;
-  } catch { return null; }
+    return await new Promise<T>((ok, fail) => {
+      const tx = db.transaction(STORE, mode), req = fn(tx.objectStore(STORE));
+      tx.oncomplete = () => ok(req.result);
+      tx.onerror = tx.onabort = () => fail(tx.error ?? req.error);
+    });
+  } finally { db.close(); }
+}
+
+/** Save the design on this device. Resolves false when the browser refused it (storage full or blocked). */
+export async function saveLocal(p: Plan = bundle()): Promise<boolean> {
+  const text = JSON.stringify(p);
+  try {
+    await idbDo("readwrite", (s) => s.put(text, LS_KEY));
+    try { localStorage.removeItem(LS_KEY); } catch { /* the IndexedDB copy is the one we read first */ }
+    return true;
+  } catch {
+    try { localStorage.setItem(LS_KEY, text); return true; } catch { return false; }
+  }
+}
+export async function loadLocal(): Promise<Plan | null> {
+  let t: string | null | undefined;
+  try { t = await idbDo<string | undefined>("readonly", (s) => s.get(LS_KEY) as IDBRequest<string | undefined>); } catch { /* fall back below */ }
+  try { t ??= localStorage.getItem(LS_KEY) ?? localStorage.getItem("nightingale:plan:v1"); } catch { /* private mode */ }
+  try { return t ? migrate(JSON.parse(t)) : null; } catch { return null; }
 }

@@ -96,6 +96,9 @@ export type Plan = {
   notes?: string[];
   /** Products picked in the Options page: room × category → product (qty from the plan unless set). */
   picks?: { roomId: string; category: import("./products").ProductCategory; productId: string; qty?: number }[];
+  /** Only on a saved design: every floor of the building, the floor that was open and the requirements brief,
+   *  so a multi-floor design comes back whole. The open floor's own fields are the plan itself. */
+  building?: { levels: Plan[]; levelIndex: number; requirements?: { text: string; fileName: string } | null };
 };
 
 let idSeq = 0;

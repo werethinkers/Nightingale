@@ -49,7 +49,7 @@ export default function ProjectsPage() {
     setFirm(f as Firm | null);
     if (f) { const { data: m } = await sb.from("ng_firm_members").select("*").eq("firm_id", f.id).order("invited_at"); setMembers((m as Member[]) ?? []); }
   }, []);
-  React.useEffect(() => { document.title = "Projects · Nightingale"; setLocal(loadLocal()); load(); }, [load]);
+  React.useEffect(() => { document.title = "Projects · Nightingale"; loadLocal().then(setLocal); load(); }, [load]);
 
   const del = async (id: string) => {
     if (!confirm("Delete this project from the cloud? This cannot be undone.")) return;

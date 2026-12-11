@@ -219,9 +219,8 @@ function allocate(b: HomeBrief, warn: string[]): FloorAlloc[] {
     });
   }
   if (customOn(b)) {
-    const short = b.custom!.map((f, li) => (f.baths < 1 ? levelName(li) : "")).filter(Boolean);
-    if (short.length) warn.push(`Every floor needs a bathroom, so ${short.join(" and ").toLowerCase()} get${short.length > 1 ? "" : "s"} one.`);
-    return counts.map((c, li) => ({ beds: beds[li], baths: Math.max(1, attachedOn(b.custom![li]), Math.round(b.custom![li].baths)), hall: li === 0 ? "living" : c > 0 ? "lounge" : "hall" }));
+    // the client decides: a floor may have no bathroom at all
+    return counts.map((c, li) => ({ beds: beds[li], baths: Math.max(0, attachedOn(b.custom![li]), Math.round(b.custom![li].baths)), hall: li === 0 ? "living" : c > 0 ? "lounge" : "hall" }));
   }
   // bathrooms: every floor needs one; the rest go where the bedrooms are, master's floor first
   let baths = b.bathrooms;
@@ -336,6 +335,8 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   });
   const common = bathsHere - used;
   for (let i = 0; i < common; i++) priv.push({ name: common > 1 ? `Common Toilet ${i + 1}` : bedsHere ? "Common Toilet" : "Toilet", kind: "toilet", area: 3, minW: 1500, minD: 1500 });
+  // nothing chosen for this floor: leave it as one open space to fit out later
+  if (spec && !pub.length && !priv.length) pub.push({ name: "Open hall", kind: "other", area: 18, minW: 3000, minD: 3000 });
   return { front, pub, priv };
 }
 
@@ -430,6 +431,15 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
     leftCells.splice(leftCells.indexOf(mv), 1); rightCells.push(mv);
     if (!fitsR()) { rightCells.pop(); leftCells.push(mv); break; }
   }
+  // a side left with nothing on it (a floor the client kept light): fill it so the floor still tiles
+  const FRONT = ["sitout", "garden", "porch", "balcony"];
+  if (!leftCells.length) {
+    const movable = rightCells.filter((c) => !FRONT.includes(c.kind) && c.kind !== "living");
+    const mv = movable.length > 0 && rightCells.filter((c) => !FRONT.includes(c.kind)).length > 1 ? movable.at(-1) : undefined;
+    if (mv) { rightCells.splice(rightCells.indexOf(mv), 1); leftCells.push(mv); }
+    else leftCells.push({ name: "Open space", kind: "other", area: 12, minW: 3000, minD: 3000 });
+  }
+  if (!rightCells.some((c) => !FRONT.includes(c.kind))) rightCells.push({ name: "Open hall", kind: "other", area: 12, minW: 2400, minD: 3000 });
   const stack = (cells: Cell[], x: number, w: number, len: number): LRect[] => {
     // front cells at the bottom (high y), then the rest going back
     const kept = [...cells];
@@ -487,6 +497,7 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
 
   // ---- room programme for this floor (shared with the spine layout) ----
   const pub: Cell[] = prog.pub.filter((c) => c.kind !== "utility").map((c) => c.kind === "kitchen" && prog.pub.some((u) => u.kind === "utility") ? { ...c, area: c.area + 2.4, split: [{ name: "Utility", kind: "utility" as RoomKind, depth: 1500 }] } : c);
+  if (!pub.length) pub.push({ name: "Open hall", kind: "other", area: 12, minW: 2400, minD: 3000 });
   // living goes last so it sits at the front corner
   pub.sort((a2, b2) => (a2.kind === "living" ? 1 : 0) - (b2.kind === "living" ? 1 : 0));
   const priv: Cell[] = [];
@@ -547,6 +558,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   if (errors.length) return { plans: [], report: { ok: false, errors, warnings, checks: [], vastu: [] } };
   if (customOn(brief)) {
     if (!brief.custom!.some((f) => f.spaces.includes("kitchen"))) warnings.push("No floor has a kitchen.");
+    if (!brief.custom!.some((f) => Math.round(f.baths) > 0 || attachedOn(f) > 0)) warnings.push("No floor has a bathroom.");
     if (!brief.custom!.some((f) => f.spaces.includes("living") || f.spaces.includes("hall") || f.spaces.includes("lounge"))) warnings.push("No floor has a living room, lounge or hall.");
   }
 
@@ -571,7 +583,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   }
   const { laid, alloc } = res;
   warnings.push(...res.warn);
-  if (!flats && F > 1) {
+  if (!flats && F > 1 && !customOn(brief)) {
     const empty = alloc.map((a, li) => (li > 0 && !a.beds.length ? levelName(li) : "")).filter(Boolean);
     if (empty.length) warnings.push(`${empty.join(", ")} ${empty.length > 1 ? "have" : "has"} no bedroom with ${brief.bedrooms} bedroom${brief.bedrooms > 1 ? "s" : ""}, so ${empty.length > 1 ? "they hold" : "it holds"} a multipurpose hall.`);
   }
@@ -818,7 +830,7 @@ export function floorSummary(input: HomeBrief): { level: string; text: string }[
       const names = SPACE_ORDER.filter((k) => f.spaces.includes(k) && !GROUND_ONLY.includes(k)).map((k) => SPACE_LABEL[k]);
       if (names.length) parts.push(names.join(", "));
       if (f.beds) parts.push(`${f.beds} bed${f.beds > 1 ? "s" : ""}`);
-      parts.push(`${Math.max(1, f.baths)} bath${f.baths > 1 ? "s" : ""}`);
+      parts.push(f.baths > 0 ? `${f.baths} bath${f.baths > 1 ? "s" : ""}` : "no bath");
       const dress = f.rooms?.filter((x) => x.dressing).length ?? 0;
       if (dress) parts.push(`${dress} dressing`);
       if (li === 0 && f.spaces.includes("parking")) parts.push(b.parking === "bike" ? "bike parking" : b.parking === "two-cars" ? "2 cars" : "car parking");

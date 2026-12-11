@@ -17,7 +17,7 @@ export default function ARPage() {
   const [xr, setXr] = React.useState<boolean | null>(null);
   const [mode, setMode] = React.useState<"360" | "ar">("360");
   React.useEffect(() => {
-    setPlan(loadLocal() ?? sampleImagePlan());
+    loadLocal().then((p) => setPlan(p ?? sampleImagePlan()));
     const nx = (navigator as Navigator & { xr?: { isSessionSupported: (m: string) => Promise<boolean> } }).xr;
     if (nx) nx.isSessionSupported("immersive-ar").then(setXr).catch(() => setXr(false)); else setXr(false);
   }, []);

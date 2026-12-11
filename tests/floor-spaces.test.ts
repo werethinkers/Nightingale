@@ -105,3 +105,35 @@ describe("bedroom kinds, attached baths and dressing", () => {
     expect(tidyFloor({ beds: 0, baths: 0, spaces: [], rooms: [{ type: "master", attached: true, dressing: false }, { type: "bedroom", attached: true, dressing: false }] })).toMatchObject({ beds: 2, baths: 2 });
   });
 });
+
+describe("a floor without a bathroom or any other room", () => {
+  it("keeps a floor at no bathroom when the client asks for none", () => {
+    expect(tidyFloor({ beds: 1, baths: 0, spaces: ["lounge"], rooms: [{ type: "bedroom", attached: false, dressing: false }] }).baths).toBe(0);
+    const r = syncFloorPlan(req({
+      floors: 2,
+      floorPlan: [
+        { beds: 0, baths: 1, spaces: ["living", "kitchen", "dining"], rooms: [] },
+        { beds: 2, baths: 0, spaces: ["lounge"], rooms: [{ type: "master", attached: false, dressing: false }, { type: "kids", attached: false, dressing: false }] },
+      ],
+    }));
+    const g = generateHome(toBrief(r));
+    expect(g.report.ok).toBe(true);
+    const upper = names(g.plans[1]);
+    expect(upper).not.toMatch(/toilet/);
+    expect(g.report.warnings.join(" ")).not.toMatch(/needs a bathroom/);
+    expect(floorSummary(toBrief(r))[1].text).toContain("no bath");
+  });
+
+  it("plans a floor that has nothing chosen on it", () => {
+    const r = syncFloorPlan(req({
+      floors: 2,
+      floorPlan: [
+        { beds: 1, baths: 1, spaces: ["living", "kitchen"], rooms: [{ type: "master", attached: true, dressing: false }] },
+        { beds: 0, baths: 0, spaces: [], rooms: [] },
+      ],
+    }));
+    const g = generateHome(toBrief(r));
+    expect(g.plans).toHaveLength(2);
+    expect(names(g.plans[1])).not.toMatch(/toilet|bedroom/);
+  });
+});
