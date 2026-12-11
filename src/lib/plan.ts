@@ -87,6 +87,8 @@ export type Plan = {
   city: string;
   facing?: Side;
   style?: string;
+  /** Outside look shown in the elevation, e.g. "Contemporary with louvers". */
+  facade?: string;
   revision: string;
   status?: "in-progress" | "client-review" | "approved" | "archived";
   underlay?: Underlay;

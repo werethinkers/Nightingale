@@ -194,6 +194,9 @@ export function boqRows(plan: Plan, marginRate = 0.25) {
   return { c, rows: c.lines.map((l, i) => ({ sno: i + 1, room: l.room, scope: l.scope, item: l.item, qty: +l.qty.toFixed(2), unit: l.unit, rate: l.qty ? Math.round((l.material + l.labour) / l.qty) : 0, material: l.material, labour: l.labour, gst: l.gst, total: l.total, note: l.rateNote })) };
 }
 export async function exportBoqXlsx(plan: Plan, marginRate = 0.25) {
+  download(await boqXlsxBlob(plan, marginRate), `${safe(plan.name)}-BOQ-rev${plan.revision}.xlsx`);
+}
+export async function boqXlsxBlob(plan: Plan, marginRate = 0.25): Promise<Blob> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook(); wb.creator = "Nightingale";
   const { c, rows } = boqRows(plan, marginRate);
@@ -226,9 +229,12 @@ export async function exportBoqXlsx(plan: Plan, marginRate = 0.25) {
   for (const r of plan.rooms) rs.addRow({ n: r.name, w: Math.round(r.w), h: Math.round(r.h), a: +roomAreaSqm(r).toFixed(2), s: +roomAreaSqft(r).toFixed(1), wall: wallMat(plan, r).name, floor: floorMat(plan, r).name });
   rs.getRow(1).font = { bold: true };
   const buf = await wb.xlsx.writeBuffer();
-  download(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `${safe(plan.name)}-BOQ-rev${plan.revision}.xlsx`);
+  return new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 export async function exportBoqPdf(plan: Plan, marginRate = 0.25) {
+  download(await boqPdfBlob(plan, marginRate), `${safe(plan.name)}-BOQ-rev${plan.revision}.pdf`, "application/pdf");
+}
+export async function boqPdfBlob(plan: Plan, marginRate = 0.25): Promise<Blob> {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const { c, rows } = boqRows(plan, marginRate);
@@ -245,7 +251,7 @@ export async function exportBoqPdf(plan: Plan, marginRate = 0.25) {
   }
   y += 3; doc.line(120, y - 3, 198, y - 3); doc.setFont("helvetica", "bold");
   for (const [k, v] of [["Materials", c.material], ["Labour", c.labour], ["GST 18%", c.gst], ["Total", c.total]] as const) { if (y > 285) { doc.addPage(); y = 15; } doc.text(k, 130, y); doc.text(pdfText(formatINR(v)), 198, y, { align: "right" }); y += 5; }
-  download(doc.output("blob"), `${safe(plan.name)}-BOQ-rev${plan.revision}.pdf`, "application/pdf");
+  return doc.output("blob");
 }
 
 // ------------------------------------------------------------------ referral image

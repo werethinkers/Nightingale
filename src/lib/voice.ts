@@ -18,7 +18,7 @@ import { parseLength, wordsToDigits } from "./units";
 import { STYLES, applyStyle, type StyleId } from "./styles";
 import { briefFromText, type HomeBrief } from "./generator";
 
-export type ViewMode = "2d" | "iso" | "3d" | "ar" | "inspect" | "walk";
+export type ViewMode = "2d" | "iso" | "3d" | "ar" | "inspect" | "walk" | "elevation";
 export type Option = { label: string; command: string };
 
 export type Edit =
@@ -290,10 +290,10 @@ function parseClause(raw: string, ctx: Ctx): ClauseOut {
   // ---- 3. views
   const viewOf = (): ViewMode | null =>
     /\b(iso|isometric|axonometric)\b/.test(text) ? "iso" : /\b(3d|three d|3 d|perspective)\b/.test(text) ? "3d" : /\b(2d|two d|2 d|plan view|top view|floor plan)\b/.test(text) ? "2d"
-      : /\b(ar|augmented|in my room|on my floor)\b/.test(text) ? "ar" : /\b(walk ?through|fly ?through|walk around)\b/.test(text) ? "walk" : null;
+      : /\b(ar|augmented|in my room|on my floor)\b/.test(text) ? "ar" : /\b(walk ?through|fly ?through|walk around)\b/.test(text) ? "walk" : /\b(elevation|facade|fa[cç]ade|front view)\b/.test(text) ? "elevation" : null;
   const v = viewOf();
   if (v && /\b(show|view|switch|open|go|back|see|start)\b|^(iso|3d|2d|ar)$/.test(text) && !/\b(paint|move|add)\b/.test(text))
-    return { edits: [{ kind: "view", mode: v, chip: `view = ${v.toUpperCase()}`, say: { "2d": "Showing the 2D plan.", iso: "Showing the isometric view.", "3d": "Showing 3D perspective.", ar: "Opening AR.", walk: "Starting the walk-through.", inspect: "" }[v] }] };
+    return { edits: [{ kind: "view", mode: v, chip: `view = ${v.toUpperCase()}`, say: { "2d": "Showing the 2D plan.", iso: "Showing the isometric view.", "3d": "Showing 3D perspective.", ar: "Opening AR.", walk: "Starting the walk-through.", elevation: "Showing the front elevation.", inspect: "" }[v] }] };
 
   // ---- 3b. split a room in two (the new wall gets a door; the halves tile the old room exactly)
   if (/\b(split|divide|partition)\b/.test(text) && /\b(two|2|half|halves|parts?|rooms)\b|0\.5/.test(text)) {

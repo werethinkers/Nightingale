@@ -13,9 +13,11 @@ import { wallSegments, wallPieces, type WallSeg } from "@/lib/walls";
 import { materialCanvas } from "@/lib/textures";
 import { CEILINGS } from "@/lib/library";
 import { FurnitureMesh } from "@/components/three/furniture-mesh";
+import { FacadeDressing, FACADE_STYLES, elevationFrame, facadeOf, frontCamera, type ElevationFrame } from "@/components/studio/elevation-3d";
+import { levelName } from "@/lib/generator";
 
 const S = 0.001;
-export type Mode3D = "iso" | "3d" | "walk";
+export type Mode3D = "iso" | "3d" | "walk" | "elevation";
 
 const texCache = new Map<string, THREE.Texture>();
 function floorTex(id: string, w: number, h: number, tileMm: number) {
@@ -269,13 +271,19 @@ function doorCentre(plan: Plan, o: Plan["openings"][number]) {
 
 const SLAB = 150; // mm of floor slab between storeys
 
-export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedId, onSelect, wallsCut = false, className, below = [] }: {
+export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedId, onSelect, wallsCut = false, className, below = [], above = [], onFacade }: {
   plan: Plan; mode?: Mode3D; highlightIds?: string[]; selectedId?: string | null; onSelect?: (id: string | null) => void; wallsCut?: boolean; className?: string;
   /** Floors under this one, ground first: drawn beneath it so the whole building shows. */
   below?: Plan[];
+  /** Floors over this one, drawn only in the elevation so the whole front shows. */
+  above?: Plan[];
+  /** Change the facade treatment shown in the elevation. */
+  onFacade?: (style: string) => void;
 }) {
+  const elev = mode === "elevation";
   const fp = plan.rooms.length ? footprintOf(plan) : { x: 0, y: 0, w: plan.width, h: plan.height };
   const stackH = mode === "walk" ? 0 : below.reduce((t, p) => t + p.wallHeight + SLAB, 0) * S;
+  const ups = elev ? above : [];
   const center = React.useMemo(() => new THREE.Vector3((fp.x + fp.w / 2) * S, 0.8 + stackH / 2, (fp.y + fp.h / 2) * S), [fp.x, fp.y, fp.w, fp.h, stackH]);
   // Room labels render into a layer this component owns; by default drei mounts them inside the
   // canvas container, which the canvas clears first on unmount, so leaving 3D threw removeChild.
@@ -292,6 +300,17 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
   const stack = walk ? [] : below;
   const bases = stack.map((_, i) => stack.slice(0, i).reduce((t, p) => t + p.wallHeight + SLAB, 0));
   const lift = stack.length ? (bases[bases.length - 1] + stack[stack.length - 1].wallHeight + SLAB) * S : 0;
+  const upBases = ups.map((_, i) => lift / S + plan.wallHeight + SLAB + ups.slice(0, i).reduce((t, p) => t + p.wallHeight + SLAB, 0));
+  const storeys = [...stack.map((p, i) => ({ base: bases[i], height: p.wallHeight })), { base: lift / S, height: plan.wallHeight }, ...ups.map((p, i) => ({ base: upBases[i], height: p.wallHeight }))];
+  const frame: ElevationFrame = React.useMemo(() => elevationFrame(fp, plan.facing ?? "s"), [fp.x, fp.y, fp.w, fp.h, plan.facing]); // eslint-disable-line react-hooks/exhaustive-deps
+  const totalH = (storeys[storeys.length - 1].base + storeys[storeys.length - 1].height + SLAB) * S + 1.1;
+  const front = React.useMemo(() => frontCamera(frame, totalH), [frame, totalH]);
+  const style = facadeOf(plan.facade);
+  const wrap = React.useRef<HTMLDivElement>(null);
+  const saveImage = () => {
+    const c = wrap.current?.querySelector("canvas"); if (!c) return;
+    const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = "front-elevation.png"; document.body.appendChild(a); a.click(); a.remove();
+  };
   const start = React.useMemo(() => {
     const inside = plan.rooms.filter((r) => !isOutdoor(r));
     const big = (inside.length ? inside : plan.rooms).slice().sort((a, b) => b.w * b.h - a.w * a.h)[0];
@@ -299,36 +318,61 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
   }, [plan.rooms, center]);
 
   return (
-    <div className={`relative ${className ?? "h-full w-full"}`} data-testid="plan-3d">
+    <div ref={wrap} className={`relative ${className ?? "h-full w-full"}`} data-testid="plan-3d" data-mode={mode}>
       <Canvas shadows gl={{ preserveDrawingBuffer: true, antialias: true, toneMapping: THREE.ACESFilmicToneMapping }} dpr={[1, 2]} onPointerMissed={() => onSelect?.(null)}>
-        <color attach="background" args={["#14141a"]} />
-        {iso
+        <color attach="background" args={[elev ? "#cfdde8" : "#14141a"]} />
+        {elev
+          ? <PerspectiveCamera key="elev" makeDefault position={front.position.toArray()} fov={35} near={0.05} far={600} />
+          : iso
           ? <OrthographicCamera makeDefault position={camPos} zoom={Math.min(1400 / (Math.max(fp.w, fp.h) * S * 1.4), 120)} near={-200} far={500} />
           : <PerspectiveCamera makeDefault position={walk ? [start.x, start.y, start.z] : camPos} fov={walk ? 70 : 42} near={0.05} far={500} />}
-        {walk ? <WalkControls plan={plan} start={start} /> : <OrbitControls target={center} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} />}
+        {walk ? <WalkControls plan={plan} start={start} />
+          : elev ? <OrbitControls key="elev" target={front.target} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} minAzimuthAngle={front.azimuth - 1.1} maxAzimuthAngle={front.azimuth + 1.1} />
+          : <OrbitControls target={center} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} />}
         <Env />
         <hemisphereLight args={["#ffffff", "#5a5048", 0.5]} />
         <directionalLight position={[center.x + 12, 22, center.z + 8]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004}
           shadow-camera-left={-radius} shadow-camera-right={radius} shadow-camera-top={radius} shadow-camera-bottom={-radius} shadow-camera-near={1} shadow-camera-far={80} />
-        {!iso && lights.map((l) => <pointLight key={l.id} position={[l.x * S, lift + Math.min(l.mountH, plan.wallHeight - 100) * S, l.y * S]} intensity={l.lumens / 900} distance={7} decay={2} color={l.cct < 3500 ? "#ffd9a8" : "#f4f1ff"} />)}
+        {!iso && !elev && lights.map((l) => <pointLight key={l.id} position={[l.x * S, lift + Math.min(l.mountH, plan.wallHeight - 100) * S, l.y * S]} intensity={l.lumens / 900} distance={7} decay={2} color={l.cct < 3500 ? "#ffd9a8" : "#f4f1ff"} />)}
 
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[center.x, -0.03, center.z]} receiveShadow>
           <planeGeometry args={[fp.w * S + 20, fp.h * S + 20]} />
-          <meshStandardMaterial color="#25252c" roughness={1} />
+          <meshStandardMaterial color={elev ? "#7f9466" : "#25252c"} roughness={1} />
         </mesh>
         {stack.map((p, i) => (
           <group key={`below-${i}`} position={[0, bases[i] * S, 0]}>
             <PlanModel plan={p} height={p.wallHeight} />
             <mesh position={[(fp.x + fp.w / 2) * S, (p.wallHeight + SLAB / 2) * S, (fp.y + fp.h / 2) * S]} receiveShadow castShadow>
               <boxGeometry args={[fp.w * S, SLAB * S, fp.h * S]} />
-              <meshStandardMaterial color="#6b6660" roughness={0.9} transparent opacity={wallsCut ? 0 : 0.35} />
+              <meshStandardMaterial color={elev ? "#d9d4cc" : "#6b6660"} roughness={0.9} transparent={!elev} opacity={elev ? 1 : wallsCut ? 0 : 0.35} />
             </mesh>
           </group>
         ))}
         <group position={[0, lift, 0]}>
           <PlanModel plan={plan} highlightIds={highlightIds} selectedId={selectedId} onPick={pick} height={height} wallsCut={wallsCut} />
         </group>
-        {plan.rooms.filter((r) => r.w > 1500 && r.h > 1500).map((r) => (
+        {elev && (
+          <>
+            {[...storeys.slice(stack.length)].map((st, i) => (
+              <mesh key={`slab-${i}`} position={[(fp.x + fp.w / 2) * S, (st.base + st.height + SLAB / 2) * S, (fp.y + fp.h / 2) * S]} receiveShadow castShadow>
+                <boxGeometry args={[fp.w * S, SLAB * S, fp.h * S]} /><meshStandardMaterial color="#d9d4cc" roughness={0.9} />
+              </mesh>
+            ))}
+            {ups.map((p, i) => <group key={`above-${i}`} position={[0, upBases[i] * S, 0]}><PlanModel plan={p} height={p.wallHeight} /></group>)}
+            <FacadeDressing frame={frame} levels={storeys} slab={SLAB} style={style} />
+            {storeys.map((st, i) => {
+              const at = frame;
+              const c = Math.cos(at.turn), sn = Math.sin(at.turn), lx = at.width / 2 + 0.9, lz = at.depth / 2;
+              return (
+                <Html key={`lv-${i}`} portal={labels} position={[at.cx + lx * c + lz * sn, st.base * S + 0.4, at.cz - lx * sn + lz * c]} zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
+                  <span className="whitespace-nowrap rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">{levelName(i)} · +{(st.base / 1000).toFixed(2)} m</span>
+                </Html>
+              );
+            })}
+            <ElevationShot frame={frame} totalH={totalH} />
+          </>
+        )}
+        {!elev && plan.rooms.filter((r) => r.w > 1500 && r.h > 1500).map((r) => (
           <Html key={`lbl-${r.id}`} portal={labels} position={[(r.x + r.w / 2) * S, lift + 0.05, (r.y + r.h / 2) * S]} center zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
             <span className="whitespace-nowrap rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">{r.name}</span>
           </Html>
@@ -336,9 +380,54 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
         <Exporter center={center} radius={radius} plan={plan} />
       </Canvas>
       <div ref={labels} className="pointer-events-none absolute inset-0 isolate overflow-hidden" />
+      {elev && (
+        <div className="absolute bottom-3 left-3 right-3 flex items-center gap-2" data-testid="elevation-bar">
+          <span className="shrink-0 rounded-md bg-black/60 px-2 py-1 text-[11px] font-semibold text-white">Front elevation</span>
+          <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none]">
+            {FACADE_STYLES.map((f) => (
+              <button key={f} type="button" onClick={() => onFacade?.(f)} aria-pressed={style === f} data-testid={`facade-${f.split(" ")[0].toLowerCase()}`}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium ${style === f ? "border-primary bg-primary text-primary-foreground" : "border-white/30 bg-black/45 text-white hover:bg-black/60"}`}>{f}</button>
+            ))}
+          </div>
+          <button type="button" onClick={saveImage} className="shrink-0 rounded-md bg-black/60 px-2 py-1 text-[11px] font-medium text-white hover:bg-black/75" data-testid="elevation-save">Save image</button>
+        </div>
+      )}
       {walk && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] text-white" data-testid="walk-help">Drag to look · W A S D or arrows to walk · Q / E to turn</p>}
     </div>
   );
+}
+
+/** Renders the front elevation on request, for the project zip. */
+function ElevationShot({ frame, totalH }: { frame: ElevationFrame; totalH: number }) {
+  const { gl, scene, camera, size } = useThree();
+  React.useEffect(() => {
+    const on = (ev: Event) => {
+      const { px, resolve } = (ev as CustomEvent<{ px: number; resolve: (url: string) => void }>).detail;
+      const cam = camera as THREE.PerspectiveCamera;
+      const prev = { w: size.width, h: size.height, pos: cam.position.clone(), q: cam.quaternion.clone(), ratio: gl.getPixelRatio(), aspect: cam.aspect };
+      const W = px, H = Math.round(px * 0.625), f = frontCamera(frame, totalH, W / H);
+      gl.setPixelRatio(1); gl.setSize(W, H, false);
+      cam.aspect = W / H; cam.updateProjectionMatrix();
+      cam.position.copy(f.position); cam.lookAt(f.target);
+      gl.render(scene, cam);
+      const url = gl.domElement.toDataURL("image/png");
+      gl.setPixelRatio(prev.ratio); gl.setSize(prev.w, prev.h, false);
+      cam.position.copy(prev.pos); cam.quaternion.copy(prev.q); cam.aspect = prev.aspect; cam.updateProjectionMatrix();
+      resolve(url);
+    };
+    window.addEventListener("ng:render-front", on);
+    return () => window.removeEventListener("ng:render-front", on);
+  }, [gl, scene, camera, size, frame, totalH]);
+  return null;
+}
+
+/** Ask the mounted elevation view for a front picture; null when it isn't showing. */
+export function requestFrontElevation(px = 2048, waitMs = 3000): Promise<string | null> {
+  return new Promise((resolve) => {
+    let done = false;
+    const t = setTimeout(() => { if (!done) { done = true; resolve(null); } }, waitMs);
+    window.dispatchEvent(new CustomEvent("ng:render-front", { detail: { px, resolve: (u: string) => { if (!done) { done = true; clearTimeout(t); resolve(u); } } } }));
+  });
 }
 
 /** Ask the mounted 3D view for 4-angle renders at 2048 or 4096 px. */

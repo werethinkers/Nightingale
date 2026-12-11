@@ -43,6 +43,8 @@ export type HomeBrief = {
   name?: string;
   /** One home only: what goes on each floor, ground first, set by the client. Without it the floors are planned automatically. */
   custom?: FloorSpec[];
+  /** Outside look for the elevation. */
+  facade?: string;
 };
 
 /** Spaces the client can place on a floor. Parking, sit-out and garden are ground floor only. */
@@ -564,7 +566,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
       name: brief.name ? (F > 1 ? `${brief.name} · ${levelName(li)}` : brief.name)
         : flats ? (li === 0 && brief.stilt ? `Ground floor stilt parking · ${plot}` : `${levelName(li)} flat · ${bhk} · ${plot}`) : `${bhk} · ${plot}${F > 1 ? ` · ${floorLabel(F)} · ${levelName(li)}` : ""}`,
       width: W, height: H, footprint: { x: 0, y: 0, w: W, h: H }, wallHeight: 3000,
-      rooms, openings: [], furniture: [], lights: [], palette: {}, city: brief.city, facing: brief.facing, revision: "A", status: "in-progress",
+      rooms, openings: [], furniture: [], lights: [], palette: {}, city: brief.city, facing: brief.facing, facade: brief.facade, revision: "A", status: "in-progress",
       notes: [`Generated from your brief${F > 1 ? ` (${floorLabel(F)}, ${levelName(li).toLowerCase()})` : ""}. Every room is sized to at least the NBC 2016 minimum and the rooms tile the plot exactly. Change any size and the neighbouring rooms adjust.`],
     };
     for (const r of plan.rooms) r.name = dedupeName(plan.rooms, r);

@@ -211,6 +211,7 @@ export function toBrief(r: Requirements): HomeBrief {
     wheelchair: r.needs.wheelchair,
     vastu: r.vastu !== "none",
     style: r.style,
+    facade: r.facade === "Architect decides" ? undefined : r.facade,
     ...setbacks(r),
     ...(custom ? { custom, bedrooms: custom.reduce((t, f) => t + f.beds, 0), bathrooms: custom.reduce((t, f) => t + Math.max(1, f.baths), 0) } : {}),
   };

@@ -42,7 +42,7 @@ function ToolBtn({ t, icon: Icon, label, tool, setTool }: { t: Tool; icon: React
   );
 }
 
-const VIEWS: { v: ViewMode; label: string }[] = [{ v: "2d", label: "2D" }, { v: "iso", label: "ISO" }, { v: "3d", label: "3D" }, { v: "walk", label: "Walk" }, { v: "ar", label: "AR" }];
+const VIEWS: { v: ViewMode; label: string }[] = [{ v: "2d", label: "2D" }, { v: "iso", label: "ISO" }, { v: "3d", label: "3D" }, { v: "elevation", label: "Elevation" }, { v: "walk", label: "Walk" }, { v: "ar", label: "AR" }];
 
 export default function StudioPage() {
   const s = useStudio();
@@ -222,7 +222,9 @@ export default function StudioPage() {
               onCalibrate={(a, b) => { setCal({ a, b }); setTool("select"); }}
             />
           ) : (
-            <Plan3D plan={plan} below={levels && levels.length > 1 ? levels.slice(0, s.levelIndex) : undefined} mode={view === "inspect" ? "3d" : view} highlightIds={highlightIds} selectedId={selectedId} onSelect={s.select} />
+            <Plan3D plan={plan} below={levels && levels.length > 1 ? levels.slice(0, s.levelIndex) : undefined} above={levels && levels.length > 1 ? levels.slice(s.levelIndex + 1) : undefined}
+              mode={view === "inspect" ? "3d" : view} highlightIds={highlightIds} selectedId={selectedId} onSelect={s.select}
+              onFacade={(f) => useStudio.setState((st) => ({ plan: { ...st.plan, facade: f }, levels: st.levels?.map((p) => ({ ...p, facade: f })) ?? null }))} />
           )}
           {!s.inspect && <FurnitureCard onInspect={(id) => s.setInspect({ id, mode: "solid" })} />}
           {s.inspect && inspectF && <Inspect3D f={inspectF} mode={s.inspect.mode} onMode={(m) => s.setInspect({ id: inspectF.id, mode: m })} onClose={() => s.setInspect(null)} />}

@@ -1,9 +1,10 @@
 "use client";
 /* eslint-disable react-hooks/static-components -- Item is a render helper closing over the menu state; it holds no state of its own */
 // Outputs: plan PDF and DXF, BOQ (xlsx + PDF), shop drawings (PDF + DXF, blueprint/white, A1–A3),
-// UHD renders from 4 angles, fly-through video and the "Designed with Nightingale" image.
+// UHD renders from 4 angles, fly-through video, the "Designed with Nightingale" image, and the whole
+// project as a zip arranged floor → room.
 import * as React from "react";
-import { Download, FileSpreadsheet, FileText, Film, Image as ImageIcon, Lock, PenTool, Share } from "lucide-react";
+import { Download, FileArchive, FileSpreadsheet, FileText, Film, Image as ImageIcon, Lock, PenTool, Share } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useStudio } from "@/lib/store";
@@ -20,6 +21,7 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
   const [video, setVideo] = React.useState<string | null>(null);
   const [sheet, setSheet] = React.useState<SheetSize>("A2");
   const [style, setStyle] = React.useState<"blueprint" | "white">("blueprint");
+  const [zipStep, setZipStep] = React.useState<string | null>(null);
   const furn = plan.furniture.filter((f) => !["car", "plant", "rug", "toilet-wc", "basin", "shower"].includes(f.kind));
   const [fid, setFid] = React.useState<string>("");
   React.useEffect(() => { if (open) setFid(plan.furniture.some((f) => f.id === selectedId) ? selectedId! : furn[0]?.id ?? ""); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -31,7 +33,23 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
     try { await fn(); } catch (e) { setMsg(e instanceof Error ? e.message : "Export failed."); } finally { setBusy(null); }
   };
   const ex = () => import("@/lib/exports");
-  const need3d = async () => { if (!["iso", "3d", "walk"].includes(useStudio.getState().view)) { setView("3d"); await new Promise((r) => setTimeout(r, 1800)); } };
+  const need3d = async () => { if (!["iso", "3d", "walk", "elevation"].includes(useStudio.getState().view)) { setView("3d"); await new Promise((r) => setTimeout(r, 1800)); } };
+  const projectZip = async () => {
+    const st = useStudio.getState();
+    const levels = st.levels ? st.levels.map((p, i) => (i === st.levelIndex ? st.plan : p)) : [st.plan];
+    // a picture of the front for the Whole building folder
+    const before = st.view;
+    setZipStep("Drawing the front elevation…");
+    if (before !== "elevation") { setView("elevation"); await new Promise((r) => setTimeout(r, 1800)); }
+    const elevation = await (await import("@/components/studio/plan-3d")).requestFrontElevation(2048).catch(() => null);
+    if (before !== "elevation") setView(before);
+    const { projectZip: make } = await import("@/lib/project-zip");
+    const parts = { dxf: can(tier, "dxf"), boq: can(tier, "boq"), shop: can(tier, "shop-drawing") };
+    const z = await make(levels, parts, { requirements: st.requirements, renders, elevation, marginRate }, (d, t) => setZipStep(`Making file ${d} of ${t}…`));
+    (await ex()).download(z.blob, z.name, "application/zip");
+    setZipStep(null);
+    setMsg(null);
+  };
 
   const Item = ({ k, icon: Icon, title, sub, feature, onClick }: { k: string; icon: React.ElementType; title: string; sub: string; feature: Feature | null; onClick: () => void }) => {
     const locked = feature && !can(tier, feature);
@@ -44,6 +62,15 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
   };
   return (
     <Dialog open={open} onClose={onClose} title="Export and share" description="Every file comes from the same plan, so drawings, quantities and cost always agree." className="max-w-3xl">
+      <button onClick={() => run("zip", null, async () => { try { await projectZip(); } finally { setZipStep(null); } })} disabled={!!busy} data-testid="export-zip"
+        className="mb-2 flex w-full items-start gap-3 rounded-lg border border-pink-500/40 bg-pink-500/5 p-3 text-left hover:border-pink-500 disabled:opacity-60">
+        <FileArchive className="mt-0.5 size-5 shrink-0 text-pink-300" />
+        <span className="flex-1">
+          <span className="block text-sm font-medium">Project folder · ZIP</span>
+          <span className="block text-xs text-muted-foreground">{busy === "zip" ? zipStep ?? "Working…" : "A folder for each floor, then one for each room with its details, furniture list and shop drawings. Plans, DXF, BOQ, front elevation and requirements included."}</span>
+          {!can(tier, "dxf") || !can(tier, "boq") || !can(tier, "shop-drawing") ? <span className="mt-1 block text-[11px] text-muted-foreground">Your plan leaves out {[!can(tier, "dxf") && "DXF", !can(tier, "boq") && "BOQ", !can(tier, "shop-drawing") && "shop drawings"].filter(Boolean).join(", ")}; the Read me file says so.</span> : null}
+        </span>
+      </button>
       <div className="grid gap-2 sm:grid-cols-2">
         <Item k="pdf" icon={FileText} title="Plan PDF" sub="Scaled plan, room schedule, estimate, title block" feature={null} onClick={() => run("pdf", null, async () => (await ex()).exportPlanPdf(plan, { marginRate }))} />
         <Item k="dxf" icon={PenTool} title="DXF for AutoCAD" sub="Layers WALLS, DOORS, WINDOWS, FURNITURE, DIMENSIONS, ANNOTATIONS · mm" feature="dxf" onClick={() => run("dxf", "dxf", async () => (await ex()).exportDxf(plan))} />
