@@ -602,6 +602,7 @@ const UPPER_CARDS: SpaceCard[] = [
   { k: "kitchen", art: "kitchen-closed", title: "Kitchen", sub: "A second kitchen" }, { k: "dining", art: "dining", title: "Dining" },
   { k: "puja", art: "mandir", title: "Mandir" }, { k: "study", art: "study", title: "Study" }, { k: "gym", art: "gym", title: "Home gym" },
   { k: "utility", art: "utility", title: "Utility" }, { k: "store", art: "store", title: "Store" },
+  { k: "garden", art: "garden", title: "Garden", sub: "Open and planted, on this floor" },
   { k: "terrace", art: "garden", title: "Terrace garden", sub: "Open, with planters" },
 ];
 const MAX_PER_FLOOR = 4;
@@ -727,9 +728,51 @@ const Section = ({ icon: Icon, title, note, children }: { icon: React.ElementTyp
 
 /** Whether the house fits, floor by floor, and what to change when it doesn't. Every suggestion was generated
  *  and checked before it is shown, so one tap makes the plan fit. */
+const SQFT = 10.7639;
+const sqft = (m2: number) => Math.round(m2 * SQFT);
+
+/** Each room that comes out smaller than usual: its usual size, the size it gets, and the drop, floor by floor, with each floor's total. */
+function SizeTable({ rows, testId }: { rows: NonNullable<GenReport["shrunk"]>; testId: string }) {
+  const floors = [...new Set(rows.map((x) => x.li))];
+  return (
+    <div className="space-y-2" data-testid={testId}>
+      {floors.map((li) => {
+        const here = rows.filter((x) => x.li === li);
+        const lost = here.reduce((t, x) => t + sqft(x.usual) - sqft(x.now), 0);
+        return (
+          <div key={li} className="overflow-x-auto rounded-lg border border-border/60">
+            <p className="bg-background/40 px-2.5 py-1 text-[11px] font-semibold text-foreground">{levelName(li)}</p>
+            <table className="w-full text-[11px]">
+              <thead><tr className="text-muted-foreground"><th className="px-2.5 py-1 text-left font-normal">Room</th><th className="px-1 py-1 text-right font-normal">Usual</th><th className="px-1 py-1 text-right font-normal">Now</th><th className="px-2.5 py-1 text-right font-normal">Smaller by</th></tr></thead>
+              <tbody>
+                {here.map((x) => (
+                  <tr key={x.name} className="border-t border-border/40">
+                    <td className="px-2.5 py-1 text-foreground">{x.name}</td>
+                    <td className="px-1 py-1 text-right tabular-nums">{sqft(x.usual)}</td>
+                    <td className="px-1 py-1 text-right tabular-nums">{sqft(x.now)}</td>
+                    <td className="px-2.5 py-1 text-right tabular-nums text-amber-200">{sqft(x.usual) - sqft(x.now)} sq ft</td>
+                  </tr>
+                ))}
+                <tr className="border-t border-border/60 font-semibold text-foreground" data-testid={`${testId}-total-${li}`}>
+                  <td className="px-2.5 py-1">Total on this floor</td>
+                  <td className="px-1 py-1 text-right tabular-nums">{here.reduce((t, x) => t + sqft(x.usual), 0)}</td>
+                  <td className="px-1 py-1 text-right tabular-nums">{here.reduce((t, x) => t + sqft(x.now), 0)}</td>
+                  <td className="px-2.5 py-1 text-right tabular-nums text-amber-200">{lost} sq ft</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+      <p className="text-[11px] text-muted-foreground">Sizes in sq ft. Every room stays above the legal minimum (NBC 2016).</p>
+    </div>
+  );
+}
+
 function FitPanel({ r, gen, setReq, ok, testId = "floor-fit" }: { r: Requirements; gen: Generated; setReq: BodyProps["setReq"]; ok: string; testId?: string }) {
   const fits = gen.plans.length > 0 && gen.report.ok;
   const smaller = gen.report.smaller ?? [];
+  const shrunk = gen.report.shrunk ?? [];
   const errors = gen.report.errors.filter((e) => !e.startsWith("These would make it fit"));
   const fixes = gen.report.fixes ?? [];
   const advice = gen.report.advice ?? [];
@@ -743,31 +786,43 @@ function FitPanel({ r, gen, setReq, ok, testId = "floor-fit" }: { r: Requirement
   // The house fits, but one wish from the brief isn't met yet: say so plainly and offer the fixes, each already checked to fit.
   if (fits && advice.length) return (
     <div className="mb-3 space-y-2 rounded-lg bg-amber-500/10 p-3 text-xs text-amber-100" data-testid={testId} data-fits="true" data-advice="true">
-      <p className="text-emerald-300">✓ Everything fits on the plot{smaller.length ? `, with ${smaller.length === 1 ? "one room" : `${smaller.length} rooms`} a little smaller than usual` : ""}.</p>
+      <p className="text-emerald-300">✓ Everything fits on the plot{shrunk.length || smaller.length ? `, with ${(shrunk.length || smaller.length) === 1 ? "one room" : `${shrunk.length || smaller.length} rooms`} smaller than usual` : ""}.</p>
       {advice.map((a, ai) => (
         <div key={a.label} className="space-y-1.5" data-testid={`${testId}-advice-${ai}`}>
           <p className="font-semibold text-amber-200">One thing to decide: {a.label.charAt(0).toLowerCase() + a.label.slice(1)}.</p>
           <p className="text-amber-100/80">{a.detail}</p>
+          {a.id === "smaller" && !!shrunk.length && (
+            <details className="group rounded-lg bg-background/30 px-2.5 py-1.5" data-testid={`${testId}-sizes`}>
+              <summary className="flex cursor-pointer list-none items-center gap-2 text-amber-100"><span className="flex-1">See each room&apos;s size, before and after</span><ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" /></summary>
+              <div className="mt-2"><SizeTable rows={shrunk} testId={`${testId}-size-table`} /></div>
+            </details>
+          )}
           <div className="space-y-1.5">{a.fixes.map((f, i) => fixButton(f, i, `${testId}-advice-${ai}-fix`))}</div>
         </div>
       ))}
     </div>
   );
-  if (fits && !smaller.length) return <div className="mb-3 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300" data-testid={testId} data-fits="true">✓ {ok}</div>;
-  if (fits) return (
-    <details className="group mb-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200" data-testid={testId} data-fits="true">
-      <summary className="flex cursor-pointer list-none items-start gap-2">
-        <span className="flex-1">✓ Everything fits. {smaller.length === 1 ? "One room is" : `${smaller.length} rooms are`} a little smaller than usual but above the legal minimum, so we can fit all you asked for.</span>
-        <ChevronDown className="mt-0.5 size-3.5 shrink-0 transition-transform group-open:rotate-180" />
-      </summary>
-      <p className="mt-2 text-amber-100/80" data-testid={`${testId}-smaller`}>{smaller.join(" · ")}</p>
-    </details>
-  );
+  if (fits && !smaller.length && !shrunk.length) return <div className="mb-3 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300" data-testid={testId} data-fits="true">✓ {ok}</div>;
+  // smaller rooms the client has applied (or chose floor by floor): say by how much, room by room
+  if (fits) {
+    const n = shrunk.length || smaller.length;
+    const lost = shrunk.reduce((t, x) => t + sqft(x.usual) - sqft(x.now), 0);
+    return (
+      <details className="group mb-3 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200" data-testid={testId} data-fits="true" data-smaller="true">
+        <summary className="flex cursor-pointer list-none items-start gap-2">
+          <span className="flex-1">✓ Everything fits, with {n === 1 ? "one room" : `${n} rooms`} smaller than usual{lost ? ` (${lost} sq ft less in all)` : ""}. Every room stays above the legal minimum.</span>
+          <ChevronDown className="mt-0.5 size-3.5 shrink-0 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="mt-2">{shrunk.length ? <SizeTable rows={shrunk} testId={`${testId}-size-table`} /> : <p className="text-emerald-100/80" data-testid={`${testId}-smaller`}>{smaller.join(" · ")}</p>}</div>
+        {r.smallerOk && <button type="button" onClick={() => setReq((x) => ({ ...x, smallerOk: false }))} className="mt-2 text-[11px] text-muted-foreground underline" data-testid={`${testId}-undo-smaller`}>Ask me again before making rooms smaller</button>}
+      </details>
+    );
+  }
   const failed = gen.report.checks.filter((c) => !c.ok && !c.soft);
   const full = (gen.report.floorFit ?? []).flatMap((f, li) => (f === "full" ? [li] : []));
   return (
     <div className="mb-3 space-y-2 rounded-lg bg-red-500/10 p-3 text-xs text-red-200" data-testid={testId} data-fits="false">
-      <p className="font-semibold">This doesn&apos;t fit on the plot yet.</p>
+      <p className="font-semibold" data-testid={`${testId}-head`}>{!full.length && !errors.length && failed.length ? "Every floor fits, but one check on the drawing failed. The architect can fix it on the drawing." : "This doesn't fit on the plot yet."}</p>
       {errors.map((e) => <p key={e}>{e}</p>)}
       {!errors.length && failed.map((c) => <p key={c.label}>{c.label}: {c.detail}.</p>)}
       {!!fixes.length && <>
@@ -780,6 +835,47 @@ function FitPanel({ r, gen, setReq, ok, testId = "floor-fit" }: { r: Requirement
         ? <p className="text-muted-foreground">Open {full.map((li) => levelName(li).toLowerCase()).join(" and ")} and take a room off it, or move a room to a floor marked Fits.</p>
         : <p className="text-muted-foreground">Try one floor more, a bigger plot, or fewer bedrooms on the Floors screen.</p>)}
     </div>
+  );
+}
+
+/** Room sizes on one floor: make them about 15% smaller (never below the legal minimum). Before applying, it shows
+ *  each room's usual size, the smaller size and the drop, with the floor's total, and whether the house then fits. */
+function FloorSizes({ r, li, gen, compact, fit, onApply }: { r: Requirements; li: number; gen: Generated; compact: boolean; fit?: "ok" | "tight" | "full"; onApply: (on: boolean) => void }) {
+  const [look, setLook] = React.useState(false);
+  const preview = React.useMemo(() => {
+    if (compact || !look) return null;
+    const next = applyFix(r, { kind: "compact", li, on: true });
+    return generateHome({ ...toBrief(next), quick: true });
+  }, [r, li, compact, look]);
+  const rows = (compact ? gen.report.shrunk : preview?.report.shrunk)?.filter((x) => x.li === li) ?? [];
+  const fitsThen = !!preview && preview.plans.length > 0 && preview.report.ok;
+  const tid = `floor-${li}-sizes`;
+  return (
+    <Section icon={Minus} title="Room sizes" note={compact ? "Smaller than usual on this floor" : fit === "full" ? "This floor is too full at the usual sizes" : "Usual sizes"}>
+      {compact ? (
+        <div className="space-y-2" data-testid={tid} data-compact="true">
+          <p className="text-xs text-muted-foreground">The rooms on this floor are planned about 15% smaller, and every room stays above the legal minimum.</p>
+          {rows.length ? <SizeTable rows={rows} testId={`${tid}-table`} /> : <p className="text-xs text-muted-foreground">No room here needed to shrink.</p>}
+          <button type="button" onClick={() => onApply(false)} className="rounded-lg border border-border px-3 py-1.5 text-xs hover:border-primary/60" data-testid={`${tid}-undo`}>Back to the usual sizes</button>
+        </div>
+      ) : !look ? (
+        <button type="button" onClick={() => setLook(true)} className="flex w-full items-center gap-2 rounded-lg border border-border bg-background/60 px-3 py-2 text-left text-xs hover:border-primary/60" data-testid={`${tid}-look`}>
+          <Wand2 className="size-3.5 shrink-0 text-primary" /><span className="flex-1">See how much smaller the rooms and baths here would be</span>
+        </button>
+      ) : (
+        <div className="space-y-2 rounded-lg bg-amber-500/10 p-2.5 text-xs text-amber-100" data-testid={tid} data-compact="false">
+          {rows.length ? <>
+            <p className="font-semibold text-amber-200">If you make the rooms on this floor smaller, {rows.length === 1 ? "one room shrinks" : `${rows.length} rooms shrink`} by {rows.reduce((t, x) => t + sqft(x.usual) - sqft(x.now), 0)} sq ft in all.</p>
+            <SizeTable rows={rows} testId={`${tid}-table`} />
+          </> : <p>The rooms here already fit at their usual sizes, so none of them would get smaller.</p>}
+          <p className={fitsThen ? "text-emerald-300" : "text-red-200"} data-testid={`${tid}-fits`}>{fitsThen ? "✓ Everything fits on the plot then." : "The house still won't fit with only this floor smaller."}</p>
+          <div className="flex gap-2">
+            {!!rows.length && <Button size="sm" onClick={() => { onApply(true); setLook(false); }} data-testid={`${tid}-apply`}>Apply the smaller sizes</Button>}
+            <Button size="sm" variant="ghost" onClick={() => setLook(false)}>Keep the usual sizes</Button>
+          </div>
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -873,6 +969,7 @@ function FloorPlanner({ req: r, set, setReq, gen }: BodyProps) {
                       ))}
                     </div>
                   </Section>
+                  <FloorSizes r={r} li={li} gen={gen} compact={!!f.compact} fit={fitOf[li]} onApply={(on) => edit(li, (x) => ({ ...x, compact: on || undefined }))} />
                   <Section icon={Plus} title="Anything else on this floor?" note="A garden, a bar, a music room: name it and we'll fit it in">
                     <OwnSpaces testId={`floor-${li}-own`} names={f.own ?? []} onChange={(own) => edit(li, (x) => ({ ...x, own }))} />
                   </Section>

@@ -37,11 +37,11 @@ describe("choosing the spaces on each floor", () => {
     expect(s[1].text).toMatch(/2 beds/);
   });
 
-  it("drops ground-only spaces from upper floors and fills new floors", () => {
+  it("drops entrance-only spaces (parking, sit-out) from upper floors, keeps a garden there, and fills new floors", () => {
     const r = syncFloorPlan(req({ floors: 2, floorPlan: [{ beds: 1, baths: 1, spaces: ["living", "kitchen"] }] }));
     expect(r.floorPlan).toHaveLength(2);
     const bad = syncFloorPlan({ ...r, floorPlan: [r.floorPlan![0], { beds: 1, baths: 1, spaces: ["lounge", "garden", "parking"] }] });
-    expect(bad.floorPlan![1].spaces).toEqual(["lounge"]);
+    expect(bad.floorPlan![1].spaces).toEqual(["lounge", "garden"]);
     expect(bad.parking).toBe("none");
   });
 

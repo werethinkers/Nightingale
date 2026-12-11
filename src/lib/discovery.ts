@@ -95,12 +95,38 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
 
   // ---- the plan doesn't fit the plot ----
   if (gen && (!gen.plans.length || !gen.report.ok)) {
-    add({
+    const full = (gen.report.floorFit ?? []).flatMap((f, li) => (f === "full" ? [levelName(li).toLowerCase()] : []));
+    const fixes = (gen.report.fixes ?? []).slice(0, 3).map((f, i) => ({ id: `fix${i}`, label: f.label, apply: (x: Requirements) => applyFix(x, f.fix) }));
+    const failed = gen.report.checks.filter((c) => !c.ok && !c.soft);
+    if (full.length || gen.report.errors.length || !failed.length) add({
       id: "fit", kind: "conflict", severity: "high", title: "Rooms don't fit the plot",
-      question: "The rooms you asked for need more space than the plot gives. Which change would you accept?",
+      question: `${full.length ? `The ${full.join(" and ")} ${full.length > 1 ? "are" : "is"} too full, even with every room at its smallest legal size.` : "The rooms you asked for need more space than the plot gives."} Which change would you accept?`,
       why: "A plan can only be drawn once everything fits inside the buildable area. Setbacks stay as the law requires; the change has to come from the rooms or the floors.",
       affects: ["Floor allocation", "Room sizes", "Cost"], blocks: true,
-      choices: [...(gen.report.fixes ?? []).slice(0, 3).map((f, i) => ({ id: `fix${i}`, label: f.label, apply: (x: Requirements) => applyFix(x, f.fix) })), { id: "check", label: "My plot size or setbacks may be wrong", goTo: "property" }],
+      choices: [...fixes, ...(fixes.length ? [] : [{ id: "floors", label: "Move or take off a room on the Plan each floor screen", goTo: "perfloor" }]), { id: "check", label: "My plot size or setbacks may be wrong", goTo: "property" }],
+    });
+    // every floor fits, but one rule on the drawing failed: name it, and don't call it a fit problem
+    else add({
+      id: "fit", kind: "conflict", severity: "medium", title: "One check on the plan failed",
+      question: `Every floor fits, but this check failed: ${failed.map((c) => `${c.label} (${c.detail})`).join("; ")}. How should I handle it?`,
+      why: "The architect can fix a check like this on the drawing without changing the rooms you asked for.",
+      affects: ["Floor plan"], blocks: false,
+      choices: [...fixes, { id: "architect", label: "Let the architect fix it on the drawing" }, { id: "later", label: "I'll look at it later" }],
+    });
+  }
+
+  // ---- rooms planned smaller than usual so that everything fits ----
+  const smaller = gen?.report.advice?.find((a) => a.id === "smaller");
+  if (gen && smaller && gen.report.shrunk?.length) {
+    const rows = gen.report.shrunk;
+    const ft = (m: number) => Math.round(m * 10.7639);
+    const total = rows.reduce((t, x) => t + ft(x.usual) - ft(x.now), 0);
+    add({
+      id: "smaller", kind: "conflict", severity: "medium", title: "Smaller rooms to fit everything",
+      question: `${smaller.label}, by ${total} sq ft in all. ${rows.slice(0, 4).map((x) => `${x.name} (${levelName(x.li).toLowerCase()}) ${ft(x.usual)} to ${ft(x.now)} sq ft`).join(", ")}${rows.length > 4 ? `, and ${rows.length - 4} more` : ""}. Should I apply the smaller sizes?`,
+      why: "Every room stays above the legal minimum. The other choices keep the usual sizes by moving or adding rooms instead.",
+      affects: ["Room sizes", "Floor allocation"], blocks: true,
+      choices: smaller.fixes.slice(0, 3).map((f, i) => ({ id: i ? `fix${i}` : "apply", label: f.label, apply: (x: Requirements) => applyFix(x, f.fix) })),
     });
   }
 

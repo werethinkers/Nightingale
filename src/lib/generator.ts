@@ -58,6 +58,8 @@ export type HomeBrief = {
   facade?: string;
   /** Internal: let rooms go down to their NBC minimums, for a plot where the usual sizes don't fit. */
   tight?: boolean;
+  /** The client agreed to rooms smaller than usual where that is what makes everything fit. */
+  acceptSmaller?: boolean;
   /** Internal: the private side's width in the spine layout, the same on every floor. */
   spineW?: number;
   /** Internal: skip working out suggestions (used while testing a suggestion). */
@@ -78,8 +80,9 @@ export type SpaceKey = "living" | "drawing" | "kitchen" | "dining" | "puja" | "s
   | "theatre" | "library" | "playroom" | "staff" | "pool" | "terrace";
 /** Extras beyond the everyday rooms, offered on their own screen with where each one fits. */
 export const AMENITIES: SpaceKey[] = ["gym", "pool", "theatre", "terrace", "library", "playroom", "staff"];
-/** `own`: spaces the client named themselves for this floor (a terrace garden, a bar, a music room). */
-export type FloorSpec = { beds: number; baths: number; spaces: SpaceKey[]; rooms?: BedSpec[]; own?: string[] };
+/** `own`: spaces the client named themselves for this floor (a terrace garden, a bar, a music room).
+ *  `compact`: the rooms on this floor are planned about 15% smaller than usual (never below the legal minimum). */
+export type FloorSpec = { beds: number; baths: number; spaces: SpaceKey[]; rooms?: BedSpec[]; own?: string[]; compact?: boolean };
 /** A bedroom the client set up on a floor: what kind it is, whether it has its own bath, a dressing area or
  *  walk-in wardrobe, its own balcony and a study table. Each bedroom has its own, so two rooms can differ. */
 export type BedType = "master" | "parents" | "kids" | "guest" | "bedroom";
@@ -95,6 +98,8 @@ export const BED_TYPES: Record<BedType, { label: string; name: string; area: num
 export const attachedOn = (f: FloorSpec) => f.rooms?.filter((r) => r.attached).length ?? 0;
 const bedTypeOf = (name: string): BedType => (name.startsWith("Master") ? "master" : name.startsWith("Parents") ? "parents" : name.startsWith("Kids") ? "kids" : name.startsWith("Guest") ? "guest" : "bedroom");
 export const GROUND_ONLY: SpaceKey[] = ["parking", "sitout", "garden"];
+/** What can only be at the entrance level. A garden can be on any floor (as a planted terrace above the ground). */
+export const ENTRY_ONLY: SpaceKey[] = ["parking", "sitout"];
 export const SPACE_LABEL: Record<SpaceKey, string> = {
   living: "living", drawing: "drawing room", kitchen: "kitchen", dining: "dining", puja: "mandir", study: "study", utility: "utility",
   store: "store", lounge: "lounge", hall: "hall", gym: "home gym", parking: "parking", sitout: "sit-out", garden: "garden",
@@ -147,11 +152,13 @@ export type GenReport = {
   /** Every check on the plan. A soft check is the client's wish, not a fitting rule: missing it doesn't stop the house fitting. */
   checks: { label: string; ok: boolean; detail: string; soft?: boolean }[]; vastu: { label: string; ok: boolean }[];
   /** Wishes the plan doesn't meet yet, each with changes that were tried and do meet it. */
-  advice?: { label: string; detail: string; fixes: Suggestion[] }[];
+  advice?: { id: "elders" | "mandir" | "smaller"; label: string; detail: string; fixes: Suggestion[] }[];
   /** How each floor fits: at the usual sizes, with some rooms smaller than usual, or not at all. */
   floorFit?: ("ok" | "tight" | "full")[];
   /** Rooms made smaller than usual to fit, with their sizes. */
   smaller?: string[];
+  /** The same rooms with numbers: their usual size and the size they got, in m², floor by floor. */
+  shrunk?: { li: number; name: string; usual: number; now: number }[];
   /** Each connection the client asked for, and whether the plan does it. */
   connections?: { a: string; b: string; how: "direct" | "near" | "apart"; ok: boolean; detail: string }[];
   /** Changes that were tried and do make the house fit, best first. */
@@ -177,6 +184,8 @@ export type Fix =
   | { kind: "add-bed"; li: number; type: BedType }
   | { kind: "fewer-common"; li: number }
   | { kind: "no-room-extras"; li: number }
+  | { kind: "accept-smaller" }
+  | { kind: "compact"; li: number; on: boolean }
   | { kind: "drop-own"; li: number; name: string }
   | { kind: "both"; a: Fix; b: Fix };
 export type Suggestion = { label: string; fix: Fix };
@@ -198,6 +207,7 @@ export function fixFloors(plan: FloorSpec[], fix: Fix): FloorSpec[] {
   if (fix.kind === "drop-space") out.forEach((f, li) => { if (fix.li === undefined || fix.li === li) f.spaces = f.spaces.filter((k) => k !== fix.key); });
   if (fix.kind === "add-bed" && out[fix.li]) put(out[fix.li], { type: fix.type, attached: true, dressing: false });
   if (fix.kind === "fewer-common" && out[fix.li]) { const f = out[fix.li]; if (f.baths > (f.rooms ?? []).filter((r) => r.attached).length) f.baths -= 1; }
+  if (fix.kind === "compact" && out[fix.li]) out[fix.li].compact = fix.on || undefined;
   if (fix.kind === "no-room-extras" && out[fix.li]) out[fix.li].rooms = out[fix.li].rooms!.map((r) => ({ ...r, balcony: false, study: false }));
   if (fix.kind === "drop-own" && out[fix.li]) out[fix.li].own = (out[fix.li].own ?? []).filter((n) => n !== fix.name);
   if (fix.kind === "both") return fixFloors(fixFloors(out, fix.a), fix.b);
@@ -207,6 +217,7 @@ export function fixFloors(plan: FloorSpec[], fix: Fix): FloorSpec[] {
 export function fixBrief(b: HomeBrief, fix: Fix): HomeBrief {
   if (fix.kind === "both") return fixBrief(fixBrief(b, fix.a), fix.b);
   if (fix.kind === "elders-up") return { ...b, elderlyGround: false };
+  if (fix.kind === "accept-smaller") return { ...b, acceptSmaller: true };
   if (fix.kind === "drop-space" && !b.custom) {
     const key = ({ puja: "puja", dining: "dining", utility: "utility", store: "store", study: "study", drawing: "drawingRoom", sitout: "sitout", garden: "garden" } as Partial<Record<SpaceKey, keyof HomeBrief>>)[fix.key];
     return key ? { ...b, [key]: false } : b;
@@ -525,6 +536,8 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
       staff: { name: "Staff room", kind: "other", area: 7.5, minW: 2400, minD: 2700 },
       pool: { name: "Swimming pool", kind: "balcony", area: 20, minW: 3000, minD: 5400 },
       terrace: { name: "Terrace garden", kind: "balcony", area: 12, minW: 3000, minD: 3000 },
+      // on an upper floor a garden is an open, planted terrace; on the ground it is the front garden
+      ...(li > 0 ? { garden: { name: "Garden", kind: "balcony" as RoomKind, area: 10, minW: 2400, minD: 2400 } } : {}),
     };
     for (const k of SPACE_ORDER) if (has(k) && cells[k]) pub.push(cells[k]!);
     for (const n of spec.own ?? []) pub.push(ownCell(n));
@@ -559,8 +572,14 @@ function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   for (let i = 0; i < common; i++) priv.push({ name: common > 1 ? `Common Toilet ${i + 1}` : bedsHere ? "Common Toilet" : "Toilet", kind: "toilet", area: 3, minW: 1500, minD: 1500 });
   // nothing chosen for this floor: leave it as one open space to fit out later
   if (spec && !pub.length && !priv.length) pub.push({ name: "Open hall", kind: "other", area: 18, minW: 3000, minD: 3000 });
+  if (spec?.compact) return { front, pub: pub.map(smaller), priv: priv.map(smaller) };
   return { front, pub, priv };
 }
+
+/** A room planned about 15% smaller than usual (the layout still keeps it above the NBC minimum). */
+const smaller = (c: Cell): Cell => ({ ...c, area: Math.round(c.area * 0.85 * 10) / 10 });
+/** The rooms on this floor may go down to their NBC minimum sides: the whole plot is tight, or the client chose smaller rooms here. */
+const compactAt = (b: HomeBrief, li: number) => !!b.tight || !!(customOn(b) && b.custom![li]?.compact);
 
 /** Which bedrooms get an attached bath when the client hasn't said: one common toilet when the floor has a
  *  living area or more than one bedroom, the master (if asked) and parents first, the rest in order. */
@@ -763,7 +782,7 @@ function spineWidths(b: HomeBrief) {
   return { base, all: [...new Set([base, 4500, 4800, 5100, 3600, 3300, 3000])].filter((v) => v >= 3000 && v <= sideW - 2400) };
 }
 function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string[], dropped: string[], sc?: { v: number }): LRect[] {
-  const T = !!b.tight;
+  const T = compactAt(b, li);
   const Wl = b.plotW, Ll = b.plotD;
   const out: LRect[] = sideOpen(b, li, Ll, Wl);
   const inner = { x: b.sideSetback, w: Wl - 2 * b.sideSetback };
@@ -772,7 +791,8 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
   const { front, pub, priv } = programme(b, li, alloc);
   const privG = groups(priv);
   const multi = hasCore(b);
-  const corridor = T ? 900 : 1050;
+  // the passage narrows only when the whole house is tight, so the stair core stays put on every floor
+  const corridor = b.tight ? 900 : 1050;
   const sideW = inner.w - corridor;
   const minLen = (c: Cell, w: number) => cellMin(c, w, T);
   const fits = (cells: Cell[], w: number, len: number) => cells.reduce((t, c) => t + minLen(c, w), 0) <= len || pairUp(cells, w, len, T).reduce((t, c) => t + minLen(c, w), 0) <= len;
@@ -816,7 +836,7 @@ function layoutSpine(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
   if (sideW < 3000 + 2400) {
     // narrow plot: one stack of rooms beside a 900 mm side passage
     const pw = 900, w = inner.w - pw;
-    if (w < (T ? 2400 : 3000)) { dropped.push(`a ${formatLen(inner.w)} wide plot (needs at least ${formatLen(3000 + pw)})`); return out; }
+    if (w < (b.tight ? 2400 : 3000)) { dropped.push(`a ${formatLen(inner.w)} wide plot (needs at least ${formatLen(3000 + pw)})`); return out; }
     const core = multi ? coreRects(inner.x + pw, top, w, b.lift, "stacked") : { rects: [], len: 0 };
     out.push(...core.rects);
     out.push(...stack([...front, ...pub, ...privG], inner.x + pw, w, L - core.len, "Open space", false));
@@ -1048,12 +1068,21 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   // the usual sizes don't fit: let rooms go down to their NBC minimums, and say which ones did
   const usualFull = levels.map((li) => res.hard(li).length > 0);
   let tight = false;
+  const autoCompact: number[] = [];
   if (usualFull.some(Boolean)) {
-    const t = layAll({ ...brief, tight: true });
     const n = (r: typeof res) => levels.reduce((u, li) => u + r.hard(li).length, 0);
-    if (n(t) < n(res)) { res = t; tight = true; }
+    // a custom plan: first make the rooms smaller only on the floors that are full
+    if (customOn(brief) && !brief.tight) {
+      const custom = brief.custom!.map((f, li) => (usualFull[li] && !f.compact ? { ...f, compact: true } : f));
+      const c = layAll({ ...brief, custom });
+      if (!n(c)) { res = c; brief.custom = custom; autoCompact.push(...levels.filter((li) => usualFull[li] && !input.custom?.[li]?.compact)); }
+    }
+    if (!autoCompact.length) {
+      const t = layAll({ ...brief, tight: true });
+      if (n(t) < n(res)) { res = t; tight = true; }
+    }
   }
-  const floorFit = levels.map((li) => (res.hard(li).length ? "full" : tight && usualFull[li] ? "tight" : "ok") as "ok" | "tight" | "full");
+  const floorFit = levels.map((li) => (res.hard(li).length ? "full" : (tight || autoCompact.includes(li)) && usualFull[li] ? "tight" : "ok") as "ok" | "tight" | "full");
   const { laid, alloc } = res;
   warnings.push(...res.warn);
   if (!flats && F > 1 && !customOn(brief)) {
@@ -1180,6 +1209,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
       }
       const ok2 = tries.filter((t) => fitsWith(t.fix)).slice(0, 2);
       advice.push({
+        id: "elders",
         label: "The elders asked for a ground-floor bedroom",
         detail: `There is no bedroom on the ground floor.${brief.lift ? " The lift reaches every floor, so they can also sleep upstairs." : ""}`,
         fixes: [...ok2, { label: brief.lift ? "Keep the elders upstairs; the lift reaches their floor" : "Keep the elders upstairs", fix: { kind: "elders-up" } }],
@@ -1196,14 +1226,45 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
         return [{ label: `Move the mandir to the ${levelName(li).toLowerCase()}${up ? `, under the ${levelName(li + 1).toLowerCase()} with no bedroom or bath` : ", with only the roof above it"}`, fix: { kind: "move-space", from, key: "puja", to: li } as Fix }];
       });
       const ok2 = from < 0 ? [] : tries.filter((t) => { const g = generateHome({ ...fixBrief(input, t.fix), quick: true }); return g.plans.length > 0 && g.report.ok && clear(g); }).slice(0, 2);
-      if (ok2.length) advice.push({ label: "A bedroom or bath sits above the mandir", detail: `${over.replace(/^Above the mandir: /, "").replace(/\. The architect.*$/, "")} sits over it. You can also keep it where it is, and the architect swaps rooms on the floor above.`, fixes: ok2 });
+      if (ok2.length) advice.push({ id: "mandir", label: "A bedroom or bath sits above the mandir", detail: `${over.replace(/^Above the mandir: /, "").replace(/\. The architect.*$/, "")} sits over it. You can also keep it where it is, and the architect swaps rooms on the floor above.`, fixes: ok2 });
     }
   }
   // rooms that went under their usual size to fit
   const USUAL: Partial<Record<RoomKind, number>> = { bedroom: 3000, living: 3000, dining: 2400, kitchen: 2100, toilet: 1500, study: 2400 };
   const smaller = tight ? plans.flatMap((p, li) => p.rooms.filter((r) => (USUAL[r.kind] ?? 0) - 1 > Math.min(r.w, r.h)).map((r) => `${r.name}${F > 1 ? ` (${levelName(li).toLowerCase()})` : ""} ${formatLen(r.w)} × ${formatLen(r.h)}`)) : [];
   if (smaller.length) warnings.unshift(`To fit everything you asked for, ${smaller.length === 1 ? "one room is" : `${smaller.length} rooms are`} smaller than usual but still above the legal minimum: ${smaller.join(", ")}.`);
-  return { plans: all, report: { ok, errors, floorFit, smaller, connections, parking, advice: advice.length ? advice : undefined, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
+  // the same, with numbers: each room's usual size against the size it got, on every floor planned smaller
+  const shrunkOn = levels.filter((li) => tight || (customOn(brief) && brief.custom![li]?.compact));
+  const shrunk = shrunkOn.length ? shrunkRooms(plans, { ...brief, tight: undefined, custom: brief.custom?.map((f) => ({ ...f, compact: undefined })) }, alloc, shrunkOn) : [];
+  if (shrunk.length && !input.acceptSmaller && (tight || autoCompact.length) && !input.quick) {
+    const lost = shrunk.reduce((t, r) => t + r.usual - r.now, 0);
+    const usualOnly = (f: Fix) => { const g = generateHome({ ...fixBrief(input, f), quick: true }); return g.plans.length > 0 && g.report.ok && !(g.report.floorFit ?? []).includes("tight"); };
+    const others = ok ? suggestFixes({ ...brief, custom: brief.custom?.map((f, li) => ({ ...f, compact: input.custom?.[li]?.compact })) }, levels.map((li) => (usualFull[li] ? "full" : "ok")), alloc, levels.map(() => [])).filter((s) => usualOnly(s.fix)).slice(0, 2) : [];
+    const fl = [...new Set(shrunk.map((r) => r.li))].map((li) => levelName(li).toLowerCase().replace(/ floor$/, ""));
+    const where = fl.length > 1 ? `${fl.slice(0, -1).join(", ")} and ${fl[fl.length - 1]} floors` : `${fl[0]} floor`;
+    advice.push({
+      id: "smaller",
+      label: `To fit everything, ${shrunk.length === 1 ? "one room is" : `${shrunk.length} rooms are`} smaller than usual`,
+      detail: `${F > 1 ? `On the ${where}, ` : ""}${shrunk.length === 1 ? "it shrinks" : "they shrink"} by ${Math.round(lost * SQFT)} sq ft in all, and every room stays above the legal minimum.`,
+      fixes: [{ label: "Apply the smaller rooms", fix: { kind: "accept-smaller" } }, ...others],
+    });
+  }
+  return { plans: all, report: { ok, errors, floorFit, smaller, shrunk: shrunk.length ? shrunk : undefined, connections, parking, advice: advice.length ? advice : undefined, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
+}
+
+const SQFT = 10.7639;
+/** Rooms on the given floors that came out smaller than their usual size (by more than 0.3 m²): name, usual m², now m². */
+function shrunkRooms(plans: Plan[], usual: HomeBrief, alloc: FloorAlloc[], levels: number[]) {
+  const out: { li: number; name: string; usual: number; now: number }[] = [];
+  for (const li of levels) {
+    const { pub, priv } = programme(usual, li, alloc);
+    const want = new Map([...pub, ...priv].map((c) => [c.name, c.area]));
+    for (const r of plans[li]?.rooms ?? []) {
+      const u = want.get(r.name), now = roomAreaSqm(r);
+      if (u && now < u - 0.3) out.push({ li, name: r.name, usual: Math.round(u * 10) / 10, now: Math.round(now * 10) / 10 });
+    }
+  }
+  return out;
 }
 
 /** Which rooms a connection's name means: the entrance is the sit-out or porch (else the ground-floor living). */
@@ -1503,7 +1564,7 @@ export function floorSummary(input: HomeBrief): { level: string; text: string }[
   if (!flats) {
     return floorSpecs(b).map((f, li) => {
       const parts: string[] = [];
-      const names = [...SPACE_ORDER.filter((k) => f.spaces.includes(k) && !GROUND_ONLY.includes(k)).map((k) => SPACE_LABEL[k]), ...(f.own ?? []).map((n) => n.toLowerCase())];
+      const names = [...SPACE_ORDER.filter((k) => f.spaces.includes(k) && (li > 0 ? !ENTRY_ONLY.includes(k) : !GROUND_ONLY.includes(k))).map((k) => SPACE_LABEL[k]), ...(f.own ?? []).map((n) => n.toLowerCase())];
       if (names.length) parts.push(names.join(", "));
       if (f.beds) parts.push(`${f.beds} bed${f.beds > 1 ? "s" : ""}`);
       parts.push(f.baths > 0 ? `${f.baths} bath${f.baths > 1 ? "s" : ""}` : "no bath");

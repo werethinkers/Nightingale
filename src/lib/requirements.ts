@@ -1,7 +1,7 @@
 // The client's answers to the New design questions, kept as a requirements brief.
 // toBrief() turns them into what the floor-plan generator understands, and requirementsText()
 // writes everything out as a detailed plain-text document the client can read and download.
-import { DEFAULT_BRIEF, GROUND_ONLY, MAX_FLOORS, generateHome, stiltPlan, groundPlan, type ParkingAt, attachedOn, bedroomsByFloor, fixFloors, floorLabel, floorSpecs, floorSummary, levelName, maxBedrooms, type Fix, type FloorCount, type FloorSpec, type FloorUse, type GenReport, type HomeBrief, type SpaceKey } from "./generator";
+import { DEFAULT_BRIEF, ENTRY_ONLY, MAX_FLOORS, generateHome, stiltPlan, groundPlan, type ParkingAt, attachedOn, bedroomsByFloor, fixFloors, floorLabel, floorSpecs, floorSummary, levelName, maxBedrooms, type Fix, type FloorCount, type FloorSpec, type FloorUse, type GenReport, type HomeBrief, type SpaceKey } from "./generator";
 import { STYLES, type StyleId } from "./styles";
 import { formatFtIn, MM_PER_FT } from "./units";
 import { costPlan, formatINR } from "./cost";
@@ -48,6 +48,8 @@ export type Requirements = {
   customSpaces: string[];
   /** What goes on each floor, set by the client (one home only). null = planned automatically. */
   floorPlan: FloorSpec[] | null;
+  /** The client agreed to rooms smaller than usual where that is what makes everything fit. */
+  smallerOk?: boolean;
   parking: Parking; ev: boolean;
   kitchen: KitchenType;
   kitchenExtras: string[];
@@ -311,6 +313,7 @@ export function toBrief(r: Requirements): HomeBrief {
     vastu: r.vastu !== "none",
     connections: r.connections, pujaClear: r.mandir && (r.mandirPrefs.nothingAbove || r.vastu !== "none"),
     style: r.style,
+    acceptSmaller: r.smallerOk || undefined,
     facade: r.facade === "Architect decides" ? undefined : r.facade,
     ...setbacks(r),
     ...(custom ? { custom, bedrooms: custom.reduce((t, f) => t + f.beds, 0), bathrooms: Math.max(1, custom.reduce((t, f) => t + Math.max(0, f.baths), 0)) } : {}),
@@ -341,6 +344,11 @@ export function applyFix(r: Requirements, fix: Fix): Requirements {
   if (fix.kind === "parking") return syncFloorPlan({ ...r, parking: fix.to });
   if (fix.kind === "parking-at") return setParkingAt(r, fix.to);
   if (fix.kind === "elders-up") return { ...r, members: r.members.map((m) => ({ ...m, groundFloor: false })) };
+  if (fix.kind === "accept-smaller") return { ...r, smallerOk: true };
+  if (fix.kind === "compact" && !customFloors(r)) {
+    const plan = fixFloors(startFloorPlan(r), fix);
+    return syncFloorPlan({ ...r, floorPlan: plan });
+  }
   if (fix.kind === "fewer-beds") return { ...r, bedrooms: Math.max(1, r.bedrooms - 1), bathrooms: Math.max(1, Math.min(r.bathrooms, r.bedrooms)) };
   if (fix.kind === "more-floors") return syncFloorPlan({ ...r, floors: Math.min(MAX_FLOORS, r.floors + 1) as FloorCount });
   if (customFloors(r)) {
@@ -380,7 +388,7 @@ export function setParkingAt(r: Requirements, at: ParkingAt): Requirements {
 /** Keep the answers that the whole house reads (bedrooms, dining, parking …) in step with the floors. */
 export function syncFloorPlan(r: Requirements): Requirements {
   if (!r.floorPlan) return r;
-  let plan = r.floorPlan.slice(0, r.floors).map((f, li) => tidyFloor({ ...f, spaces: li === 0 ? f.spaces : f.spaces.filter((k) => !GROUND_ONLY.includes(k)) }));
+  let plan = r.floorPlan.slice(0, r.floors).map((f, li) => tidyFloor({ ...f, spaces: li === 0 ? f.spaces : f.spaces.filter((k) => !ENTRY_ONLY.includes(k)) }));
   while (plan.length < r.floors) plan = [...plan, { beds: 1, baths: 1, spaces: ["lounge"], rooms: [{ type: "bedroom", attached: false, dressing: false }] }];
   const any = (k: SpaceKey) => plan.some((f) => f.spaces.includes(k));
   const g = plan[0].spaces;
@@ -590,7 +598,7 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
         ["Utility and wash", yes(r.utility || r.kitchen === "dual")],
         ["Store", yes(r.store)],
         ["Sit-out", yes(r.sitout)],
-        ["Garden", [r.garden && "On the ground floor", ...(r.floorPlan ?? []).flatMap((f, li) => (f.own ?? []).filter((n) => /garden|lawn|terrace|green/i.test(n)).map((n) => `${n} (${levelName(li).toLowerCase()})`)), ...(r.floorPlan?.some((f) => f.spaces.includes("terrace")) ? ["Terrace garden"] : [])].filter(Boolean).join("; ") || "No"],
+        ["Garden", [r.garden && "On the ground floor", ...(r.floorPlan ?? []).flatMap((f, li) => (li > 0 && f.spaces.includes("garden") ? [`Garden on the ${levelName(li).toLowerCase()}`] : [])), ...(r.floorPlan ?? []).flatMap((f, li) => (f.own ?? []).filter((n) => /garden|lawn|terrace|green/i.test(n)).map((n) => `${n} (${levelName(li).toLowerCase()})`)), ...(r.floorPlan?.some((f) => f.spaces.includes("terrace")) ? ["Terrace garden"] : [])].filter(Boolean).join("; ") || "No"],
         ["Parking", `${PARK[r.parking]}${r.ev && r.parking !== "none" ? ", with an EV charging point" : ""}`],
         ...(r.customSpaces.length ? [["Also wanted", r.customSpaces.join(", ")] as [string, string]] : []),
       ],
