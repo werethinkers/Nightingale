@@ -244,16 +244,22 @@ describe("New design runs the whole house through Gemini", () => {
     if (task === "elevation") return { ok: true, json: envelope("elevation", { style: "Modern classic", palette: [{ id: "E1", role: "exterior_primary", hex: "#EEE6D8", cat: "paint" }], surfaces: [{ s: "main_wall", c: "E1" }], frames: [], lighting: [] }), usage };
     return { ok: true, json: envelope(task, { objects: [] }), usage };
   };
-  it("sizes the rooms, designs the interiors and the facade, in that order", async () => {
+  it("Gemini plans first, the engine builds from that plan, then interiors and the facade", async () => {
     const steps: string[] = [];
-    const r = await designHouse(DEFAULT_BRIEF, levels, gen.report, { call: byTask, ledger: () => {}, onStep: (s) => steps.push(s) });
-    expect(steps).toEqual(["plan", "interior", "facade"]);
+    const tasks: string[] = [];
+    const call: Caller = async (body) => { tasks.push(body.task as string); return byTask(body); };
+    const r = await designHouse(DEFAULT_BRIEF, levels, gen.report, { call, ledger: () => {}, onStep: (s) => steps.push(s) });
+    expect(steps).toEqual(["plan", "engine", "interior", "facade"]);
+    expect(tasks[0]).toBe("planning");
+    expect(r.builtFrom).toBe("gemini");
+    // the engine's build carries Gemini's room size
+    expect(r.report.brief?.roomSizes?.some((x) => x.name === living.name)).toBe(true);
     expect(r.done).toEqual(["plan", "interior", "facade"]);
     expect(r.levels[0].facade).toBe("Modern classic");
     expect(r.placed).toBeGreaterThan(0);
     const n = houseNote(r);
     expect(n.ok).toBe(true);
-    expect(n.text).toMatch(/^Gemini designed the room sizes, interiors \(\d+ pieces placed.*\) and facade\. \d+ calls, ₹/);
+    expect(n.text).toMatch(/^Gemini designed the room plan, interiors \(\d+ pieces placed.*\) and facade\. The engine built every floor from Gemini's plan\. \d+ calls, ₹/);
   });
   it("keeps the engine's plan and stops when the service is down", async () => {
     let n = 0;
@@ -262,6 +268,7 @@ describe("New design runs the whole house through Gemini", () => {
     expect(n).toBe(1);
     expect(r.levels).toBe(levels);
     expect(r.done).toEqual([]);
+    expect(r.builtFrom).toBe("brief");
     expect(houseNote(r).text).toMatch(/did not change this design \(Sign in first\.\)/);
   });
   it("stops after the stage it is on when skipped", async () => {

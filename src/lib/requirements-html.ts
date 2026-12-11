@@ -2,7 +2,7 @@
 // section as an accordion (closed, one open at a time, all open when printed), and a drawing of every floor.
 // It holds only what the client asked for: requirementsDoc already leaves out the rows that say no or not given.
 import { floorLabel, levelName } from "./generator";
-import type { Plan, RoomKind } from "./plan";
+import { openingGeom, type Plan, type RoomKind } from "./plan";
 import { CREATING, requirementsDoc, type DocRows, type Generated, type Requirements } from "./requirements";
 import { formatFtIn, MM_PER_FT } from "./units";
 
@@ -15,18 +15,52 @@ const FILL: Partial<Record<RoomKind, string>> = {
   utility: "#e5e7eb", store: "#e5e7eb", stair: "#d1d5db", passage: "#f3f4f6", porch: "#cbd5e1", sitout: "#d9f99d", garden: "#bbf7d0", balcony: "#d1fae5",
 };
 
-/** One floor drawn to scale: each room as a box with its name and size; open areas in green, parking in grey. */
+/**
+ * One floor drawn to scale: each room as a box with its name and size; open areas in green, parking in grey.
+ * Doors show as gaps in the walls, the main entrance as an arrow marked "Entrance", and the road on the side
+ * the plot faces. On the basement the stair and lift are marked as the way up to the house.
+ */
 function floorSvg(p: Plan) {
   const fp = p.footprint ?? { x: 0, y: 0, w: p.width, h: p.height };
-  const W = 640, k = W / fp.w, H = Math.round(fp.h * k);
+  const W = 640, k = W / fp.w, H = Math.round(fp.h * k), PAD = 40;
+  const X = (v: number) => ((v - fp.x) * k).toFixed(1), Y = (v: number) => ((v - fp.y) * k).toFixed(1);
+  const basement = (p.level ?? 0) < 0;
   const rooms = p.rooms.map((r) => {
     const x = (r.x - fp.x) * k, y = (r.y - fp.y) * k, w = r.w * k, h = r.h * k;
     const big = w > 70 && h > 34;
     const fs = Math.max(8, Math.min(12, w / 9));
-    const label = big ? `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 - 2).toFixed(1)}" font-size="${fs.toFixed(1)}" text-anchor="middle" font-weight="600">${esc(r.name)}</text><text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + fs).toFixed(1)}" font-size="${(fs - 1.5).toFixed(1)}" text-anchor="middle" fill="#475569">${esc(`${formatFtIn(r.w)} × ${formatFtIn(r.h)}`)}</text>` : "";
+    const up = basement && (r.kind === "stair" || r.name === "Lift") ? ` <tspan fill="#0369a1">(up to the house)</tspan>` : "";
+    const label = big ? `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 - 2).toFixed(1)}" font-size="${fs.toFixed(1)}" text-anchor="middle" font-weight="600">${esc(r.name)}${up}</text><text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + fs).toFixed(1)}" font-size="${(fs - 1.5).toFixed(1)}" text-anchor="middle" fill="#475569">${esc(`${formatFtIn(r.w)} × ${formatFtIn(r.h)}`)}</text>` : "";
     return `<g><title>${esc(`${r.name}, ${formatFtIn(r.w)} × ${formatFtIn(r.h)}`)}</title><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${FILL[r.kind] ?? "#f1f5f9"}" stroke="#334155" stroke-width="1.2"/>${label}</g>`;
   }).join("");
-  return `<svg viewBox="-4 -4 ${W + 8} ${H + 8}" role="img" aria-label="${esc(p.name)}" font-family="Inter, system-ui, sans-serif" fill="#0f172a">${rooms}</svg>`;
+  // doors as white gaps in the wall, windows as a thin blue line
+  const openings = p.openings.map((o) => {
+    const g = openingGeom(p, o); if (!g) return "";
+    const line = (c: string, sw: number) => `<line x1="${X(g.x1)}" y1="${Y(g.y1)}" x2="${X(g.x2)}" y2="${Y(g.y2)}" stroke="${c}" stroke-width="${sw}"/>`;
+    return o.kind === "window" ? line("#38bdf8", 2) : line("#ffffff", 3.2);
+  }).join("");
+  // the main entrance: an arrow from outside pointing in through the door
+  const e = p.openings.find((o) => o.entrance);
+  const eg = e ? openingGeom(p, e) : null;
+  let entrance = "";
+  if (e && eg) {
+    const out = { n: [0, -1], s: [0, 1], w: [-1, 0], e: [1, 0] }[e.side];
+    const mx = (eg.x1 + eg.x2) / 2, my = (eg.y1 + eg.y2) / 2;
+    const ax = +X(mx), ay = +Y(my), L = 30;
+    const sx = ax + out[0] * L, sy = ay + out[1] * L;
+    const tip = `${ax.toFixed(1)},${ay.toFixed(1)}`;
+    const nx = -out[0], ny = -out[1], px = -ny, py = nx;
+    const head = `${(ax - nx * 7 + px * 5).toFixed(1)},${(ay - ny * 7 + py * 5).toFixed(1)} ${tip} ${(ax - nx * 7 - px * 5).toFixed(1)},${(ay - ny * 7 - py * 5).toFixed(1)}`;
+    const lx = sx + out[0] * 4, ly = sy + out[1] * (out[1] ? 10 : 0) + (out[1] === 0 ? 4 : 0);
+    const anchor = out[0] > 0 ? "start" : out[0] < 0 ? "end" : "middle";
+    entrance = `<g data-entrance="true"><title>Main entrance</title><line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${tip.split(",")[0]}" y2="${tip.split(",")[1]}" stroke="#dc2626" stroke-width="2.4"/><polyline points="${head}" fill="none" stroke="#dc2626" stroke-width="2.4"/><text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="11" font-weight="700" fill="#dc2626" text-anchor="${anchor}">Entrance</text></g>`;
+  }
+  // the road along the side the plot faces
+  const f = p.facing ?? "s";
+  const road = f === "n" || f === "s"
+    ? `<g data-road="${f}"><rect x="0" y="${f === "n" ? -PAD + 2 : H + PAD - 16}" width="${W}" height="14" fill="#e2e8f0"/><text x="${W / 2}" y="${f === "n" ? -PAD + 12.5 : H + PAD - 5.5}" font-size="10" text-anchor="middle" fill="#475569" letter-spacing="2">ROAD</text></g>`
+    : `<g data-road="${f}"><rect x="${f === "w" ? -PAD + 2 : W + PAD - 16}" y="0" width="14" height="${H}" fill="#e2e8f0"/><text x="${f === "w" ? -PAD + 12.5 : W + PAD - 5.5}" y="${H / 2}" font-size="10" text-anchor="middle" fill="#475569" letter-spacing="2" transform="rotate(-90 ${f === "w" ? -PAD + 12.5 : W + PAD - 5.5} ${H / 2})">ROAD</text></g>`;
+  return `<svg viewBox="${-PAD} ${-PAD} ${W + PAD * 2} ${H + PAD * 2}" role="img" aria-label="${esc(p.name)}" font-family="Inter, system-ui, sans-serif" fill="#0f172a">${road}${rooms}${openings}${entrance}</svg>`;
 }
 
 const rowsHtml = (rows: DocRows) => rows.length ? `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
@@ -62,7 +96,7 @@ export function requirementsHtml(r: Requirements, opts: { generated?: Generated 
   const plans = g ? `
     <details name="brief" id="drawings">
       <summary><span class="n">${String(shown.length + 1).padStart(2, "0")}</span><span class="t">Floor plans of the generated design</span><span class="c">${g.plans.length}</span></summary>
-      <div class="body">${g.plans.map((p) => `<figure><figcaption>${esc(levelName(p.level ?? 0))}</figcaption>${floorSvg(p)}</figure>`).join("")}
+      <div class="body">${g.plans.map((p) => `<figure><figcaption>${esc(levelName(p.level ?? 0))}</figcaption>${floorSvg(p)}${(p.level ?? 0) < 0 && p.notes?.length ? `<p class="fig-note">${p.notes.map(esc).join(" ")}</p>` : ""}</figure>`).join("")}
         <p class="muted">Drawn to scale from the generated plan. Sizes are inside the walls, in feet and inches.</p></div>
     </details>` : "";
   return `<!DOCTYPE html>
@@ -98,7 +132,7 @@ export function requirementsHtml(r: Requirements, opts: { generated?: Generated 
   dt { color: var(--muted); padding-right: 16px; } dd { font-weight: 500; }
   h4 { margin: 18px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); }
   ul { margin: 12px 0 0; padding-left: 20px; } li { margin: 4px 0; }
-  figure { margin: 14px 0 22px; } figcaption { font-weight: 600; margin-bottom: 6px; }
+  figure { margin: 14px 0 22px; } figcaption { font-weight: 600; margin-bottom: 6px; } .fig-note { font-size: 12px; color: #475569; margin: 6px 0 0; }
   svg { width: 100%; height: auto; background: #fff; }
   .muted { color: var(--muted); font-size: 12px; }
   footer { margin-top: 28px; color: var(--muted); font-size: 12px; text-align: center; }

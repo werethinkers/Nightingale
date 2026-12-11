@@ -85,6 +85,8 @@ export type Requirements = {
   staffToilet: StaffToilet;
   /** Where the staff room goes: in the home, or on the parking level (the basement, or part of the stilt floor). */
   staffAt?: "home" | "parking";
+  /** A basement under the house for staff, water storage and services, even when the cars aren't down there. */
+  basement?: boolean;
   diningSeats: number | null;
   drawingSeats: number | null;
   loungeSeats: number | null;
@@ -310,8 +312,13 @@ export function parkingLevel(r: Pick<Requirements, "parking" | "parkingAt" | "fl
   if (r.parkingAt === "stilt" && r.floors > 1 && r.floorUse !== "flats") return "stilt";
   return null;
 }
-/** The staff room sits on the parking level. */
-export const staffBelow = (r: Requirements) => r.staffAt === "parking" && !!parkingLevel(r);
+/** The level below the home: a basement (for the cars, or for staff, water and services), else a stilt floor. */
+export function lowerLevel(r: Pick<Requirements, "parking" | "parkingAt" | "floors" | "floorUse" | "basement">): "basement" | "stilt" | null {
+  if (r.basement) return "basement";
+  return parkingLevel(r);
+}
+/** The staff room sits on the level below the home: the basement or the stilt floor. */
+export const staffBelow = (r: Requirements) => r.staffAt === "parking" && !!lowerLevel(r);
 
 /** What the floor-plan generator needs from the answers. */
 export const customFloors = (r: Requirements) => !!r.floorPlan && r.floorPlan.length === r.floors && !(r.floors > 1 && r.floorUse === "flats");
@@ -351,6 +358,7 @@ function baseBrief(r: Requirements): HomeBrief {
     wheelchair: r.needs.wheelchair,
     vastu: r.vastu !== "none",
     staffBelow: staffBelow(r) || undefined,
+    basement: r.basement || undefined,
     connections: r.connections, pujaClear: r.mandir && (r.mandirPrefs.nothingAbove || r.vastu !== "none"),
     style: r.style,
     acceptSmaller: r.smallerOk || undefined,
@@ -601,12 +609,13 @@ export function requirementsDoc(r: Requirements, g?: Generated | null): DocSecti
       ],
     },
     ...parkingSection(r, ok),
+    ...basementSection(r, ok),
     {
       id: "family", step: "household", title: "Who lives here",
       rows: [
         ["Family type", h.type],
         ["People living together", `${h.total}${h.total ? `: ${list([h.elders && plural(h.elders, "elder"), h.adults && plural(h.adults, "adult"), h.children && plural(h.children, "child", "children")])}` : ""}`],
-        ...(h.help ? [["Live-in help", `${h.help}, with a staff room${r.staffToilet === "own" ? " and its own toilet" : r.staffToilet === "shared" ? ", sharing a common toilet" : ""}${staffBelow(r) ? (parkingLevel(r) === "basement" ? ", in the basement beside the cars" : ", on the stilt floor beside the cars") : ""}`] as [string, string]] : []),
+        ...(h.help ? [["Live-in help", `${h.help}, with a staff room${r.staffToilet === "own" ? " and its own toilet" : r.staffToilet === "shared" ? ", sharing a common toilet" : ""}${staffBelow(r) ? (lowerLevel(r) === "basement" ? (parkingLevel(r) === "basement" ? ", in the basement beside the cars" : ", in the basement") : ", on the stilt floor beside the cars") : ""}`] as [string, string]] : []),
         ["Guests stay over", GUESTS[r.guests]],
         ["Pets", yes(r.pets)],
         ["Bedrooms the family needs", `${suggestedBedrooms(r)}, one per couple, adult or elder unit and one per two children${r.guests === "often" ? ", plus a guest room" : ""}`],
@@ -756,6 +765,25 @@ function parkingSection(r: Requirements, g: Generated | null): DocSection[] {
       lvl === "basement" ? "Basement depth, waterproofing, retaining walls and a sump pump need a structural engineer's design." : "",
       "A car takes about 2.6 m × 5.2 m with room to open the doors.",
     ].filter(Boolean),
+  }];
+}
+
+/** The basement: how you get down, and every room on it with its size (stair, lift, water tank, staff room…). */
+function basementSection(r: Requirements, g: Generated | null): DocSection[] {
+  const base = g?.plans.find((x) => x.level === -1);
+  if (!base && lowerLevel(r) !== "basement") return [];
+  const cars = parkingLevel(r) === "basement";
+  const rows: DocRows = [
+    ["Why", cars ? "Parking for the cars, with the services and storage beside them" : "Services, water storage and storage under the house"],
+    ["Getting down", `The stair${r.lift && r.floors > 1 ? " and lift" : ""} from the house${cars ? "; cars by the car lift at the front" : ""}`],
+    ...(staffBelow(r) ? [["Staff quarters", "A staff room with its own toilet"] as [string, string]] : []),
+    ["Water", "An underground water tank (sump) with the pump room beside it, feeding the overhead tank"],
+  ];
+  const rooms = (base?.rooms ?? []).filter((x) => x.kind !== "garden").map((x) => [x.name, `${formatFtIn(x.w)} × ${formatFtIn(x.h)}`] as [string, string]);
+  return [{
+    id: "basement", step: "floors", title: "Basement plan", rows,
+    groups: rooms.length ? [{ title: "Rooms in the basement", rows: rooms }] : undefined,
+    notes: ["Basement depth, waterproofing, retaining walls, ventilation and a sump pump need a structural engineer's design."],
   }];
 }
 

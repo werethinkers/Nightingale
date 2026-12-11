@@ -22,7 +22,7 @@ import { generateHome, parkingOptions, floorLabel, floorSummary, floorSpecs, bed
 import {
   CREATING, KITCHEN, LIVING, VASTU, PREFS, PRIORITIES, INCLUDE, TIMELINES, HOW, MEMBER_KINDS,
   BEDROOM_EXTRAS, KITCHEN_EXTRAS, FACADES, FLOORING, lakhs, household, suggestedBedrooms, autoBedrooms, daylight, newMember, studioEstimate,
-  HALL_USES, GYM_USES, FACADE_LIKES, ROAD_WIDTHS, setParkingAt,
+  HALL_USES, GYM_USES, FACADE_LIKES, ROAD_WIDTHS, setParkingAt, parkingLevel, lowerLevel,
   toBrief, customFloors, startFloorPlan, applyFix, amenityFloor, connectionSpaces, connectionIdeas, connectionFloors, sameFloor, syncFloorPlan, tidyFloor, toggleSpace, changeBeds, requirementsDoc, requirementsFileName, downloadText,
   type Requirements, type Creating, type KitchenType, type VastuLevel, type Neighbour, type Rear, type Connection, type LivingType, type MemberKind, type Generated,
 } from "@/lib/requirements";
@@ -115,18 +115,21 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
   const gen = useGenerated(req);
   const fits = gen.plans.length > 0 && gen.report.ok;
 
-  // The engine plans the house, then Gemini sizes the rooms, designs the interiors and the facade through it.
-  // Any stage Gemini cannot do leaves the engine's work in place; "Skip" keeps whatever is done so far.
+  // Gemini plans the house first (rooms, sizes, links), the engine builds every floor from that plan, then
+  // Gemini designs the interiors and the facade on it. Signed out, or if Gemini cannot plan, the engine builds
+  // from the brief alone; "Skip" keeps whatever is done so far.
   const build = React.useCallback(async (step: (s: HouseStep | "engine" | "model") => void, latest: { levels: Plan[]; report: GenReport }, stopped: () => boolean) => {
     if (!fits) return null;
-    step("engine");
     latest.levels = gen.plans; latest.report = gen.report;
     let note: { ok: boolean; text: string; issues?: string[] };
     let signedIn = false;
     try { signedIn = !!(await supabase().auth.getSession()).data.session; } catch { signedIn = false; }
-    if (!signedIn) note = { ok: false, text: "Gemini did not run because you are not signed in. Sign in, then use the Design assistant to size the rooms, design the interiors and the facade." };
-    else if (!gen.report.brief) note = { ok: false, text: "Gemini did not run: the plan had no brief to work from." };
-    else {
+    if (!signedIn || !gen.report.brief) {
+      step("engine");
+      note = !signedIn
+        ? { ok: false, text: "Gemini did not plan this house because you are not signed in, so the engine built it from your brief. Sign in, then use the Design assistant to have Gemini plan the rooms, the interiors and the facade." }
+        : { ok: false, text: "Gemini did not run: the plan had no brief to work from." };
+    } else {
       const studio = useStudio.getState();
       const run = await designHouse(gen.report.brief, gen.plans, gen.report, {
         project: studio.cloudId ?? gen.plans[0]?.name, stopped,
@@ -307,6 +310,13 @@ function StepBody({ id, ...p }: { id: StepId } & BodyProps) {
             <Switch testId="lift" label="A lift beside the stair" hint={r.floors >= 4 ? "Worth it from G + 3" : undefined} checked={r.lift} onChange={(v) => set("lift", v)} />
           </>}
           <ParkingCards r={r} setReq={p.setReq} />
+          {r.creating !== "apartment" && <>
+            <Label>Basement</Label>
+            {parkingLevel(r) === "basement"
+              ? <p className="text-xs text-muted-foreground" data-testid="basement-note">The basement holds the cars, the underground water tank and the pump room, with the stair{r.lift && multi ? " and lift" : ""} coming down to it.</p>
+              : <Switch testId="basement" label="A basement under the house" hint="For staff quarters, the underground water tank, pump room and storage" checked={!!r.basement} onChange={(v) => set("basement", v)} />}
+            {lowerLevel(r) === "basement" && <Switch testId="staff-basement" label="Staff quarters in the basement" hint="A staff room with its own toilet" checked={r.staffAt === "parking"} onChange={(v) => set("staffAt", v ? "parking" : "home")} />}
+          </>}
           <Label>What goes on each floor</Label>
           <div className="space-y-1.5" data-testid="floor-summary">
             {summary.map((f) => <p key={f.level} className="rounded-lg border border-border bg-background/50 px-3 py-2 text-xs"><b className="mr-1.5 font-medium">{f.level}</b><span className="text-muted-foreground">{f.text}</span></p>)}
@@ -1464,12 +1474,13 @@ function Review({ req: r, goTo, gen, setReq }: BodyProps) {
 }
 
 const GEN_STEPS: { id: HouseStep | "engine" | "model"; label: (floors: number) => string }[] = [
-  { id: "engine", label: (f) => `Planning ${f > 1 ? `all ${f} floors` : "the floor"} with Vastu and NBC sizes` },
-  { id: "plan", label: () => "Sizing the rooms with Gemini" },
-  { id: "interior", label: () => "Designing the interiors with Gemini" },
-  { id: "facade", label: () => "Designing the facade with Gemini" },
+  { id: "plan", label: () => "Gemini plans the rooms, sizes and links" },
+  { id: "engine", label: (f) => `The engine builds ${f > 1 ? `all ${f} floors` : "the floor"} to Vastu and NBC` },
+  { id: "interior", label: () => "Gemini designs the interiors" },
+  { id: "facade", label: () => "Gemini designs the facade" },
   { id: "model", label: () => "Building the 3D model and cost" },
 ];
+const AI_STEPS = new Set(["plan", "interior", "facade"]);
 type GenNote = { ok: boolean; text: string; issues?: string[] } | null;
 
 function Generating({ floors, run, onDone }: {
@@ -1497,7 +1508,7 @@ function Generating({ floors, run, onDone }: {
       .then((note) => setTimeout(() => { if (mounted.current) end(note); }, 350))
       .catch((e: unknown) => { if (mounted.current) end({ ok: false, text: `Gemini did not run (${(e as Error).message}). The engine's own plan is shown.` }); });
   }, [run, end]);
-  const ai = at >= 1 && at <= 3;
+  const ai = AI_STEPS.has(GEN_STEPS[at]?.id ?? "");
   return (
     <div className="flex min-h-[22rem] flex-1 flex-col items-center justify-center gap-6 text-center" data-testid="generating">
       <div className="grid size-20 place-items-center rounded-full bg-primary/15"><Logo className="size-10 animate-pulse" /></div>

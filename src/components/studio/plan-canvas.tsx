@@ -365,6 +365,9 @@ export function PlanCanvas({
       {calA && <circle cx={calA.x} cy={calA.y} r={px * 6} fill="hsl(330 90% 65%)" />}
       {edgeMsg && <text x={vb.x + vb.w / 2} y={vb.y + px * 30} textAnchor="middle" fontSize={px * 13} fill="hsl(0 85% 70%)" stroke="hsl(240 14% 5%)" strokeWidth={px * 3} paintOrder="stroke">{edgeMsg}</text>}
 
+      {/* the main entrance and the road side */}
+      {fp && <EntranceMark plan={plan} fp={fp} px={px} />}
+
       {/* north arrow and scale bar */}
       {fp && (
         <g pointerEvents="none" transform={`translate(${fp.x + fp.w + px * 40} ${fp.y + px * 20})`} fill="hsl(240 6% 70%)" fontSize={px * 11}>
@@ -373,6 +376,35 @@ export function PlanCanvas({
         </g>
       )}
     </svg>
+  );
+}
+
+/** An arrow pointing in through the main door, marked "Entrance", and "Road" along the side the plot faces. */
+function EntranceMark({ plan, fp, px }: { plan: Plan; fp: { x: number; y: number; w: number; h: number }; px: number }) {
+  const e = plan.openings.find((o) => o.entrance);
+  const g = e ? openingGeom(plan, e) : null;
+  const f = plan.facing;
+  const red = "hsl(0 85% 65%)";
+  const roadAt = f === "n" ? { x: fp.x + fp.w / 2, y: fp.y - px * 16, rot: 0 } : f === "s" ? { x: fp.x + fp.w / 2, y: fp.y + fp.h + px * 26, rot: 0 }
+    : f === "w" ? { x: fp.x - px * 16, y: fp.y + fp.h / 2, rot: -90 } : f === "e" ? { x: fp.x + fp.w + px * 16, y: fp.y + fp.h / 2, rot: 90 } : null;
+  let arrow: React.ReactNode = null;
+  if (e && g) {
+    const [ox, oy] = { n: [0, -1], s: [0, 1], w: [-1, 0], e: [1, 0] }[e.side];
+    const mx = (g.x1 + g.x2) / 2, my = (g.y1 + g.y2) / 2, L = px * 46, hd = px * 9;
+    const sx = mx + ox * L, sy = my + oy * L, qx = -oy, qy = ox;
+    arrow = (
+      <g data-testid="entrance-mark" stroke={red} fill="none" strokeWidth={2.4} vectorEffect="non-scaling-stroke">
+        <line x1={sx} y1={sy} x2={mx} y2={my} vectorEffect="non-scaling-stroke" />
+        <polyline points={`${mx + ox * hd + qx * hd * 0.7},${my + oy * hd + qy * hd * 0.7} ${mx},${my} ${mx + ox * hd - qx * hd * 0.7},${my + oy * hd - qy * hd * 0.7}`} vectorEffect="non-scaling-stroke" />
+        <text x={sx + ox * px * 6} y={sy + oy * px * 6 + (oy > 0 ? px * 10 : oy === 0 ? px * 4 : 0)} textAnchor={ox > 0 ? "start" : ox < 0 ? "end" : "middle"} fontSize={px * 12} fontWeight={700} fill={red} stroke="hsl(240 14% 5%)" strokeWidth={px * 3} paintOrder="stroke">Entrance</text>
+      </g>
+    );
+  }
+  return (
+    <g pointerEvents="none">
+      {roadAt && <text data-testid="road-mark" transform={`translate(${roadAt.x} ${roadAt.y}) rotate(${roadAt.rot})`} textAnchor="middle" fontSize={px * 11} letterSpacing={px * 3} fill="hsl(240 6% 65%)">ROAD</text>}
+      {arrow}
+    </g>
   );
 }
 

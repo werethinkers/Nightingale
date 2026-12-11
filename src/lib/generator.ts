@@ -2,7 +2,7 @@
 // Rooms are produced by guillotine slicing of the plot, so they tile it by construction.
 // Every size is checked against NBC 2016 minimums; Vastu and accessibility are scored and reported.
 import {
-  type Plan, type Room, type RoomKind, type Side, type Furniture, uid, clamp, addOpening, placeFurniture, isOutdoor, isWet,
+  type Plan, type Opening, type Room, type RoomKind, type Side, type Furniture, uid, clamp, addOpening, placeFurniture, isOutdoor, isWet,
   neighbours, MIN_ROOM, findGaps, findOverlaps, roomAreaSqm, formatLen,
 } from "./plan";
 import { applyStyle, type StyleId } from "./styles";
@@ -64,8 +64,11 @@ export type HomeBrief = {
   spineW?: number;
   /** Internal: skip working out suggestions (used while testing a suggestion). */
   quick?: boolean;
-  /** Internal: this layout is the basement parking level. */
+  /** Internal: this layout is the basement level. */
   basementLevel?: boolean;
+  /** A basement under the house even without basement parking: staff quarters, the underground water tank,
+   *  the pump and electrical room and storage, reached by the stair (and lift). */
+  basement?: boolean;
   /** The staff room (with its toilet) goes on the parking level: in the basement beside the cars, or on part of
    *  the stilt floor. The number of cars stays the same; the rest of that level is divided for the staff. */
   staffBelow?: boolean;
@@ -77,8 +80,12 @@ export type RoomSize = { name: string; floor?: number; area: number; minW?: numb
 export type ParkingAt = "ground" | "stilt" | "basement";
 /** The ground floor is all parking: stilt flats, or a home whose client chose stilt parking. */
 export const stiltAt = (b: Pick<HomeBrief, "floors" | "floorUse" | "stilt" | "parkingAt">) => b.floors > 1 && (b.floorUse === "flats" ? b.stilt : b.parkingAt === "stilt");
+/** The cars are in a basement. */
+export const basementCars = (b: Pick<HomeBrief, "parkingAt" | "parking">) => b.parkingAt === "basement" && (b.parking === "car" || b.parking === "two-cars");
+/** There is a basement level: for the cars, or for staff, water storage and services. */
+export const hasBasement = (b: Pick<HomeBrief, "parkingAt" | "parking" | "basement">) => basementCars(b) || !!b.basement;
 /** A stair (and lift) core: more than one floor, or a basement to reach. */
-const hasCore = (b: HomeBrief) => b.floors > 1 || b.parkingAt === "basement";
+const hasCore = (b: HomeBrief) => b.floors > 1 || hasBasement(b);
 /** Dining room area for a table of this many seats (a 6-seater about 10 m²). */
 export const diningArea = (seats: number) => Math.round((4 + seats * 1.15) * 10) / 10;
 
@@ -136,13 +143,14 @@ export function groundPlan(plan: FloorSpec[]): FloorSpec[] {
 /** A one-home brief with stilt parking: the home is planned on the floors above, the ground floor holds the cars. */
 function withParking(input: HomeBrief): HomeBrief {
   let b = input;
-  const basement = b.parkingAt === "basement" && (b.parking === "car" || b.parking === "two-cars");
+  const basement = hasBasement(b);
   const stilt = b.parkingAt === "stilt" && b.floors > 1 && b.floorUse !== "flats";
   if (b.staffBelow && !basement && !stilt) b = { ...b, staffBelow: false };
   // the staff room moves down to the parking level: off every floor of the home
   if (b.staffBelow && customOn(b)) b = { ...b, custom: b.custom!.map((f, li) => (stilt && li === 0 ? f : { ...f, spaces: f.spaces.filter((k) => k !== "staff") })) };
   if (!stilt) return b;
-  const down = (f: FloorSpec): FloorSpec => (b.staffBelow ? { ...f, spaces: [...new Set([...f.spaces, "staff" as SpaceKey])] } : f);
+  // with a basement too, the staff room goes down there, not onto the stilt floor
+  const down = (f: FloorSpec): FloorSpec => (b.staffBelow && !basement ? { ...f, spaces: [...new Set([...f.spaces, "staff" as SpaceKey])] } : f);
   if (customOn(b)) return { ...b, custom: b.custom!.map((f, li) => (li === 0 ? down(stiltSpec(f, b)) : f)) };
   const upper = floorSpecs({ ...b, floors: (b.floors - 1) as FloorCount, parkingAt: "ground", parking: "none", sitout: false, garden: false, custom: undefined, staffBelow: false });
   return { ...b, custom: [down(stiltSpec(null, b)), ...upper.map((f) => ({ ...f, spaces: f.spaces.filter((k) => !GROUND_ONLY.includes(k)) }))] };
@@ -523,12 +531,21 @@ function programmeBase(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   const spec = customOn(b) ? b.custom![li] : null;
   if (spec && li === 0) b = { ...b, parking: spec.spaces.includes("parking") ? (b.parking === "none" ? "car" : b.parking) : "none", sitout: spec.spaces.includes("sitout"), garden: spec.spaces.includes("garden") };
   if (b.basementLevel) {
-    // the basement: cars around a drive aisle, a car lift up to the road, a pump and electrical room, and the stair core
-    return {
+    // the basement: the stair (and lift) core comes down; an underground water tank, a pump and electrical room,
+    // the staff quarters when asked for, and either the cars (around a drive aisle, by a car lift up to the road)
+    // or a store and a hall
+    const tank: Cell = { name: "Underground water tank", kind: "utility", area: 6, minW: 2000, minD: 2400 };
+    const pump: Cell = { name: "Pump and electrical room", kind: "utility", area: 6, minW: 2000, minD: 2400 };
+    const staff: Cell[] = b.staffBelow ? [{ name: "Staff room", kind: "other", area: 7.5, minW: 2400, minD: 2700 }, { name: "Staff toilet", kind: "toilet", area: 2.2, minW: 1200, minD: 1500 }] : [];
+    if (basementCars(b)) return {
       front: [{ name: "Car lift", kind: "porch" as RoomKind, area: 18, minW: 3000, minD: 6000 }],
-      pub: [{ name: "Basement parking", kind: "porch" as RoomKind, area: 30, minW: 2600, minD: 5000 }, { name: "Pump and electrical room", kind: "utility" as RoomKind, area: 6, minW: 2000, minD: 2400 },
-        ...(b.staffBelow ? [{ name: "Staff room", kind: "other" as RoomKind, area: 7.5, minW: 2400, minD: 2700 }, { name: "Staff toilet", kind: "toilet" as RoomKind, area: 2.2, minW: 1200, minD: 1500 }] : [])],
+      pub: [{ name: "Basement parking", kind: "porch" as RoomKind, area: 30, minW: 2600, minD: 5000 }, pump, tank, ...staff],
       priv: [{ name: "Basement parking (more)", kind: "porch" as RoomKind, area: 30, minW: 2600, minD: 5000 }] as Cell[],
+    };
+    return {
+      front: [tank],
+      pub: [pump, { name: "Basement store", kind: "store" as RoomKind, area: 6, minW: 2000, minD: 2400 }, ...staff],
+      priv: [{ name: "Basement hall", kind: "other" as RoomKind, area: 15, minW: 3000, minD: 3600 }] as Cell[],
     };
   }
   if (li === 0 && b.parkingAt === "basement" && b.parking !== "none") {
@@ -1066,7 +1083,7 @@ function layoutFloor(b: HomeBrief, li: number, alloc: FloorAlloc[], warn: string
   const pubDd = pubD + (lead ? 0 : pubFull - pubD);
   // on a stilt or basement level the spare room is more parking, not a garden
   const parkLevel = (li === 0 && stiltAt(b)) || !!b.basementLevel;
-  const leadCell = (nm: string): Pick<LRect, "name" | "kind"> => (parkLevel ? { name: b.basementLevel ? "Basement parking" : "Stilt parking", kind: "porch" } : li > 0 ? { name: "Open terrace", kind: "balcony" } : { name: nm, kind: "garden" });
+  const leadCell = (nm: string): Pick<LRect, "name" | "kind"> => (parkLevel ? (b.basementLevel && !basementCars(b) ? { name: "Basement hall", kind: "other" } : { name: b.basementLevel ? "Basement parking" : "Stilt parking", kind: "porch" }) : li > 0 ? { name: "Open terrace", kind: "balcony" } : { name: nm, kind: "garden" });
   if (lead) out.push(horizontal ? { ...leadCell("Back garden"), x: body.x, y: body.y, w: body.w, h: lead } : { ...leadCell("Side garden"), x: body.x, y: body.y, w: lead, h: body.h });
   const privCells = priv.map((c) => (c.split && privD < 4800 ? { ...c, area: c.area - 3.6, split: undefined } : c));
   // toilets that could not sit behind their bedroom become columns next to it
@@ -1145,7 +1162,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
       if (!cost(alt) || cost(alt) < cost(laid)) { laid = alt; how = { fn: layoutFloor }; }
     }
     // the basement sits under the ground floor, laid out with the same method so the stair and lift line up
-    const base = bb.parkingAt === "basement" ? one(how.fn, { ...bb, spineW: how.lw, basementLevel: true, sitout: false, garden: false }, 0) : null;
+    const base = hasBasement(bb) ? one(how.fn, { ...bb, spineW: how.lw, basementLevel: true, sitout: false, garden: false }, 0) : null;
     if (base) base.local = base.local.map((r) => (r.kind === "garden" || (r.kind === "balcony" && /setback|open space|terrace/i.test(r.name)) ? { ...r, name: "Not dug (setback)", kind: "garden" as RoomKind } : r));
     return { laid, alloc, warn, base, hard: (li: number) => laid[li].dropped.filter((d) => !SOFT.test(d)) };
   };
@@ -1224,13 +1241,19 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
     };
     for (const r of plan.rooms) r.name = dedupeName(plan.rooms, r);
     addDoorsAndWindows(plan, brief);
+    if (li === 0) markEntrance(plan);
     furnish(plan, brief);
     for (const r of plan.rooms) if (!isOutdoor(r) && r.name !== "Lift") plan.lights.push({ id: uid("l"), roomId: r.id, x: r.x + r.w / 2, y: r.y + r.h / 2, kind: r.kind === "living" || r.kind === "dining" ? "pendant" : "ceiling", lumens: r.kind === "kitchen" || r.kind === "study" ? 2800 : r.kind === "toilet" ? 900 : 1800, beam: 120, cct: r.kind === "kitchen" || r.kind === "study" ? 4000 : 3000, mountH: plan.wallHeight });
     return applyStyle(plan, brief.style);
   };
   const plans: Plan[] = pick.floorsRooms.map((rooms, li) => makePlan(rooms, li));
   const basePlan = res.base ? makePlan(world(res.base.local, pick.mirror), -1) : null;
-  if (basePlan) basePlan.notes = ["Basement parking under the house. Cars come down by the car lift at the front; the stair and lift continue down. Digging, retaining walls, waterproofing and a sump pump need a structural engineer's design."];
+  if (basePlan) basePlan.notes = [
+    basementCars(brief)
+      ? `Basement parking under the house. Cars come down by the car lift at the front; people come down the stair${brief.lift ? " and lift" : ""} from the house.`
+      : `Basement under the house, reached by the stair${brief.lift ? " and lift" : ""} from the house.`,
+    `It holds the underground water tank (sump), the pump and electrical room${brief.staffBelow ? ", the staff room with its toilet" : ""}${basementCars(brief) ? "" : ", a store and a hall"}. Digging, retaining walls, waterproofing and a sump pump need a structural engineer's design.`,
+  ];
   const all = basePlan ? [basePlan, ...plans] : plans;
   // about how many cars fit: a car takes about 2.6 m × 5.2 m; side by side, and one behind another where it's deep
   const fit = (a: number, b2: number) => Math.floor(a / 2600) * Math.floor(b2 / 5200);
@@ -1250,7 +1273,10 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
   };
 
   // the staff room on the parking level: it may only use the room the cars don't need
-  if (brief.staffBelow && atP !== "ground") {
+  if (brief.staffBelow && basePlan && !basementCars(brief)) {
+    // a basement without cars: the staff room only has to fit
+    if (!basePlan.rooms.some((r) => r.name === "Staff room")) warnings.push("The staff room doesn't fit in the basement, so it needs a place in the home.");
+  } else if (brief.staffBelow && atP !== "ground") {
     const level = atP === "basement" ? basePlan : plans[0];
     const placed = !!level?.rooms.some((r) => r.name === "Staff room");
     const without = input.quick ? cars : generateHome({ ...input, staffBelow: false, quick: true }).report.parking?.cars ?? cars;
@@ -1631,6 +1657,58 @@ function addDoorsAndWindows(plan: Plan, brief: HomeBrief) {
   }
 }
 
+/**
+ * Mark the main entrance on the entry floor. It is the living room's door to the sitout, porch or garden;
+ * with no living room on this floor (stilt parking) it is a door from the parking or porch into the hall,
+ * passage or stair. If no such door exists yet, one is added, on the road side when it can be.
+ */
+export function markEntrance(plan: Plan) {
+  for (const o of plan.openings) delete o.entrance;
+  const fp = plan.footprint ?? { x: 0, y: 0, w: plan.width, h: plan.height };
+  const road = plan.facing ?? "s";
+  // somewhere you can stand outside: a sitout, porch or parking, or a garden at least 900 mm deep
+  const stand = (r: Room) => isOutdoor(r) && Math.min(r.w, r.h) >= 900;
+  const outside = (r: Room) => neighbours(plan, r.id).filter((n) => stand(n.room) && n.shared >= 1100)
+    .sort((a, b) => Number(b.room.kind !== "garden") - Number(a.room.kind !== "garden") || Number(b.side === road) - Number(a.side === road) || b.shared - a.shared);
+  const onEdge = (r: Room, s: Side) => (s === "n" ? r.y <= fp.y + 1 : s === "s" ? r.y + r.h >= fp.y + fp.h - 1 : s === "w" ? r.x <= fp.x + 1 : r.x + r.w >= fp.x + fp.w - 1);
+  const living = plan.rooms.find((r) => r.kind === "living");
+  const halls = plan.rooms.filter((r) => r.kind === "passage" || (/hall|lobby|foyer|entrance/i.test(r.name) && !isOutdoor(r)));
+  const stair = plan.rooms.find((r) => r.kind === "stair");
+  const ways = [living, ...halls, stair].filter(Boolean) as Room[];
+  const mark = (o: Opening) => { o.entrance = true; return o; };
+  // a door that already leads outside
+  for (const r of ways) {
+    const sides = new Set(outside(r).map((n) => n.side));
+    const d = plan.openings.find((o) => o.roomId === r.id && o.kind === "door" && sides.has(o.side));
+    if (d) return mark(d);
+  }
+  const add = (r: Room, s: Side, span?: { from: number; len: number }) => {
+    const len = s === "n" || s === "s" ? r.w : r.h, w = 1000;
+    const off = span ? Math.max(0, Math.min(span.from + Math.max(100, (span.len - w) / 2), len - w - 100)) : undefined;
+    const o = addOpening(plan, r.id, "door", s, w, off);
+    if (!o) return undefined;
+    plan.openings = plan.openings.filter((x) => !(x.roomId === r.id && x.side === s && x.kind === "window"));
+    const e = { ...o, swing: "in" as const, entrance: true };
+    plan.openings.push(e);
+    return e;
+  };
+  // a new door onto the porch, parking or sitout
+  for (const r of ways) {
+    const n = outside(r)[0];
+    if (!n) continue;
+    const from = n.side === "n" || n.side === "s" ? Math.max(r.x, n.room.x) - r.x : Math.max(r.y, n.room.y) - r.y;
+    const e = add(r, n.side, { from, len: n.shared });
+    if (e) return e;
+  }
+  // else straight in from the road side
+  for (const r of ways) for (const s of [road, ...(["n", "s", "e", "w"] as Side[]).filter((x) => x !== road)]) {
+    if (!onEdge(r, s)) continue;
+    const e = add(r, s);
+    if (e) return e;
+  }
+  return undefined;
+}
+
 function furnish(plan: Plan, brief: HomeBrief) {
   const add = (r: Room, kind: FurnitureKind, extra?: Partial<Furniture>) => {
     const f = placeFurniture(plan, kind, r);
@@ -1738,6 +1816,12 @@ export function bedroomsByFloor(input: HomeBrief): { level: string; rooms: (BedS
 
 export function floorSummary(input: HomeBrief): { level: string; text: string }[] {
   const b: HomeBrief = withParking({ ...DEFAULT_BRIEF, ...input, floors: clamp(Math.round(input.floors ?? 1), 1, MAX_FLOORS) as FloorCount });
+  const rows = floorSummaryAbove(b);
+  if (!hasBasement(b)) return rows;
+  const down = [basementCars(b) ? "car parking by a car lift" : "", `stair${b.lift ? " and lift" : ""}`, "underground water tank", "pump and electrical room", b.staffBelow ? "staff room with toilet" : "", basementCars(b) ? "" : "store and hall"].filter(Boolean);
+  return [{ level: "Basement", text: down.join(" · ") }, ...rows];
+}
+function floorSummaryAbove(b: HomeBrief): { level: string; text: string }[] {
   const flats = b.floorUse === "flats" && b.floors > 1;
   if (!flats) {
     return floorSpecs(b).map((f, li) => {

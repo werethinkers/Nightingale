@@ -39,6 +39,8 @@ export type Opening = {
   sill: number;   // mm above floor (0 for doors)
   swing?: "in" | "out";
   hinge?: "start" | "end";
+  /** the main entrance into the house: drawn with an arrow and "Entrance" on the plans */
+  entrance?: boolean;
 };
 
 export type Furniture = {

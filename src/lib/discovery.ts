@@ -4,7 +4,7 @@
 // Nothing here is assumed for the client: a missing fact stays missing until they answer it.
 import { MAX_FLOORS, SPACE_LABEL, bedroomsByFloor, floorSpecs, levelName, type FloorSpec, type SpaceKey } from "./generator";
 import {
-  KITCHEN, LIVING, SPACE_CONN_NAME, VASTU, amenityFloor, lakhs, applyFix, customFloors, household, parkingLevel, setParkingAt, staffBelow, syncFloorPlan, toBrief, toggleSpace,
+  KITCHEN, LIVING, SPACE_CONN_NAME, VASTU, amenityFloor, lakhs, applyFix, customFloors, household, lowerLevel, parkingLevel, setParkingAt, staffBelow, syncFloorPlan, toBrief, toggleSpace,
   type DocRows, type DocSection, type Generated, type MandirAbove, type Member, type Requirements, type SideKey,
 } from "./requirements";
 import { STYLES } from "./styles";
@@ -215,13 +215,15 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
     choices: [
       { id: "two", label: `Two cars ${r.parkingAt === "basement" ? "in the basement" : "on the stilt floor"}`, apply: (x) => ({ ...x, parking: "two-cars" }) },
       { id: "one", label: `One car ${r.parkingAt === "basement" ? "in the basement" : "on the stilt floor"}`, apply: (x) => ({ ...x, parking: "car" }) },
+      ...(r.parkingAt === "basement" ? [{ id: "services", label: "Keep a basement for staff, water and services", apply: (x: Requirements) => ({ ...setParkingAt(x, "ground"), parking: x.parking, basement: true }) }] : []),
       { id: "none", label: r.parkingAt === "basement" ? "No basement, no car parking" : "No stilt, no car parking", apply: (x) => ({ ...setParkingAt(x, "ground"), parking: x.parking }) },
     ],
   });
 
   // ---- live-in help ----
-  const below = parkingLevel(r);
-  const belowName = below === "basement" ? "In the basement, beside the cars" : "On the stilt floor, sharing it with the cars";
+  const below = lowerLevel(r);
+  const carsBelow = parkingLevel(r) === "basement";
+  const belowName = below === "basement" ? (carsBelow ? "In the basement, beside the cars" : "In the basement") : "On the stilt floor, sharing it with the cars";
   const toParking = (x: Requirements): Requirements => ({ ...x, staffAt: "parking" });
   if (h.help) {
     if (!flats && !hasSpace("staff") && !staffBelow(r)) add({
@@ -239,7 +241,7 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
     // a parking level can hold the staff room, keeping the home's floors for the family
     if (!flats && below && hasSpace("staff") && !r.staffAt) add({
       id: "staff-below", kind: "missing", severity: "low", title: "Staff room on the parking level",
-      question: below === "basement" ? "The basement has room beside the cars. Should the staff room and its toilet go there?" : "The stilt floor can be divided, with the cars on one part and the staff room on the other. Should the staff room go there?",
+      question: below === "basement" ? (carsBelow ? "The basement has room beside the cars. Should the staff room and its toilet go there?" : "Should the staff room and its toilet go in the basement?") : "The stilt floor can be divided, with the cars on one part and the staff room on the other. Should the staff room go there?",
       why: "It frees a room in the home for the family. The number of cars stays the same where the parking level has room to spare, and the plan says so if it doesn't.",
       affects: ["Parking level", "Home floors"], blocks: false,
       choices: [{ id: "below", label: belowName, apply: toParking }, { id: "home", label: "Keep it in the home", apply: (x) => ({ ...x, staffAt: "home" }) }],
@@ -535,7 +537,7 @@ export function reviewSections(r: Requirements, gen: Generated | null | undefine
     const sug = suggestSleeps(r);
     out.push({
       id: "sleeps", step: "perfloor", title: "Who sleeps where",
-      rows: r.members.map((m) => [m.label, m.kind === "help" ? (staffBelow(r) ? `Staff room, ${parkingLevel(r) === "basement" ? "in the basement" : "on the stilt floor"}` : planOf(r).some((f) => f.spaces.includes("staff")) ? `Staff room, ${levelName(planOf(r).findIndex((f) => f.spaces.includes("staff"))).toLowerCase()}` : "Needs a staff room, not on a floor yet") : r.sleeps[m.id] ? where(r.sleeps[m.id]) : sug[m.id] ? `${where(sug[m.id])} (suggested, not confirmed)` : "No bedroom yet"]),
+      rows: r.members.map((m) => [m.label, m.kind === "help" ? (staffBelow(r) ? `Staff room, ${lowerLevel(r) === "basement" ? "in the basement" : "on the stilt floor"}` : planOf(r).some((f) => f.spaces.includes("staff")) ? `Staff room, ${levelName(planOf(r).findIndex((f) => f.spaces.includes("staff"))).toLowerCase()}` : "Needs a staff room, not on a floor yet") : r.sleeps[m.id] ? where(r.sleeps[m.id]) : sug[m.id] ? `${where(sug[m.id])} (suggested, not confirmed)` : "No bedroom yet"]),
       notes: slots.filter((s) => s.type === "guest").length ? ["The guest room is kept for guests unless the family says otherwise."] : undefined,
     });
   }
@@ -575,7 +577,7 @@ export function reviewSections(r: Requirements, gen: Generated | null | undefine
     for (const m of r.members.filter((x) => x.kind === "elders" || x.kind === "grandparent")) rows.push([m.label, r.sleeps[m.id] ? where(r.sleeps[m.id]) : sug[m.id] ? `${where(sug[m.id])} (suggested)` : "No bedroom yet"]);
     const lvl = parkingLevel(r);
     if (lvl === "stilt") rows.push(["Ground floor", `Stilt parking${staffBelow(r) ? " and the staff room" : ""}, the home starts on the first floor`]);
-    if (lvl === "basement") rows.push(["Basement", `Parking${staffBelow(r) ? " and the staff room" : ""}, with the stair${r.lift ? " and lift" : ""} coming down to it`]);
+    if (lowerLevel(r) === "basement") rows.push(["Basement", `${lvl === "basement" ? "Parking, " : ""}${staffBelow(r) ? "the staff room, " : ""}the underground water tank and pump room, with the stair${r.lift ? " and lift" : ""} coming down to it`]);
     rows.push(["Staircase and lift", `Stacked at the same place on every floor${r.lift ? ", with a lift" : ""}`]);
     out.push({ id: "vertical", step: "perfloor", title: "Above and below", rows });
   }

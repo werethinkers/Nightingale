@@ -6,7 +6,7 @@ import { openingGeom, isOutdoor, type Plan, type Room, type Side } from "../plan
 import { MIN_ROOM } from "../plan";
 import { PRODUCTS } from "../products";
 import { FURNITURE_KINDS, type PaletteItem } from "./contract";
-import type { HomeBrief, GenReport } from "../generator";
+import { hasBasement, type HomeBrief, type GenReport } from "../generator";
 
 const levelOf = (p: Plan, i: number) => p.level ?? i;
 const mm = (v: number) => Math.round(v);
@@ -31,7 +31,7 @@ export function planningInput(b: HomeBrief, plans: Plan[], report?: GenReport | 
   const nbc = Object.fromEntries(Object.entries(MIN_ROOM).map(([k, v]) => [k, [v!.area, v!.side]]));
   return {
     legend: {
-      rooms: "[floor, name, kind, w, d] as laid out now; return sizes for these names",
+      rooms: "[floor, name, kind, w, d] the rooms the brief needs, with draft sizes; plan each one's size and links, then the engine builds the floors from your plan. Floor -1 is the basement",
       nbc: "kind: [min m², min side mm] (legal minimum, never go below)",
       must: "confirmed requirements, keep all",
       links: "connections the client asked for",
@@ -47,6 +47,7 @@ export function planningInput(b: HomeBrief, plans: Plan[], report?: GenReport | 
       bedrooms: b.bedrooms, bathrooms: b.bathrooms, attached_master: b.attachedMaster, kitchen: b.kitchen, dining: b.dining, dining_seats: b.diningSeats ?? null,
       drawing_room: b.drawingRoom, mandir: b.puja, mandir_clear_above: !!b.pujaClear, study: b.study, utility: b.utility, store: b.store, lift: b.lift,
       parking: b.parking, parking_at: b.parkingAt ?? "ground", sitout: b.sitout, garden: b.garden, staff_below: !!b.staffBelow,
+      basement: hasBasement(b), basement_has: hasBasement(b) ? ["stair", ...(b.lift ? ["lift"] : []), "underground water tank", "pump and electrical room", ...(b.staffBelow ? ["staff room", "staff toilet"] : [])] : [],
     },
     prefs: { interior_style: b.style, exterior_style: b.facade ?? null, vastu: b.vastu },
     links: (b.connections ?? []).map((c) => [c.a, c.b, c.how]),
