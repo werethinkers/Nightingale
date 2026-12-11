@@ -8,10 +8,10 @@ import * as THREE from "three";
 import { Canvas, useThree, useFrame } from "@react-three/fiber";
 import { OrbitControls, OrthographicCamera, PerspectiveCamera, Html } from "@react-three/drei";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { FURNITURE_CATALOG, isOutdoor, wallMat, floorMat, resolveMaterial, footprintOf, type Plan, type Room, type Furniture } from "@/lib/plan";
+import { FURNITURE_CATALOG, isOutdoor, neighbours, wallMat, floorMat, resolveMaterial, footprintOf, type Plan, type Room, type Furniture, type Side } from "@/lib/plan";
 import { wallSegments, wallPieces, type WallSeg } from "@/lib/walls";
 import { materialCanvas } from "@/lib/textures";
-import { CEILINGS } from "@/lib/library";
+import { CEILINGS, MATERIAL_BY_ID } from "@/lib/library";
 import { FurnitureMesh } from "@/components/three/furniture-mesh";
 import { FacadeDressing, FACADE_STYLES, elevationFrame, facadeOf, frontCamera, type ElevationFrame } from "@/components/studio/elevation-3d";
 import { facadeColors } from "@/lib/facade";
@@ -91,9 +91,24 @@ function Wall({ plan, s, height, roomsById, doors }: { plan: Plan; s: WallSeg; h
     }
     return wallMat(plan, r).hex;
   };
+  // the outside faces carry the grain of the material the design layer chose, so the walls are not flat colour
+  const outside = (after: boolean) => {
+    const r = s.rooms.map((id) => roomsById.get(id)!).find((rm) => rm && (s.horiz ? Math.abs(rm.y - s.y1) < 1 === after : Math.abs(rm.x - s.x1) < 1 === after));
+    return !r || isOutdoor(r);
+  };
+  const face = (after: boolean) => {
+    const hex = faceColor(after);
+    const id = outside(after) ? plan.facadeDesign?.materials?.main_wall : undefined;
+    const base = id ? MATERIAL_BY_ID.get(id) : undefined;
+    const canvas = base ? materialCanvas({ ...base, hex }, 256) : null;
+    if (!canvas) return new THREE.MeshStandardMaterial({ color: hex, roughness: 0.9 });
+    const t = new THREE.CanvasTexture(canvas);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.repeat.set(4, 2);
+    return new THREE.MeshStandardMaterial({ map: t, color: "#ffffff", roughness: 0.9 });
+  };
   const mats = React.useMemo(() => {
-    const a = new THREE.MeshStandardMaterial({ color: faceColor(true), roughness: 0.9 });
-    const b = new THREE.MeshStandardMaterial({ color: faceColor(false), roughness: 0.9 });
+    const a = face(true);
+    const b = face(false);
     const top = new THREE.MeshStandardMaterial({ color: "#2B2A28", roughness: 1 });
     const end = new THREE.MeshStandardMaterial({ color: "#D9D3C8", roughness: 0.9 });
     // box faces: +x, -x, +y, -y, +z, -z
@@ -234,6 +249,7 @@ export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => 
     <group>
       {plan.rooms.map((r) => <Floor key={r.id} plan={plan} r={r} hl={highlightIds.includes(r.id)} onPick={pick} />)}
       {walls.map((s, i) => <Wall key={i} plan={plan} s={s} height={height} roomsById={roomsById} doors={doors} />)}
+      {(plan.level ?? 0) > 0 && plan.rooms.filter((r) => isOutdoor(r) && !r.site && r.kind !== "garden").map((r) => <Railing key={`rail-${r.id}`} plan={plan} r={r} />)}
       {plan.furniture.map((f) => <FurnitureItem key={f.id} f={f} hl={highlightIds.includes(f.id)} selected={f.id === selectedId} onPick={pick} />)}
       {plan.lights.map((l) => (
         <mesh key={l.id} position={[l.x * S, (Math.min(l.mountH, height) - (l.kind === "pendant" ? 0 : 30)) * S, l.y * S]}>
@@ -247,6 +263,39 @@ export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => 
           <boxGeometry args={[r.w * S - 0.12, 0.02, r.h * S - 0.12]} />
           <meshStandardMaterial color={ceiling(r)!.hex} transparent opacity={0.35} />
         </mesh>
+      ))}
+    </group>
+  );
+}
+
+/**
+ * A railing round the open edges of a terrace, balcony or sit-out above the ground: a glass panel in a
+ * metal handrail. An edge with a room behind it is a wall, so it gets none.
+ */
+function Railing({ plan, r }: { plan: Plan; r: Room }) {
+  const nb = React.useMemo(() => neighbours(plan, r.id), [plan, r.id]);
+  const H = 1.0, T = 0.05;
+  const open = (side: Side, len: number) =>
+    nb.filter((n) => n.side === side && !isOutdoor(n.room) && !n.room.site).reduce((t, n) => t + n.shared, 0) < len * 0.5;
+  const x0 = r.x * S, x1 = (r.x + r.w) * S, z0 = r.y * S, z1 = (r.y + r.h) * S;
+  const runs: { k: string; cx: number; cz: number; lx: number; lz: number }[] = [];
+  if (open("n", r.w)) runs.push({ k: "n", cx: (x0 + x1) / 2, cz: z0, lx: x1 - x0, lz: 0 });
+  if (open("s", r.w)) runs.push({ k: "s", cx: (x0 + x1) / 2, cz: z1, lx: x1 - x0, lz: 0 });
+  if (open("w", r.h)) runs.push({ k: "w", cx: x0, cz: (z0 + z1) / 2, lx: 0, lz: z1 - z0 });
+  if (open("e", r.h)) runs.push({ k: "e", cx: x1, cz: (z0 + z1) / 2, lx: 0, lz: z1 - z0 });
+  return (
+    <group>
+      {runs.map((p) => (
+        <group key={p.k}>
+          <mesh position={[p.cx, H, p.cz]} castShadow>
+            <boxGeometry args={[p.lx + T, T, p.lz + T]} />
+            <meshStandardMaterial color="#33373D" roughness={0.35} metalness={0.7} />
+          </mesh>
+          <mesh position={[p.cx, H / 2 + 0.04, p.cz]}>
+            <boxGeometry args={[Math.max(p.lx, 0.014), H - 0.12, Math.max(p.lz, 0.014)]} />
+            <meshPhysicalMaterial color="#AEC6D0" transparent opacity={0.25} roughness={0.04} metalness={0.1} />
+          </mesh>
+        </group>
       ))}
     </group>
   );
@@ -399,7 +448,7 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
               </mesh>
             ))}
             {ups.map((p, i) => <group key={`above-${i}`} position={[0, upBases[i] * S, 0]}><PlanModel plan={p} height={p.wallHeight} /></group>)}
-            <FacadeDressing frame={frame} levels={storeys} slab={SLAB} style={style} colors={facadeColors(style, plan.facadeDesign)} />
+            <FacadeDressing frame={frame} levels={storeys} slab={SLAB} style={style} colors={facadeColors(style, plan.facadeDesign)} materials={plan.facadeDesign?.materials} />
             {storeys.map((st, i) => {
               const at = frame;
               const c = Math.cos(at.turn), sn = Math.sin(at.turn), lx = at.width / 2 + 0.9, lz = at.depth / 2;
