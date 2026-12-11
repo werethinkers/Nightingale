@@ -50,6 +50,8 @@ type State = {
   setCloudId: (id: string | null) => void;
   setLevels: (levels: Plan[], report: GenReport | null, requirements?: { text: string; fileName: string; type?: string } | null) => void;
   switchLevel: (i: number) => void;
+  /** Replace every floor at once (e.g. a design pass), keeping the floor you are on and one undo step. */
+  replaceLevels: (levels: Plan[], label: string) => void;
   setMargin: (m: number) => void;
   toggleOverlay: (k: keyof State["overlays"]) => void;
   dragStart: Plan | null;
@@ -124,6 +126,11 @@ export const useStudio = create<State>((set, get) => ({
   undo: () => set((s) => (s.past.length ? { plan: s.past[s.past.length - 1], past: s.past.slice(0, -1), future: [s.plan, ...s.future], lastChange: changeOf(s.plan, s.past[s.past.length - 1], "Undo") } : s)),
   redo: () => set((s) => (s.future.length ? { plan: s.future[0], future: s.future.slice(1), past: [...s.past, s.plan], lastChange: changeOf(s.plan, s.future[0], "Redo") } : s)),
   setLevels: (levels, report, requirements = null) => set((s) => ({ levels, levelIndex: 0, genReport: report, requirements, plan: levels[0], past: [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: changeOf(s.plan, levels[0], "Generated plan") })),
+  replaceLevels: (levels, label) => set((s) => {
+    if (!levels.length) return s;
+    const i = Math.min(s.levelIndex, levels.length - 1);
+    return { levels: s.levels ? levels : null, plan: levels[i], levelIndex: s.levels ? i : 0, past: [...s.past, s.plan].slice(-100), future: [], lastChange: changeOf(s.plan, levels[i], label) };
+  }),
   switchLevel: (i) => set((s) => {
     if (!s.levels?.[i]) return s;
     const levels = [...s.levels]; levels[s.levelIndex] = s.plan;

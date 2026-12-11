@@ -69,7 +69,11 @@ export type HomeBrief = {
   /** The staff room (with its toilet) goes on the parking level: in the basement beside the cars, or on part of
    *  the stilt floor. The number of cars stays the same; the rest of that level is divided for the staff. */
   staffBelow?: boolean;
+  /** Sizes recommended for named rooms by the design layer: area in m², narrowest sides in mm. floor -1 is the
+   *  basement, 0 the ground floor; no floor means that room on every floor. The layout still keeps NBC minimums. */
+  roomSizes?: RoomSize[];
 };
+export type RoomSize = { name: string; floor?: number; area: number; minW?: number; minD?: number };
 export type ParkingAt = "ground" | "stilt" | "basement";
 /** The ground floor is all parking: stilt flats, or a home whose client chose stilt parking. */
 export const stiltAt = (b: Pick<HomeBrief, "floors" | "floorUse" | "stilt" | "parkingAt">) => b.floors > 1 && (b.floorUse === "flats" ? b.stilt : b.parkingAt === "stilt");
@@ -159,6 +163,8 @@ export const DEFAULT_BRIEF: HomeBrief = {
 
 export type GenReport = {
   ok: boolean; errors: string[]; warnings: string[];
+  /** The brief this design was generated from, so it can be planned again (e.g. with recommended room sizes). */
+  brief?: HomeBrief;
   /** Every check on the plan. A soft check is the client's wish, not a fitting rule: missing it doesn't stop the house fitting. */
   checks: { label: string; ok: boolean; detail: string; soft?: boolean }[]; vastu: { label: string; ok: boolean }[];
   /** Wishes the plan doesn't meet yet, each with changes that were tried and do meet it. */
@@ -495,6 +501,23 @@ function ownCell(name: string): Cell {
 
 /** The room programme for one floor: front cells, public cells, private cells (bedrooms with their attached toilet next). */
 function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
+  const p = programmeBase(b, li, alloc);
+  return b.roomSizes?.length ? { front: p.front.map((c) => sized(c, b, li)), pub: p.pub.map((c) => sized(c, b, li)), priv: p.priv.map((c) => sized(c, b, li)) } : p;
+}
+
+const norm = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** A room at the size the design layer recommended, kept between the NBC minimum and three times the usual size. */
+function sized(c: Cell, b: HomeBrief, li: number): Cell {
+  const level = b.basementLevel ? -1 : li;
+  const s = b.roomSizes!.find((x) => norm(x.name) === norm(c.name) && (x.floor === undefined || x.floor === level));
+  if (!s || !(s.area > 0)) return c;
+  const nbc = MIN_ROOM[c.kind];
+  const area = Math.round(Math.min(Math.max(s.area, nbc?.area ?? 0.5, c.area * 0.6), c.area * 3) * 10) / 10;
+  const side = (v: number | undefined, d: number) => (v && v > 0 ? Math.round(Math.min(Math.max(v, nbc?.side ?? 600), 9000)) : d);
+  return { ...c, area, minW: side(s.minW, c.minW), minD: side(s.minD, c.minD) };
+}
+
+function programmeBase(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   const flats = b.floorUse === "flats" && b.floors > 1;
   const front: Cell[] = [];
   const spec = customOn(b) ? b.custom![li] : null;
@@ -1330,7 +1353,7 @@ export function generateHome(input: HomeBrief): { plans: Plan[]; report: GenRepo
       fixes: [{ label: "Apply the smaller rooms", fix: { kind: "accept-smaller" } }, ...others],
     });
   }
-  return { plans: all, report: { ok, errors, floorFit, smaller, narrow: narrow.length ? narrow : undefined, shrunk: shrunk.length ? shrunk : undefined, connections, parking, advice: advice.length ? advice : undefined, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
+  return { plans: all, report: { ok, brief: input.quick ? undefined : input, errors, floorFit, smaller, narrow: narrow.length ? narrow : undefined, shrunk: shrunk.length ? shrunk : undefined, connections, parking, advice: advice.length ? advice : undefined, warnings: [...new Set(warnings)], checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks], vastu: brief.vastu ? pick.v.checks : [] } };
 }
 
 const SQFT = 10.7639;

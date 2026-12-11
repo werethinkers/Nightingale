@@ -14,6 +14,7 @@ import { materialCanvas } from "@/lib/textures";
 import { CEILINGS } from "@/lib/library";
 import { FurnitureMesh } from "@/components/three/furniture-mesh";
 import { FacadeDressing, FACADE_STYLES, elevationFrame, facadeOf, frontCamera, type ElevationFrame } from "@/components/studio/elevation-3d";
+import { facadeColors } from "@/lib/facade";
 import { levelName } from "@/lib/generator";
 import { canStand, nearestDoor } from "@/lib/walk";
 
@@ -21,12 +22,13 @@ const S = 0.001;
 export type Mode3D = "iso" | "3d" | "walk" | "elevation";
 
 const texCache = new Map<string, THREE.Texture>();
-function floorTex(id: string, w: number, h: number, tileMm: number) {
-  const key = id;
+function floorTex(mat: { id: string; hex: string }, w: number, h: number, tileMm: number) {
+  const key = `${mat.id}:${mat.hex}`;
   let t = texCache.get(key);
   if (!t) {
-    const m = resolveMaterial({ palette: {} }, id) ?? null;
-    if (!m) return null;
+    const base = resolveMaterial({ palette: {} }, mat.id) ?? null;
+    if (!base) return null;
+    const m = { ...base, hex: mat.hex };
     const c = materialCanvas(m, 256);
     if (!c) return null;
     t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
@@ -39,7 +41,7 @@ function floorTex(id: string, w: number, h: number, tileMm: number) {
 function Floor({ plan, r, hl, onPick }: { plan: Plan; r: Room; hl: boolean; onPick: (id: string) => void }) {
   const m = floorMat(plan, r);
   const tile = m.pattern === "wood" || m.pattern === "herringbone" ? 1200 : m.pattern === "grass" ? 1500 : m.pattern === "stone" ? 1200 : 600;
-  const map = React.useMemo(() => floorTex(m.id, r.w, r.h, tile), [m.id, r.w, r.h, tile]);
+  const map = React.useMemo(() => floorTex(m, r.w, r.h, tile), [m.id, m.hex, r.w, r.h, tile]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <mesh position={[(r.x + r.w / 2) * S, isOutdoor(r) ? -0.02 : 0, (r.y + r.h / 2) * S]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow onClick={(e) => { e.stopPropagation(); onPick(r.id); }}>
       <planeGeometry args={[r.w * S, r.h * S]} />
@@ -82,7 +84,11 @@ function Wall({ plan, s, height, roomsById, doors }: { plan: Plan; s: WallSeg; h
   // which room sits on each face: "after" = +z (horizontal) / +x (vertical)
   const faceColor = (after: boolean) => {
     const r = s.rooms.map((id) => roomsById.get(id)!).find((rm) => rm && (s.horiz ? Math.abs(rm.y - s.y1) < 1 === after : Math.abs(rm.x - s.x1) < 1 === after));
-    if (!r || isOutdoor(r)) return "#E6E0D5";
+    if (!r || isOutdoor(r)) return plan.facadeDesign?.colors.main_wall ?? "#E6E0D5";
+    if (r.accentWall) {
+      const side = s.horiz ? (Math.abs(r.y - s.y1) < 1 ? "n" : "s") : (Math.abs(r.x - s.x1) < 1 ? "w" : "e");
+      if (side === r.accentWall.side) return resolveMaterial(plan, r.accentWall.ref)?.hex ?? wallMat(plan, r).hex;
+    }
     return wallMat(plan, r).hex;
   };
   const mats = React.useMemo(() => {
@@ -93,7 +99,7 @@ function Wall({ plan, s, height, roomsById, doors }: { plan: Plan; s: WallSeg; h
     // box faces: +x, -x, +y, -y, +z, -z
     return s.horiz ? [end, end, top, top, a, b] : [a, b, top, top, end, end];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s, plan.palette, plan.rooms]);
+  }, [s, plan.palette, plan.rooms, plan.facadeDesign]);
   const seg = { ...s, height: s.compound ? s.height : height, openings: s.openings.map((o) => ({ ...o, height: Math.min(o.height, height - o.sill) })) };
   const pieces = wallPieces(seg);
   return (
@@ -393,7 +399,7 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
               </mesh>
             ))}
             {ups.map((p, i) => <group key={`above-${i}`} position={[0, upBases[i] * S, 0]}><PlanModel plan={p} height={p.wallHeight} /></group>)}
-            <FacadeDressing frame={frame} levels={storeys} slab={SLAB} style={style} />
+            <FacadeDressing frame={frame} levels={storeys} slab={SLAB} style={style} colors={facadeColors(style, plan.facadeDesign)} />
             {storeys.map((st, i) => {
               const at = frame;
               const c = Math.cos(at.turn), sn = Math.sin(at.turn), lx = at.width / 2 + 0.9, lz = at.depth / 2;

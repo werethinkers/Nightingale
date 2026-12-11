@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { MaterialPicker, RugPicker, ColourDetect, Swatch } from "@/components/studio/material-picker";
 import { cn } from "@/lib/utils";
 import { RealProducts } from "@/components/studio/real-products";
+import { DesignAssistant } from "@/components/studio/design-assistant";
 import { fansFor, productsFor, type Product } from "@/lib/products";
 import { ProductRow, checkedLabel } from "@/components/studio/real-products";
 import { estimate } from "@/lib/options";
@@ -379,6 +380,8 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
       <IssueList issues={issues} />
 
       <Section title="Shopping list"><ShoppingList plan={plan} /></Section>
+
+      <Section title="Design assistant"><DesignAssistant /></Section>
 
       <Section title="Style">
         <div className="grid grid-cols-2 gap-1.5" data-testid="styles">

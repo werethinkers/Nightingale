@@ -21,6 +21,8 @@ export type Room = {
   wallColor: string; // material id (paint or wall finish) or "palette:<key>"
   floor: string;     // material id or "palette:<key>"
   ceiling?: string;
+  /** One wall of the room in another finish (material id or "palette:<key>"), e.g. a feature wall behind the bed. */
+  accentWall?: { side: Side; ref: string };
   /** Dimension text exactly as written on the source drawing, kept for comparison. */
   labelled?: string;
 };
@@ -57,7 +59,16 @@ export type Light = {
   lumens: number; beam: number; cct: number; mountH: number;
 };
 
-export type PaletteEntry = { label: string; kind: "wall" | "floor" | "fabric" | "accent"; materialId: string };
+export type PaletteEntry = {
+  label: string; kind: "wall" | "floor" | "fabric" | "accent"; materialId: string;
+  /** The exact colour chosen (sRGB). The material is the closest one in the library, used for price and pattern. */
+  hex?: string;
+  /** Semantic role in the whole-house palette, e.g. primary_wall, timber, exterior_accent. */
+  role?: string;
+  finish?: string;
+  /** How far the matched material is from the exact colour (CIEDE2000). */
+  deltaE?: number;
+};
 
 export type CadText = { x: number; y: number; h: number; text: string; layer: number };
 export type CadData = {
@@ -91,6 +102,8 @@ export type Plan = {
   style?: string;
   /** Outside look shown in the elevation, e.g. "Contemporary with louvers". */
   facade?: string;
+  /** Facade colours and materials surface by surface, when the design layer chose them. */
+  facadeDesign?: import("./facade").FacadeDesign;
   revision: string;
   status?: "in-progress" | "client-review" | "approved" | "archived";
   underlay?: Underlay;
@@ -118,7 +131,9 @@ export function resolveMaterial(plan: Pick<Plan, "palette">, ref: string | undef
   if (!ref) return undefined;
   if (ref.startsWith("palette:")) {
     const p = plan.palette?.[ref.slice(8)];
-    return p ? MATERIAL_BY_ID.get(p.materialId) : undefined;
+    const m = p ? MATERIAL_BY_ID.get(p.materialId) : undefined;
+    // an exact colour keeps the matched material's price and pattern but draws in the colour chosen
+    return m && p?.hex && /^#[0-9a-f]{6}$/i.test(p.hex) ? { ...m, hex: p.hex.toUpperCase() } : m;
   }
   return MATERIAL_BY_ID.get(ref);
 }

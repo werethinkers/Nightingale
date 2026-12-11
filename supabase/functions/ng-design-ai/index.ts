@@ -1,0 +1,132 @@
+// Nightingale's design layer: sends one compact design task to a low-cost Gemini text model and returns its
+// structured answer with the token usage. Keys come from the same place ezyourlife.com uses: the
+// public.gemini_api_keys table (read here with the service role), then GEMINI_API_KEY_1..10 and GEMINI_API_KEY.
+// Keys never leave this function. Deployed to Supabase as `ng-design-ai` (verify_jwt on).
+// POST {action:"generate", task, input, project_id, model?, env?}  -> {ok, json, usage, model, latency_ms, attempts}
+// POST {action:"models"}                                           -> the configured models and prices
+// POST {action:"available"}                                        -> Flash and Flash-Lite models this key can call
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { DEFAULT_MODEL, MAX_INPUT_CHARS, MODELS, SCHEMAS, SCHEMA_VERSION, SYSTEM_INSTRUCTION, TASKS, type ModelSpec, type Task } from "./contract.ts";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
+const API = "https://generativelanguage.googleapis.com/v1beta";
+const ENVS = ["public", "nightingale_demo", "nightingale_dev"];
+
+type Key = { id?: string; failures?: number; value: string };
+async function loadKeys(url: string, service: string): Promise<Key[]> {
+  const out: Key[] = [];
+  try {
+    const r = await fetch(`${url}/rest/v1/gemini_api_keys?is_active=eq.true&select=id,key_value,failure_count&order=failure_count.asc,last_used_at.asc.nullsfirst`,
+      { headers: { apikey: service, Authorization: `Bearer ${service}` } });
+    if (r.ok) for (const row of await r.json()) if (row?.key_value) out.push({ id: row.id, failures: row.failure_count ?? 0, value: row.key_value });
+  } catch { /* fall back to env keys */ }
+  for (let i = 1; i <= 10; i++) { const v = Deno.env.get(`GEMINI_API_KEY_${i}`); if (v) out.push({ value: v }); }
+  const one = Deno.env.get("GEMINI_API_KEY"); if (one) out.push({ value: one });
+  return out;
+}
+async function mark(url: string, service: string, k: Key, ok: boolean) {
+  if (!k.id) return;
+  const body = ok ? { last_used_at: new Date().toISOString(), failure_count: 0 }
+    : { last_used_at: new Date().toISOString(), failure_count: (k.failures ?? 0) + 1, ...((k.failures ?? 0) + 1 >= 5 ? { is_active: false } : {}) };
+  await fetch(`${url}/rest/v1/gemini_api_keys?id=eq.${encodeURIComponent(k.id)}`, {
+    method: "PATCH", headers: { apikey: service, Authorization: `Bearer ${service}`, "Content-Type": "application/json", Prefer: "return=minimal" }, body: JSON.stringify(body),
+  }).catch(() => undefined);
+}
+
+function thinkingFor(m: ModelSpec) {
+  if (m.thinking.budget !== undefined) return { thinkingBudget: m.thinking.budget };
+  if (m.thinking.level) return { thinkingLevel: m.thinking.level };
+  return undefined;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  const url = Deno.env.get("SUPABASE_URL")!, service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  try {
+    const db = createClient(url, service, { auth: { persistSession: false } });
+    const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer /i, "");
+    const { data: ud } = await db.auth.getUser(token);
+    const user = ud?.user;
+    if (!user) return json({ error: "Sign in first." }, 401);
+    const body = await req.json().catch(() => ({}));
+
+    if (body.action === "models") return json({ ok: true, models: MODELS, default: Deno.env.get("NG_AI_MODEL") ?? DEFAULT_MODEL, schema_version: SCHEMA_VERSION });
+
+    const keys = await loadKeys(url, service);
+    if (!keys.length) return json({ error: "The design assistant is not set up yet." }, 501);
+
+    if (body.action === "available") {
+      for (const k of keys) {
+        const r = await fetch(`${API}/models?pageSize=200`, { headers: { "x-goog-api-key": k.value } });
+        if (!r.ok) continue;
+        const d = await r.json();
+        const names = ((d.models ?? []) as { name?: string }[]).map((m) => String(m.name).replace(/^models\//, "")).filter((n: string) => /flash/.test(n) && !/image|tts|audio|live|embedding/.test(n));
+        return json({ ok: true, models: names });
+      }
+      return json({ error: "Could not list models." }, 502);
+    }
+
+    if (body.action !== "generate") return json({ error: "Unknown action." }, 400);
+    const task = body.task as Task;
+    if (!TASKS.includes(task)) return json({ error: "Unknown task." }, 400);
+    const modelId = String(body.model ?? Deno.env.get("NG_AI_MODEL") ?? DEFAULT_MODEL);
+    const model = MODELS.find((m) => m.id === modelId);
+    if (!model) return json({ error: "That model is not allowed." }, 400);
+    const input = JSON.stringify(body.input ?? {});
+    if (input.length > MAX_INPUT_CHARS) return json({ error: "The design is too large for one call; send one floor at a time." }, 413);
+    const env = ENVS.includes(body.env) ? body.env : "public";
+
+    // a daily cap per person, when the call log table exists
+    const cap = Number(Deno.env.get("NG_AI_DAILY_LIMIT") ?? 300);
+    const since = new Date(); since.setUTCHours(0, 0, 0, 0);
+    const { count, error: countErr } = await db.schema(env).from("ng_ai_calls").select("id", { count: "exact", head: true }).eq("user_id", user.id).gte("created_at", since.toISOString());
+    if (!countErr && (count ?? 0) >= cap) return json({ error: "Today's design assistant limit is used up. It resets at midnight UTC." }, 429);
+
+    const prompt = `Task: ${task}. schema_version ${SCHEMA_VERSION}. project_id ${String(body.project_id ?? "draft").slice(0, 80)}.\nInput (compact JSON; "legend" explains the short keys):\n${input}`;
+    const gen = (thinking: boolean) => ({
+      systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: "application/json", responseSchema: SCHEMAS[task], temperature: 0.4,
+        maxOutputTokens: Math.min(Number(body.max_output ?? model.maxOutput), model.maxOutput),
+        ...(thinking && thinkingFor(model) ? { thinkingConfig: thinkingFor(model) } : {}),
+      },
+    });
+
+    const t0 = Date.now();
+    let attempts = 0, lastErr = "";
+    for (const k of keys.slice(0, 4)) {
+      for (const thinking of [true, false]) {
+        attempts++;
+        const r = await fetch(`${API}/models/${model.id}:generateContent`, { method: "POST", headers: { "x-goog-api-key": k.value, "Content-Type": "application/json" }, body: JSON.stringify(gen(thinking)) });
+        if (r.status === 400 && thinking) { lastErr = `400 ${(await r.text()).slice(0, 200)}`; continue; } // some models refuse the thinking setting
+        if (!r.ok) {
+          lastErr = `${r.status} ${(await r.text()).slice(0, 200)}`;
+          if ([401, 403, 429].includes(r.status) || r.status >= 500) await mark(url, service, k, false);
+          break; // next key
+        }
+        await mark(url, service, k, true);
+        const d = await r.json();
+        const text: string = (d.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string; thought?: boolean }) => (p.thought ? "" : p.text ?? "")).join("");
+        let parsed: unknown = null, parseError: string | undefined;
+        try { parsed = JSON.parse(text); } catch (e) { parseError = String(e).slice(0, 200); }
+        const usage = d.usageMetadata ?? {};
+        const latency = Date.now() - t0;
+        await db.schema(env).from("ng_ai_calls").insert({
+          user_id: user.id, project_id: String(body.project_id ?? "").slice(0, 80) || null, task, model: model.id,
+          input_tokens: usage.promptTokenCount ?? 0, output_tokens: usage.candidatesTokenCount ?? 0, thinking_tokens: usage.thoughtsTokenCount ?? 0,
+          cached_tokens: usage.cachedContentTokenCount ?? 0, attempts, latency_ms: latency, ok: !parseError, finish_reason: d.candidates?.[0]?.finishReason ?? null,
+        }).then(() => undefined, () => undefined);
+        return json({ ok: !parseError, json: parsed, raw: parseError ? text.slice(0, 2000) : undefined, parse_error: parseError, usage, model: model.id, model_version: d.modelVersion ?? null, finish_reason: d.candidates?.[0]?.finishReason ?? null, latency_ms: latency, attempts });
+      }
+    }
+    return json({ error: "The design assistant could not answer just now.", detail: lastErr.replace(/key=[^&\s]+/g, "key=…") }, 502);
+  } catch (e) {
+    return json({ error: String((e as Error)?.message ?? e).slice(0, 300) }, 500);
+  }
+});
