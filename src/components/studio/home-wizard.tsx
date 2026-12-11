@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { useStudio } from "@/lib/store";
 import { designHouse, houseNote, type HouseStep } from "@/lib/design-ai/client";
+import { clientBrief } from "@/lib/design-ai/client-brief";
 
 const EASE = [0.23, 1, 0.32, 1] as const;
 
@@ -131,7 +132,11 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
         : { ok: false, text: "Gemini did not run: the plan had no brief to work from." };
     } else {
       const studio = useStudio.getState();
-      const run = await designHouse(gen.report.brief, gen.plans, gen.report, {
+      // everything the client told us goes to Gemini with the brief, so it designs for this family
+      const brief = { ...gen.report.brief, client: clientBrief(req) };
+      const report = { ...gen.report, brief };
+      latest.report = report;
+      const run = await designHouse(brief, gen.plans, report, {
         project: studio.cloudId ?? gen.plans[0]?.name, stopped,
         onStep: (s, levels, report) => { latest.levels = levels; latest.report = report; step(s); },
       });
@@ -140,7 +145,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
     }
     step("model");
     return note;
-  }, [fits, gen]);
+  }, [fits, gen, req]);
 
   const finish = React.useCallback((levels: Plan[], report: GenReport, note: { ok: boolean; text: string; issues?: string[] } | null) => {
     setGenerating(false);

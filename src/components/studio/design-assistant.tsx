@@ -91,7 +91,7 @@ export function DesignAssistant() {
     setFront({ busy: true });
     try {
       const pal = Object.values(plan.palette).filter((p) => p.hex && p.role).map((p, i) => ({ id: `H${i + 1}`, role: p.role!, hex: p.hex!, cat: "paint" }));
-      const r = await designFacade(all(), { ...opts, style: plan.facade, palette: pal });
+      const r = await designFacade(all(), { ...opts, style: plan.facade, palette: pal, brief: genReport?.brief });
       if (r.levels) replaceLevels(r.levels, "Design assistant: facade");
       setFront({ busy: false, error: r.error ?? (r.levels ? undefined : "The answer could not be used, so nothing changed."), note: r.env ? `${r.env.result.style}, ${r.env.result.surfaces.length} surfaces coloured. Cost ${spent(r.records)}.` : undefined, recs: r.env?.recommendations, conflicts: r.env?.conflicts, issues: r.errors });
     } catch (e) { setFront({ busy: false, error: (e as Error).message }); }

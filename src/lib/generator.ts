@@ -69,6 +69,8 @@ export type HomeBrief = {
   /** A basement under the house even without basement parking: staff quarters, the underground water tank,
    *  the pump and electrical room and storage, reached by the stair (and lift). */
   basement?: boolean;
+  /** What the client told us (family, look, Vastu, priorities, notes), for Gemini; the engine does not read it. */
+  client?: Record<string, unknown>;
   /** The staff room (with its toilet) goes on the parking level: in the basement beside the cars, or on part of
    *  the stilt floor. The number of cars stays the same; the rest of that level is divided for the staff. */
   staffBelow?: boolean;

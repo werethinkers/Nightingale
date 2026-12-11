@@ -7,6 +7,7 @@ import { MIN_ROOM } from "../plan";
 import { PRODUCTS } from "../products";
 import { FURNITURE_KINDS, type PaletteItem } from "./contract";
 import { hasBasement, type HomeBrief, type GenReport } from "../generator";
+import { DESIGN_GOALS } from "./client-brief";
 
 const levelOf = (p: Plan, i: number) => p.level ?? i;
 const mm = (v: number) => Math.round(v);
@@ -36,7 +37,11 @@ export function planningInput(b: HomeBrief, plans: Plan[], report?: GenReport | 
       must: "confirmed requirements, keep all",
       links: "connections the client asked for",
       open: "problems the engine found",
+      client: "everything the client told us: design for this family",
+      goals: "how to design: follow these",
     },
+    client: b.client ?? null,
+    goals: DESIGN_GOALS.planning,
     units: "mm",
     property: {
       plot_w: b.plotW, plot_d: b.plotD, road: b.facing, city: b.city, floors: b.floors, use: b.floorUse,
@@ -96,7 +101,11 @@ export function interiorInput(plan: Plan, opts: { level: number; style?: string;
       lux: "target lux by room kind",
       catalog: "kind:usual w x d:how it sits",
       palette: opts.palette ? "fixed whole-house palette: reuse these ids, add a colour only for a role it lacks" : "create the whole-house palette first",
+      client: "everything the client told us: design for this family",
+      goals: "how to design: follow these",
     },
+    client: opts.brief?.client ?? null,
+    goals: DESIGN_GOALS.interior,
     level: opts.level, style: opts.style ?? plan.style ?? null, city: opts.city ?? plan.city, wall_h: plan.wallHeight,
     household: opts.brief ? { adults: opts.brief.adults, kids: opts.brief.kids, elderly: opts.brief.elderly, wheelchair: opts.brief.wheelchair } : null,
     r: rooms.map((r) => [r.id, r.name, r.kind, mm(r.w), mm(r.h), isOutdoor(r) ? 1 : 0]),
@@ -131,7 +140,7 @@ export function frontOpenings(levels: Plan[], facing: Side) {
   });
 }
 
-export function elevationInput(levels: Plan[], opts: { facing?: Side; style?: string; palette?: PaletteItem[] }) {
+export function elevationInput(levels: Plan[], opts: { facing?: Side; style?: string; palette?: PaletteItem[]; brief?: Partial<HomeBrief> | null }) {
   const facing = opts.facing ?? levels[0]?.facing ?? "s";
   const fp = footprintOf(levels[0]);
   const front = facing === "e" || facing === "w" ? fp.h : fp.w;
@@ -147,7 +156,12 @@ export function elevationInput(levels: Plan[], opts: { facing?: Side; style?: st
       open_spaces: "balconies, porches and sit-outs on the road face [level, name, width]",
       surfaces: "the facade surfaces the engine colours",
       palette: "the interior palette, for coherence: the exterior may add its own colours",
+      client: "everything the client told us: design for this family",
+      goals: "how to design: follow these",
     },
+    city: levels[0]?.city ?? null,
+    client: opts.brief?.client ?? null,
+    goals: DESIGN_GOALS.elevation,
     road: facing, frontage: mm(front), depth: mm(facing === "e" || facing === "w" ? fp.w : fp.h),
     floors: levels.map((p, i) => [levelOf(p, i), p.wallHeight]),
     front: frontOpenings(levels, facing).map((o) => [o.id, o.level, o.room, o.kind, o.width, o.height, o.sill]),

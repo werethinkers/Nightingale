@@ -78,3 +78,33 @@ describe("drawings and Gemini's plan", () => {
     expect(pi.rooms.some((x) => x[0] === -1)).toBe(true);
   });
 });
+
+describe("Gemini designs for this family", () => {
+  it("the client brief carries what they told us and leaves out empty answers", async () => {
+    const { clientBrief } = await import("../src/lib/design-ai/client-brief");
+    const c = clientBrief({ ...DEFAULT_REQUIREMENTS, notes: "We love big windows and a courtyard feel.", vastuNotes: "", priorities: ["Natural light", "Premium look"] });
+    expect(c.client_notes).toMatch(/courtyard/);
+    expect(c.priorities).toEqual(["Natural light", "Premium look"]);
+    expect(c.interior_style).toMatch(/Warm Earthy/);
+    expect("vastu_notes" in c).toBe(false);
+  });
+
+  it("every stage gets the client brief and the design goals", async () => {
+    const { clientBrief } = await import("../src/lib/design-ai/client-brief");
+    const { designHouse } = await import("../src/lib/design-ai/client");
+    const r: Requirements = { ...DEFAULT_REQUIREMENTS, notes: "Courtyard feel please" };
+    const g = generateHome(toBrief(r));
+    const b = { ...g.report.brief!, client: clientBrief(r) };
+    const seen: Record<string, { client?: { client_notes?: string }; goals?: string[] }> = {};
+    await designHouse(b, g.plans, { ...g.report, brief: b }, {
+      ledger: () => {},
+      call: async (body) => { seen[body.task as string] ??= body.input as never; return { ok: false, error: "stop" }; },
+    });
+    expect(seen.planning.client?.client_notes).toMatch(/Courtyard/);
+    expect(seen.planning.goals?.length).toBeGreaterThan(3);
+    // interiors and facade see it too
+    const { interiorInput, elevationInput } = await import("../src/lib/design-ai/input");
+    expect((interiorInput(g.plans[0], { level: 0, brief: b }).client as { client_notes: string }).client_notes).toMatch(/Courtyard/);
+    expect(elevationInput(g.plans, { brief: b }).goals.length).toBeGreaterThan(2);
+  });
+});

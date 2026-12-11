@@ -87,7 +87,7 @@ export async function designInteriors(levels: Plan[], opts: { style?: string; ci
     let plan = out[li];
     const rooms = plan.rooms.filter(designable);
     if (!rooms.length) continue;
-    const input = interiorInput(plan, { level: li, style: opts.style, city: opts.city, palette: palette ?? undefined, brief: opts.brief });
+    const input = interiorInput(plan, { level: plan.level ?? li, style: opts.style, city: opts.city, palette: palette ?? undefined, brief: opts.brief });
     const ctx: Ctx = { roomIds: new Set(rooms.map((r) => r.id)), openingIds: new Set(plan.openings.map((x) => x.id)), palette: palette ?? undefined };
     const res = await runTask<InteriorResult>("interior", input, ctx, plan.name ?? `level ${li}`, opts);
     records.push(...res.records);
@@ -124,10 +124,10 @@ export async function designInteriors(levels: Plan[], opts: { style?: string; ci
 // ---------------------------------------------------------------------------
 // Stage 3: the road-facing elevation
 // ---------------------------------------------------------------------------
-export async function designFacade(levels: Plan[], opts: { style?: string; palette?: PaletteItem[] } & Opts = {}) {
+export async function designFacade(levels: Plan[], opts: { style?: string; palette?: PaletteItem[]; brief?: Partial<HomeBrief> | null } & Opts = {}) {
   const facing = levels[0]?.facing ?? "s";
   const ops = frontOpenings(levels, facing);
-  const res = await runTask<ElevationResult>("elevation", elevationInput(levels, { facing, style: opts.style, palette: opts.palette }), { openingIds: new Set(ops.map((x) => x.id)) }, "facade", opts);
+  const res = await runTask<ElevationResult>("elevation", elevationInput(levels, { facing, style: opts.style, palette: opts.palette, brief: opts.brief }), { openingIds: new Set(ops.map((x) => x.id)) }, "facade", opts);
   if (!res.env) return { ...res, levels: null as Plan[] | null, matches: [] as Match[] };
   const a = applyElevation(levels, res.env.result);
   return { ...res, levels: a.levels, matches: a.matches };
@@ -194,7 +194,7 @@ export async function designHouse(brief: HomeBrief, plans: Plan[], report: GenRe
 
   // 4. the facade
   o.onStep?.("facade", run.levels, run.report);
-  const f = await designFacade(run.levels, { ...o, style: first?.facade, palette: i.palette ?? undefined });
+  const f = await designFacade(run.levels, { ...o, style: first?.facade, palette: i.palette ?? undefined, brief: run.report.brief ?? brief });
   run.records.push(...f.records);
   if (f.levels) { run.levels = f.levels; run.done.push("facade"); note(f.env); }
   else run.failed.push({ step: "facade", error: f.error ?? "the answer could not be used" });
