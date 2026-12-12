@@ -42,11 +42,11 @@ export type ModelSpec = {
  *  fallback should never cost more than what was asked for. Gemini 2.5 Flash-Lite only serves keys that
  *  used it before, so a new key gets 404 from it; Google points new projects to 3.5 Flash-Lite. */
 export const MODELS: ModelSpec[] = [
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", input: 0.30, output: 2.50, cached: 0.03, thinking: { level: "low" }, maxOutput: 16000, tier: "fast" },
-  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", input: 0.25, output: 1.50, cached: 0.025, thinking: { level: "low" }, maxOutput: 16000, tier: "fast" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", input: 0.30, output: 2.50, cached: 0.03, thinking: { level: "low" }, maxOutput: 32000, tier: "fast" },
+  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", input: 0.25, output: 1.50, cached: 0.025, thinking: { level: "low" }, maxOutput: 65536, tier: "fast" },
   { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite", input: 0.10, output: 0.40, cached: 0.01, thinking: { budget: 0 }, maxOutput: 12000, tier: "fast" },
-  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", input: 1.50, output: 9.00, cached: 0.15, thinking: { level: "high" }, maxOutput: 32000, tier: "best" },
-  { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro", input: 2.00, output: 12.00, cached: 0.20, thinking: { level: "high" }, maxOutput: 32000, tier: "best" },
+  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", input: 1.50, output: 9.00, cached: 0.15, thinking: { level: "high" }, maxOutput: 65536, tier: "best" },
+  { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro", input: 2.00, output: 12.00, cached: 0.20, thinking: { level: "high" }, maxOutput: 65536, tier: "best" },
 ];
 export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 /** What the quality tier uses for the stages where thinking actually changes the design. */
@@ -223,3 +223,23 @@ export const SCHEMAS: Record<Task, unknown> = {
 
 /** Most the function sends to Gemini in one call, as characters of input JSON. */
 export const MAX_INPUT_CHARS = 60000;
+
+/**
+ * How hard to think, by task, whatever model is doing it.
+ *
+ * Laying a house out is a multi-step problem: place the core, zone the floor, size the rooms, check
+ * the result, fix what broke. Google's own guidance is that minimal thinking causes premature
+ * termination on exactly that kind of work, and the cheap tiers default to it — so the layout and the
+ * repair get the high setting even on Flash-Lite, and the jobs that are really transcription (picking
+ * colours, sizing rooms we already named) stay cheap.
+ *
+ * Output length is never the thing that limits a design: the limits above are the models' own, and a
+ * short answer costs no more for having been allowed to be long.
+ */
+export const THINKING_FOR_TASK: Partial<Record<Task, "minimal" | "low" | "high">> = {
+  layout: "high",
+  repair: "high",
+  interior: "low",
+  planning: "low",
+  elevation: "low",
+};

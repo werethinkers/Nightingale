@@ -35,7 +35,10 @@ const SIDE_NAME: Record<Side, string> = { n: "north", s: "south", e: "east", w: 
 export function layoutInput(b: HomeBrief, opts: { retry?: string[] } = {}) {
   const env = envelopeOf(b);
   const prog = roomProgramme(b);
-  const nbc = Object.fromEntries(Object.entries(MIN_ROOM).map(([k, v]) => [k, [v!.area, v!.side]]));
+  // No NBC table and no room areas are sent any more. The client says what they want on each floor;
+  // how big it is, is the design decision, and sending our own engine's numbers only anchored the
+  // answer to our own mediocre sizing. The legal floor is still enforced afterwards by meetMinimums,
+  // which grows anything that falls short, so nothing can ship under it.
   // spaciousness, worked out from this plot rather than asserted. A floor plate carries about one room
   // per 22 sqm before it starts to feel subdivided, and its biggest room should be about a seventh of it.
   const envArea = env.w * env.h;
@@ -70,10 +73,9 @@ export function layoutInput(b: HomeBrief, opts: { retry?: string[] } = {}) {
   };
   return {
     legend: {
-      must: "the rooms this floor must hold: [name, kind, target area m², smallest width mm, smallest depth mm]. Place every one of them, with these exact names",
+      must: "the rooms this floor must hold: [name, kind]. Place every one of them, with these exact names. How big each one is, and what shape, is your decision and the main thing you are here to get right — the client said what they want, not how large it should be",
       grid: "you invent one grid for the whole building: cols west→east, rows north→south, in mm",
       cells: "each room takes a block of cells [c0, r0, c1, r1), c1 and r1 one past the last",
-      nbc: "kind: [smallest legal area m², smallest legal side mm]. Never go under these",
       compass: "the plot in mm with north at row 0; the thirds are the lines the Vastu check uses",
       client: "everything the client told us: design for this family",
       goals: "how to design: follow these",
@@ -120,11 +122,10 @@ export function layoutInput(b: HomeBrief, opts: { retry?: string[] } = {}) {
     },
     compass: { ...third, note: `north is at y 0, south at y ${env.H}, west at x 0, east at x ${env.W}; the road is on the ${SIDE_NAME[b.facing]}` },
     vastu,
-    nbc,
     household: { adults: b.adults, kids: b.kids, elderly: b.elderly, elderly_ground: b.elderlyGround, wheelchair: b.wheelchair },
     floors: prog.map((f) => ({
       floor: f.floor, name: levelName(f.floor),
-      must: f.rooms.map((r) => [r.name, r.kind, Math.round(r.area * 10) / 10, r.minW, r.minD]),
+      must: f.rooms.map((r) => [r.name, r.kind]),
     })),
     links: (b.connections ?? []).map((c) => [c.a, c.b, c.how]),
     ...(opts.retry?.length ? { previous_answer_problems: opts.retry.slice(0, 10) } : {}),

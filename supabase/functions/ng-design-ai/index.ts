@@ -6,7 +6,7 @@
 // POST {action:"models"}                                           -> the configured models and prices
 // POST {action:"available"}                                        -> Flash and Flash-Lite models this key can call
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
-import { DEFAULT_MODEL, MAX_INPUT_CHARS, MODELS, SCHEMAS, SCHEMA_VERSION, SYSTEM_INSTRUCTION, TASKS, type ModelSpec, type Task } from "./contract.ts";
+import { DEFAULT_MODEL, MAX_INPUT_CHARS, MODELS, SCHEMAS, SCHEMA_VERSION, SYSTEM_INSTRUCTION, TASKS, THINKING_FOR_TASK, type ModelSpec, type Task } from "./contract.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -37,9 +37,11 @@ async function mark(url: string, service: string, k: Key, ok: boolean) {
   }).catch(() => undefined);
 }
 
-function thinkingFor(m: ModelSpec) {
-  if (m.thinking.budget !== undefined) return { thinkingBudget: m.thinking.budget };
-  if (m.thinking.level) return { thinkingLevel: m.thinking.level };
+function thinkingFor(m: ModelSpec, task?: Task) {
+  // the task decides how hard to think; the model only decides how that is expressed
+  const want = task ? THINKING_FOR_TASK[task] : undefined;
+  if (m.thinking.budget !== undefined) return { thinkingBudget: want === "high" ? 8192 : want === "minimal" ? 0 : m.thinking.budget };
+  if (m.thinking.level) return { thinkingLevel: want ?? m.thinking.level };
   return undefined;
 }
 
@@ -96,7 +98,7 @@ Deno.serve(async (req) => {
         responseMimeType: "application/json", ...(schema ? { responseSchema: SCHEMAS[task] } : {}),
         ...(m.thinking.level ? {} : { temperature: 0.4 }),
         maxOutputTokens: Math.min(Number(body.max_output ?? m.maxOutput), m.maxOutput),
-        ...(thinking && thinkingFor(m) ? { thinkingConfig: thinkingFor(m) } : {}),
+        ...(thinking && thinkingFor(m, task) ? { thinkingConfig: thinkingFor(m, task) } : {}),
       },
     });
 

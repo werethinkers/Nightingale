@@ -8,6 +8,7 @@ import { furnishPlan } from "../furnish";
 import { DEFAULT_MODEL, QUALITY_MODEL, SCHEMA_VERSION, TASKS, type Task } from "./contract";
 import type { Conflict, Recommendation, ElevationResult, Envelope, InteriorResult, LayoutResult, PaletteItem, PlanningResult, RepairResult, ObjectItem } from "./contract";
 import { buildFromGrid, gridProblems, spaceProblems } from "./grid";
+import { journeyProblems } from "../journeys";
 import { addToLedger, costOf, formatInr, type CallRecord, type Usage } from "./cost";
 import { logError } from "../error-log";
 import { designable, elevationInput, frontOpenings, interiorInput, layoutInput, planningInput, repairInput } from "./input";
@@ -117,7 +118,9 @@ const hardProblems = (r: GenReport, b: HomeBrief) => [
  *  the brief asked for and never got counts five. */
 const penalty = (r: GenReport, b: HomeBrief, missing = 0, plans: Plan[] = []) =>
   r.checks.filter((c) => !c.ok && !c.soft).length + missing * 5 + r.vastu.filter((v) => !v.ok).length * vastuWeight(b)
-  + spaceProblems(plans).length;
+  // a plan you cannot live in comfortably costs more than one that is merely plain: a journey that
+  // goes through a bedroom is worth two failed checks, because the family meets it every day
+  + spaceProblems(plans).length + journeyProblems(plans, b).length * 2;
 
 /**
  * Ask for the whole building as a grid, build it, and if the answer does not hold up, say exactly what
@@ -139,7 +142,7 @@ export async function layoutHouse(brief: HomeBrief, o: Opts = {}): Promise<Layou
     const g = buildFromGrid(brief, res.env.result);
     if (!g.plans.length) { problems = gridProblems(g); if (attempt) { out.error = problems[0] ?? "the grid could not be built"; out.problems = problems; } continue; }
     const report = reportFor(g.plans, brief);
-    const found = [...gridProblems(g), ...spaceProblems(g.plans), ...hardProblems(report, brief)];
+    const found = [...gridProblems(g), ...spaceProblems(g.plans), ...journeyProblems(g.plans, brief).map((j) => j.text), ...hardProblems(report, brief)];
     // a second answer is not automatically a better one: keep whichever has less wrong with it
     if (!out.plans || found.length < out.problems.length) { out.plans = g.plans; out.report = report; out.problems = found; }
     // good enough on the first go, or out of attempts: keep it and let the caller weigh it against the engine

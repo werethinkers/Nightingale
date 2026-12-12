@@ -7,6 +7,7 @@ import {
   opensBetween, unreachableRooms,} from "./plan";
 import { applyStyle, type StyleId } from "./styles";
 import { furnishPlan, type FurnishOpts } from "./furnish";
+import { journeyProblems } from "./journeys";
 
 export type FloorCount = 1 | 2 | 3 | 4 | 5;
 /** How the floors are used: one family home spread over the floors, or a separate flat on each floor. */
@@ -2150,6 +2151,10 @@ export function reportFor(plans: Plan[], input: HomeBrief): GenReport {
     const aligned = plans.every((p) => key(p) === key(plans[0])) && !!key(plans[0]);
     checks.push({ label: `Stair${brief.lift ? " and lift" : ""} line up on all ${plans.length} levels`, ok: aligned, detail: aligned ? "same position on every floor" : "the core moves between floors" });
   }
+  // how the house works to live in, walked through the real doors. Soft, because a long way round is
+  // a judgement rather than a breach, but reported, because the family will meet it every day.
+  for (const j of journeyProblems(plans, brief))
+    checks.push({ label: "Living in it", ok: false, soft: true, detail: j.text });
   const connections = (brief.connections ?? []).map((c) => ({ ...c, ...connectionCheck(above, c) }));
   if (brief.pujaClear && above.length > 1) {
     const bad: string[] = [];

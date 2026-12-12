@@ -386,9 +386,8 @@ export function opensBetween(plan: Plan, o: Opening): [Room, Room] | null {
  *
  * Voids and the open ground inside the setbacks are not rooms you walk into, so they are not counted.
  */
-export function unreachableRooms(plan: Plan): Room[] {
-  const usable = plan.rooms.filter((r) => !isUnbuilt(r) && r.name !== "Lift" && Math.min(r.w, r.h) >= 900);
-  if (!usable.length) return [];
+/** Which rooms open onto which, by door and wide opening. The floor as a graph you can walk. */
+export function roomGraph(plan: Plan): Map<string, string[]> {
   const adj = new Map<string, string[]>();
   for (const o of plan.openings) {
     const pair = opensBetween(plan, o);
@@ -397,6 +396,37 @@ export function unreachableRooms(plan: Plan): Room[] {
     adj.set(a.id, [...(adj.get(a.id) ?? []), b.id]);
     adj.set(b.id, [...(adj.get(b.id) ?? []), a.id]);
   }
+  return adj;
+}
+
+/** The shortest way from one room to another, as the rooms you walk through, ends included. */
+export function walkBetween(plan: Plan, fromId: string, toId: string): Room[] | null {
+  if (fromId === toId) return plan.rooms.filter((r) => r.id === fromId);
+  const adj = roomGraph(plan);
+  const back = new Map<string, string>();
+  const seen = new Set([fromId]);
+  const queue = [fromId];
+  while (queue.length) {
+    const id = queue.shift()!;
+    for (const next of adj.get(id) ?? []) {
+      if (seen.has(next)) continue;
+      seen.add(next); back.set(next, id); queue.push(next);
+      if (next === toId) {
+        const out: string[] = [toId];
+        for (let at = toId; back.has(at); ) { at = back.get(at)!; out.unshift(at); }
+        const byId = new Map(plan.rooms.map((r) => [r.id, r]));
+        return out.map((x) => byId.get(x)).filter((r): r is Room => !!r);
+      }
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+export function unreachableRooms(plan: Plan): Room[] {
+  const usable = plan.rooms.filter((r) => !isUnbuilt(r) && r.name !== "Lift" && Math.min(r.w, r.h) >= 900);
+  if (!usable.length) return [];
+  const adj = roomGraph(plan);
   const entry = plan.openings.find((o) => o.entrance)?.roomId;
   const seeds = usable.filter((r) => r.id === entry || r.kind === "stair" || r.kind === "passage");
   const start = seeds.length ? seeds : [usable[0]];
