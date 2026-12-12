@@ -5,7 +5,7 @@
 // Everything is placed through the engine's own anchors and collision rules, so a piece that cannot
 // stand anywhere is simply left out rather than drawn through a door.
 import { FURNITURE_CATALOG, defaultParams, type FurnitureKind } from "./furniture";
-import { clamp, fitsAt, isOutdoor, roomAreaSqm, uid, validAnchors, type Anchor, type Furniture, type Plan, type Room, isUnbuilt} from "./plan";
+import { clamp, doorSwingRect, fitsAt, isOutdoor, roomAreaSqm, uid, validAnchors, type Anchor, type Furniture, type Plan, type Room, isUnbuilt} from "./plan";
 
 /** The parts of the client's brief that change what goes into a room. */
 export type FurnishOpts = {
@@ -139,9 +139,16 @@ function put(plan: Plan, room: Room, want: Want): Furniture | null {
   return null;
 }
 
-/** A curtain across every window of the room, hung a little wider than the opening. */
+/**
+ * A curtain across every window of the room, hung a little wider than the opening — but not where a
+ * door would sweep through it. A window beside a door gets no curtain, which is what you would do in
+ * the house rather than hang one and catch it every time the door opens.
+ */
 function curtains(plan: Plan, room: Room): Furniture[] {
   const out: Furniture[] = [];
+  const swings = plan.openings.map((o) => doorSwingRect(plan, o)).filter((r): r is NonNullable<typeof r> => !!r);
+  const swept = (x: number, y: number, w: number, h: number) =>
+    swings.some((s) => x < s.x + s.w && x + w > s.x && y < s.y + s.h && y + h > s.y);
   for (const o of plan.openings.filter((x) => x.roomId === room.id && x.kind === "window")) {
     const horiz = o.side === "n" || o.side === "s";
     const span = Math.min(o.width + 400, (horiz ? room.w : room.h) - 100);
@@ -151,7 +158,9 @@ function curtains(plan: Plan, room: Room): Furniture[] {
     const t = 120;
     const x = horiz ? at : o.side === "w" ? room.x : room.x + room.w - t;
     const y = horiz ? (o.side === "n" ? room.y : room.y + room.h - t) : at;
-    out.push({ id: uid("f"), kind: "curtain", roomId: room.id, x, y, w: horiz ? span : t, h: horiz ? t : span, rot: 0, params: defaultParams("curtain", horiz ? span : t, horiz ? t : span) });
+    const cw = horiz ? span : t, ch = horiz ? t : span;
+    if (swept(x, y, cw, ch)) continue;
+    out.push({ id: uid("f"), kind: "curtain", roomId: room.id, x, y, w: cw, h: ch, rot: 0, params: defaultParams("curtain", cw, ch) });
   }
   return out;
 }

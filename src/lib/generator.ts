@@ -3,7 +3,8 @@
 // Every size is checked against NBC 2016 minimums; Vastu and accessibility are scored and reported.
 import {
   type Plan, type Opening, type Room, type RoomKind, type Side, uid, clamp, addOpening, isOutdoor, isWet,
-  neighbours, MIN_ROOM, findGaps, findOverlaps, roomAreaSqm, formatLen, openingGeom, isUnbuilt,} from "./plan";
+  neighbours, MIN_ROOM, findGaps, findOverlaps, roomAreaSqm, formatLen, openingGeom, isUnbuilt,
+  opensBetween, unreachableRooms,} from "./plan";
 import { applyStyle, type StyleId } from "./styles";
 import { furnishPlan, type FurnishOpts } from "./furnish";
 
@@ -1698,6 +1699,61 @@ function dedupeName(rooms: Room[], r: Room) {
 }
 
 /** Doors from each room into the circulation it touches; windows on exterior walls. */
+/**
+ * Give every balcony, terrace, garden and sit-out a way in.
+ *
+ * The main pass skips outdoor rooms, on the assumption that the room beside one will open onto it —
+ * but only the living room ever does, so a first-floor terrace garden ends up with outdoor chairs, a
+ * table and a planter on it and no door, and the client's "terrace garden directly connected to the
+ * mandir" is true on the schedule and false in the house. Anywhere you can stand gets a glazed door
+ * from the best room behind it: the one the family would walk out of, sharing the most wall.
+ */
+function openOntoOutdoors(plan: Plan) {
+  const joined = new Set<string>();
+  for (const o of plan.openings) {
+    const pair = opensBetween(plan, o);
+    if (pair) { joined.add(pair[0].id); joined.add(pair[1].id); }
+  }
+  for (const r of plan.rooms) {
+    // a void is a hole in the floor and a setback strip is a ledge: neither is somewhere you walk out to
+    if (!isOutdoor(r) || isUnbuilt(r) || joined.has(r.id)) continue;
+    if (Math.min(r.w, r.h) < 900) continue;
+    const rank = (k: Room["kind"]) => (k === "living" ? 0 : k === "dining" ? 1 : k === "kitchen" ? 2 : k === "bedroom" ? 3 : k === "puja" ? 4 : k === "passage" ? 5 : 6);
+    const from = neighbours(plan, r.id)
+      .filter((n) => !isOutdoor(n.room) && !isUnbuilt(n.room) && n.room.kind !== "stair" && n.room.name !== "Lift" && !isWet(n.room) && n.shared >= 1000)
+      .sort((a, b) => rank(a.room.kind) - rank(b.room.kind) || b.shared - a.shared)[0];
+    if (!from) continue;
+    // the door belongs to the room inside, on the side facing the terrace, which is the opposite side
+    const side: Side = from.side === "n" ? "s" : from.side === "s" ? "n" : from.side === "w" ? "e" : "w";
+    const inner = from.room;
+    const width = Math.min(1800, Math.max(900, from.shared - 400));
+    const span = side === "n" || side === "s" ? Math.max(inner.x, r.x) - inner.x : Math.max(inner.y, r.y) - inner.y;
+    const len = side === "n" || side === "s" ? inner.w : inner.h;
+    const o = addOpening(plan, inner.id, "door", side, width, Math.min(span + 150, len - width - 100));
+    if (o) plan.openings.push({ ...o, swing: "in" });
+  }
+}
+
+/**
+ * How much glass a room gets on an outside wall, and how tall.
+ *
+ * Every habitable window used to be the same 1500 x 1350 punched hole whatever the room was, which is
+ * why a four-storey front elevation came back as two small squares in a blank grey wall. The size of
+ * the opening is a design decision: a living room on a glass-and-steel house is most of its wall and
+ * runs nearly floor to ceiling; a bedroom is generous but still a window; a toilet is a slot.
+ */
+function glazing(r: Room, s: Side, b: HomeBrief): { share: number; height: number; sill: number; max: number } {
+  // a bathroom and a mandir want a slot however long the wall is: privacy, not daylight
+  if (isWet(r)) return { share: 0.25, height: 1350, sill: 1500, max: 750 };
+  if (r.kind === "puja") return { share: 0.3, height: 1350, sill: 750, max: 900 };
+  const glassy = /glass|steel|contemporary|modern|louver/i.test(`${b.facade ?? ""} ${b.style ?? ""}`);
+  const social = r.kind === "living" || r.kind === "dining";
+  if (social) return glassy ? { share: 0.8, height: 2400, sill: 150, max: 6000 } : { share: 0.6, height: 1800, sill: 450, max: 4000 };
+  if (r.kind === "bedroom") return glassy ? { share: 0.6, height: 1800, sill: 600, max: 3600 } : { share: 0.45, height: 1500, sill: 750, max: 2400 };
+  if (r.kind === "kitchen" || r.kind === "study" || r.kind === "office") return { share: 0.5, height: 1500, sill: 750, max: 2400 };
+  return { share: 0.4, height: 1350, sill: 750, max: 1800 };
+}
+
 function addDoorsAndWindows(plan: Plan, brief: HomeBrief) {
   const fp = plan.footprint!;
   const circulation = (r: Room) => r.kind === "passage" || r.kind === "living" || r.kind === "dining";
@@ -1729,7 +1785,11 @@ function addDoorsAndWindows(plan: Plan, brief: HomeBrief) {
     // strip, and above the ground never the open-to-sky garden setback (that is a drop)
     const standOut = (n: (typeof nb)[number]) => isOutdoor(n.room) && Math.min(n.room.w, n.room.h) >= 900 && n.shared >= 1300
       && !((plan.level ?? 0) > 0 && n.room.kind === "garden");
-    if (r.kind === "living") target = nb.find((n) => standOut(n) && (n.room.kind === "sitout" || n.room.kind === "porch")) ?? nb.find(standOut) ?? target;
+    // A living room's way out is not its way in. This used to prefer the terrace over the passage, so a
+    // family lounge with a balcony ended up with one door, to the balcony, and no way in from the house
+    // — which also stranded the balcony behind it. Take the outside door only when there is no other,
+    // and let openOntoOutdoors cut the glazed door to the terrace afterwards.
+    if (r.kind === "living" && !target) target = nb.find((n) => standOut(n) && (n.room.kind === "sitout" || n.room.kind === "porch")) ?? nb.find(standOut);
     if ((r.kind === "dining" || r.kind === "kitchen") && !target) target = nb.find((n) => n.room.kind === "living" || n.room.kind === "dining");
     // a room off the stair landing (the linen store beside a lift) opens onto the stair
     if (!target) target = nb.find((n) => n.room.kind === "stair" && n.shared >= 1000);
@@ -1754,10 +1814,15 @@ function addDoorsAndWindows(plan: Plan, brief: HomeBrief) {
     for (const s of ["n", "s", "e", "w"] as Side[]) {
       if (!edgeIsExterior(r, s)) continue;
       if (r.kind === "stair" || r.kind === "store" || r.name === "Lift") continue;
-      if (plan.openings.some((o) => o.roomId === r.id && o.side === s)) continue;
-      const w = isWet(r) ? 600 : r.kind === "puja" ? 600 : Math.min(1500, (s === "n" || s === "s" ? r.w : r.h) - 600);
-      const o = addOpening(plan, r.id, "window", s, w);
-      if (o) plan.openings.push(o);
+      const g = glazing(r, s, brief);
+      const wall = s === "n" || s === "s" ? r.w : r.h;
+      // a door on this side does not cancel the glass: a living room opening onto its terrace should
+      // still be glazed beside the door, which is most of why the front of the house reads as alive
+      const used = plan.openings.filter((o) => o.roomId === r.id && o.side === s).reduce((t, o) => t + o.width, 0);
+      const w = Math.min(Math.round(wall * g.share), g.max, wall - used - 600);
+      if (w < 600) continue;
+      const o = addOpening(plan, r.id, "window", s, w, used ? used + 300 : undefined);
+      if (o) plan.openings.push({ ...o, height: g.height, sill: g.sill });
       if (isWet(r) || r.kind === "puja") break;
     }
   }
@@ -2071,8 +2136,11 @@ export function reportFor(plans: Plan[], input: HomeBrief): GenReport {
       const ok = roomAreaSqm(r) >= m.area - 0.005 && Math.min(r.w, r.h) >= m.side - 1;
       if (!ok) checks.push({ label: `${r.name} meets NBC minimum`, ok, detail: `${roomAreaSqm(r).toFixed(2)} m², ${formatLen(Math.min(r.w, r.h))} across (needs ${m.area} m², ${formatLen(m.side)})` });
     }
-    const unreached = p.rooms.filter((r) => !isOutdoor(r) && r.kind !== "passage" && !isUnbuilt(r) && !p.openings.some((o) => (o.kind === "door" || o.kind === "opening") && o.roomId === r.id));
-    checks.push({ label: `${p.name}: every room has a door`, ok: !unreached.length, detail: unreached.length ? unreached.map((r) => r.name).join(", ") : "all rooms reachable" });
+    // Walk the plan from the entrance and the stair rather than counting doors per room. Owning a door
+    // is not the same as being reachable through one, and a terrace is reached from the room behind it,
+    // so the old test both missed sealed terraces and would have flagged rooms that are perfectly fine.
+    const unreached = unreachableRooms(p);
+    checks.push({ label: `${p.name}: you can walk into every room`, ok: !unreached.length, detail: unreached.length ? `${unreached.map((r) => r.name).join(", ")} — no door or opening leads in` : "every room reachable from the entrance and the stair" });
     // a habitable room with no window has no light or air
     const dark = p.rooms.filter((r) => ["bedroom", "living", "dining", "kitchen", "study"].includes(r.kind) && !p.openings.some((o) => o.kind === "window" && o.roomId === r.id));
     if (dark.length) checks.push({ label: `${p.name}: every habitable room has a window`, ok: false, detail: `${dark.map((r) => r.name).join(", ")} has no outside wall` });
@@ -2119,6 +2187,7 @@ export function planFromRooms(rooms: Room[], brief: HomeBrief, li: number, opts:
   };
   for (const r of plan.rooms) r.name = dedupeName(plan.rooms, r);
   addDoorsAndWindows(plan, brief);
+  openOntoOutdoors(plan);
   if (li === 0) markEntrance(plan);
   // rooms the family linked that ended up across the passage from each other open onto it, before the furniture goes in
   for (const a of openAcross(plan, brief.connections ?? [], li === 0)) opts.arches?.push(F > 1 && li >= 0 ? `${a} on the ${levelName(li).toLowerCase()}` : a);

@@ -363,6 +363,52 @@ export function openingGeom(plan: Plan, o: Opening) {
   return { x1: x, y1: y, x2: horiz ? x + o.width : x, y2: horiz ? y : y + o.width, horiz, room: r };
 }
 
+/**
+ * The two rooms a door or wide opening joins, found from where it sits in the building rather than
+ * from who owns it: an opening belongs to one room, but it is a hole in a wall shared by two, and the
+ * room on the far side is usually the one that matters. A window joins nothing.
+ */
+export function opensBetween(plan: Plan, o: Opening): [Room, Room] | null {
+  if (o.kind === "window") return null;
+  const g = openingGeom(plan, o);
+  if (!g) return null;
+  const mx = (g.x1 + g.x2) / 2, my = (g.y1 + g.y2) / 2, d = 60;
+  const px = g.horiz ? mx : mx + (o.side === "w" ? -d : d);
+  const py = g.horiz ? my + (o.side === "n" ? -d : d) : my;
+  const far = plan.rooms.find((r) => r.id !== g.room.id && px > r.x && px < r.x + r.w && py > r.y && py < r.y + r.h);
+  return far ? [g.room, far] : null;
+}
+
+/**
+ * Rooms you cannot walk into: starting at the entrance and the stair, step through every door and
+ * wide opening and see what is never reached. A terrace with chairs on it and no door is the kind of
+ * thing this catches — it looks right on the drawing and cannot be used.
+ *
+ * Voids and the open ground inside the setbacks are not rooms you walk into, so they are not counted.
+ */
+export function unreachableRooms(plan: Plan): Room[] {
+  const usable = plan.rooms.filter((r) => !isUnbuilt(r) && r.name !== "Lift" && Math.min(r.w, r.h) >= 900);
+  if (!usable.length) return [];
+  const adj = new Map<string, string[]>();
+  for (const o of plan.openings) {
+    const pair = opensBetween(plan, o);
+    if (!pair) continue;
+    const [a, b] = pair;
+    adj.set(a.id, [...(adj.get(a.id) ?? []), b.id]);
+    adj.set(b.id, [...(adj.get(b.id) ?? []), a.id]);
+  }
+  const entry = plan.openings.find((o) => o.entrance)?.roomId;
+  const seeds = usable.filter((r) => r.id === entry || r.kind === "stair" || r.kind === "passage");
+  const start = seeds.length ? seeds : [usable[0]];
+  const seen = new Set(start.map((r) => r.id));
+  const queue = [...seen];
+  while (queue.length) {
+    const id = queue.shift()!;
+    for (const next of adj.get(id) ?? []) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+  }
+  return usable.filter((r) => !seen.has(r.id));
+}
+
 /** Quarter-circle swept by a door leaf, approximated by its bounding square inside the room. */
 export function doorSwingRect(plan: Plan, o: Opening): Rect | null {
   if (o.kind !== "door") return null;
