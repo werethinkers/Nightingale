@@ -76,9 +76,15 @@ export const DESIGN_GOALS = {
     "Respect the family's needs: elders, children, pets, a wheelchair or working from home change what goes in the room and what it is made of.",
   ],
   elevation: [
-    "A beautiful, balanced street front in the chosen exterior style that matches the interiors.",
-    "Two or three materials at most, with depth from sunshades, louvers, jaali or a frame where the style calls for them.",
+    "Design the front, do not just colour it. Return elements[]: the moves you would name if you were describing this elevation to the client. A front made only of paint colours looks like every other house, because it is the same house.",
+    "Break the mass. Two or three interlocking volumes, one pushed forward 0.4 to 0.8 m and one held back, read as a designed building; a single flat plane reads as a wall with holes in it. Give the volumes different materials, not different shades of the same one.",
+    "Deep horizontal bands at the floor lines, 0.2 to 0.6 m proud, are what make a contemporary Indian house look layered. They also shade the glass below them, so they earn their place twice.",
+    "Screen the sun the city and the orientation actually give you, on the floors that get it, and frame the screen so it reads as built rather than as loose sticks. Do not screen a front that takes no direct sun.",
+    "Recessed balconies on the upper floors, 1.2 to 1.8 m deep with a glass or slim metal rail, give the front depth and shadow and give the family somewhere to stand. A 600 mm ledge gives neither.",
+    "Two or three materials at most across the whole front, and let one of them run full height so the building has a spine: stone, wood, exposed concrete, or a screen.",
+    "Finish the top. A pergola, a planted parapet or a set-back top floor stops the building ending in a blunt line against the sky.",
+    "Planters on a slab edge and two or three warm uplights at the entrance do more for how the house reads at dusk than any amount of cladding.",
     "Windows line up floor to floor; the entrance is clearly marked and welcoming.",
-    "Shade the hot sides for the city's climate; keep the colours light enough to stay cool and easy to maintain.",
+    "Keep the colours light enough to stay cool and easy to maintain, and say in language, in one sentence, what the front is doing.",
   ],
 };

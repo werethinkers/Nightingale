@@ -52,6 +52,10 @@ export type ElevationResult = {
   surfaces: { s: string; c: string; why?: string }[];
   frames?: { o: string; c: string }[];
   lighting?: { kind: string; k: number; target: string }[];
+  /** The front in an architect's words, shown to the client. */
+  language?: string;
+  /** The moves that make the front: see FacadeElement in lib/facade.ts. */
+  elements?: Record<string, unknown>[];
 };
 
 export type RepairResult = { objects?: ObjectItem[]; rooms?: RoomPlanItem[]; note?: string };

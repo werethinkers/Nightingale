@@ -116,6 +116,7 @@ export const LIGHT_KINDS = ["ceiling", "downlight", "pendant", "floor-lamp", "ta
 export const PRODUCT_KINDS = ["fan", "ac", "geyser", "exhaust", "chimney", "curtain", "mattress", "light", "switch"] as const;
 
 export const FACADE_STYLES = ["Contemporary with louvers", "Modern box", "Traditional with jaali", "Modern classic"] as const;
+export const FACADE_ELEMENT_KINDS = ["band", "volume", "screen", "clad", "glass", "balcony", "pergola", "planter", "uplight"] as const;
 export const FACADE_SURFACES = ["main_wall", "plinth", "parapet", "coping", "slab_band", "sunshade", "feature", "feature_frame", "cladding", "glazing", "window_frame"] as const;
 
 // ---------------------------------------------------------------------------
@@ -123,6 +124,8 @@ export const FACADE_SURFACES = ["main_wall", "plinth", "parapet", "coping", "sla
 // ---------------------------------------------------------------------------
 const S = (description?: string, extra: Record<string, unknown> = {}) => ({ type: "STRING", ...(description ? { description } : {}), ...extra });
 const I = (description?: string) => ({ type: "INTEGER", ...(description ? { description } : {}) });
+const N = (description?: string) => ({ type: "NUMBER", ...(description ? { description } : {}) });
+const B = (description?: string) => ({ type: "BOOLEAN", ...(description ? { description } : {}) });
 const E = (values: readonly string[], description?: string) => ({ type: "STRING", enum: [...values], ...(description ? { description } : {}) });
 const A = (items: unknown, description?: string) => ({ type: "ARRAY", items, ...(description ? { description } : {}) });
 const O = (properties: Record<string, unknown>, required: string[]) => ({ type: "OBJECT", properties, required, propertyOrdering: Object.keys(properties) });
@@ -189,6 +192,27 @@ export const SCHEMAS: Record<Task, unknown> = {
     surfaces: A(O({ s: E(FACADE_SURFACES), c: S("palette id"), why: S() }, ["s", "c"])),
     frames: A(O({ o: S("opening id"), c: S("palette id") }, ["o", "c"])),
     lighting: A(O({ kind: S(), k: I("kelvin"), target: S("facade surface") }, ["kind", "k", "target"])),
+    // The front as a set of moves rather than a colour scheme. Until now the only thing that could be
+    // chosen here was paint, so every house came back the same shape; these are the things an architect
+    // would actually name when describing an elevation.
+    language: S("one sentence describing the front in an architect's words, for the client"),
+    elements: A(O({
+      t: E(FACADE_ELEMENT_KINDS),
+      x0: N("where it starts across the frontage, 0 at the left edge seen from the road, 1 at the right"),
+      x1: N("where it ends, 0 to 1"),
+      from: I("first storey it covers, 0 is the ground floor"),
+      to: I("last storey it covers, inclusive"),
+      project: N("metres forward of the wall; negative recesses it (volume, band)"),
+      depth: N("metres deep (balcony, pergola)"),
+      spacing: N("metres between fins or rafters (screen, pergola)"),
+      kind: E(["louver", "fin", "jaali"], "screen only"),
+      railing: E(["glass", "metal", "solid"], "balcony only"),
+      recessed: B("balcony only: cut into the volume instead of hung off it"),
+      framed: B("screen only: held in a frame so it reads as built, not as loose sticks"),
+      material: S("material id"),
+      colour: S("palette id"),
+      kelvin: I("uplight only"),
+    }, ["t", "from", "to"])),
   }, ["style", "palette", "surfaces"])),
   repair: envelope(O({
     objects: A(objectItem),

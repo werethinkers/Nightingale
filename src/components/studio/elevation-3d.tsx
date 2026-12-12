@@ -4,7 +4,7 @@
 import * as React from "react";
 import * as THREE from "three";
 import type { Side } from "@/lib/plan";
-import { facadeDefaults, type FacadeStyle, type FacadeSurface } from "../../lib/facade";
+import { conceptFor, facadeDefaults, tidyConcept, type FacadeConcept, type FacadeElement, type FacadeStyle, type FacadeSurface } from "../../lib/facade";
 import { MATERIAL_BY_ID } from "../../lib/library";
 import { materialCanvas } from "../../lib/textures";
 
@@ -106,15 +106,13 @@ function Compound({ W, z, color, gateColor }: { W: number; z: number; color: str
  * Slab bands, parapet, plinth and the facade treatment, in the road-facing frame.
  * levels: base and wall height of every storey in mm, ground first. slab: slab thickness in mm.
  */
-export function FacadeDressing({ frame, levels, slab, style, colors, materials }: { frame: ElevationFrame; levels: { base: number; height: number }[]; slab: number; style: FacadeStyle; colors?: Record<FacadeSurface, string>; materials?: Partial<Record<FacadeSurface, string>> }) {
+export function FacadeDressing({ frame, levels, slab, style, colors, materials, concept }: { frame: ElevationFrame; levels: { base: number; height: number }[]; slab: number; style: FacadeStyle; colors?: Record<FacadeSurface, string>; materials?: Partial<Record<FacadeSurface, string>>; concept?: FacadeConcept }) {
   const c = colors ?? facadeDefaults(style);
   const m = materials ?? {};
   const { width: W, depth: D } = frame;
   const zf = D / 2;
   const roof = levels.length ? (levels[levels.length - 1].base + levels[levels.length - 1].height + slab) * S : 3;
-  const upper = levels.length > 1 ? (levels[1].base) * S : 0;
-  const tex = style === "Traditional with jaali" ? jaaliTex() : null;
-  const tops = levels.map((l) => (l.base + l.height + slab / 2) * S);
+    const tops = levels.map((l) => (l.base + l.height + slab / 2) * S);
   const PAR = 1.0;
   const parts: React.ReactNode[] = [];
 
@@ -133,52 +131,101 @@ export function FacadeDressing({ frame, levels, slab, style, colors, materials }
     parts.push(<Box key={`chajja-${i}`} p={[0, y + 0.02, zf + 0.35]} s={[W * 0.96, 0.08, 0.6]} color={c.sunshade} />);
   });
 
-  const h = roof + PAR - upper; // the facade above the ground floor
-  if (style === "Contemporary with louvers") {
-    // a louvered screen over the upper floors only, held in a frame, so it reads as built and not as sticks
-    const x0 = W / 2 - W * 0.27, x1 = W / 2 - 0.15, n = Math.max(4, Math.floor((x1 - x0) / 0.16));
-    const sy = upper + 0.1, sh = Math.max(1, roof - 0.1 - sy);
-    for (let i = 0; i <= n; i++) parts.push(<Box key={`fin-${i}`} p={[x0 + ((x1 - x0) * i) / n, sy + sh / 2, zf + 0.22]} s={[0.05, sh, 0.24]} color={c.feature} rough={0.6} mat={m.feature} />);
-    parts.push(<Box key="fin-top" p={[(x0 + x1) / 2, sy + sh + 0.06, zf + 0.22]} s={[x1 - x0 + 0.2, 0.12, 0.32]} color={c.feature_frame} />);
-    parts.push(<Box key="fin-bot" p={[(x0 + x1) / 2, sy - 0.06, zf + 0.22]} s={[x1 - x0 + 0.2, 0.12, 0.32]} color={c.feature_frame} />);
-    parts.push(<Box key="fin-l" p={[x0 - 0.1, sy + sh / 2, zf + 0.22]} s={[0.12, sh, 0.32]} color={c.feature_frame} />);
-    parts.push(<Box key="fin-r" p={[x1 + 0.1, sy + sh / 2, zf + 0.22]} s={[0.12, sh, 0.32]} color={c.feature_frame} />);
-    parts.push(<Box key="clad" p={[-W / 2 + W * 0.12, upper + h / 2, zf + 0.04]} s={[W * 0.2, h, 0.06]} color={c.cladding} rough={0.95} mat={m.cladding} />);
-  } else if (style === "Modern box") {
-    const bw = W * 0.6, cx = W / 2 - bw / 2 - 0.1, d = 0.5, t = 0.3;
-    parts.push(<Box key="bx-t" p={[cx, roof + PAR - t / 2, zf + d / 2]} s={[bw, t, d]} color={c.feature} />);
-    parts.push(<Box key="bx-b" p={[cx, upper + t / 2, zf + d / 2]} s={[bw, t, d]} color={c.feature} />);
-    parts.push(<Box key="bx-l" p={[cx - bw / 2 + t / 2, upper + h / 2, zf + d / 2]} s={[t, h, d]} color={c.feature} />);
-    parts.push(<Box key="bx-r" p={[cx + bw / 2 - t / 2, upper + h / 2, zf + d / 2]} s={[t, h, d]} color={c.feature} />);
-    parts.push(<Box key="bx-wood" p={[-W / 2 + W * 0.17 / 2 + 0.05, upper + h / 2, zf + 0.05]} s={[W * 0.17, h, 0.08]} color={c.cladding} rough={0.55} mat={m.cladding} />);
-    parts.push(<mesh key="bx-glass" position={[cx, upper + h / 2, zf + 0.02]}><boxGeometry args={[bw - 2 * t, h - 2 * t, 0.02]} /><meshPhysicalMaterial color={c.glazing} transparent opacity={0.35} roughness={0.05} metalness={0.2} /></mesh>);
-  } else if (style === "Traditional with jaali") {
-    const pw = W * 0.3, cx = -W / 2 + pw / 2 + 0.2;
-    parts.push(
-      <mesh key="jaali" position={[cx, upper + h / 2, zf + 0.3]} castShadow>
-        <boxGeometry args={[pw, h, 0.04]} />
-        <meshStandardMaterial color={c.feature} alphaMap={tex ?? undefined} alphaTest={0.5} transparent={!!tex} roughness={0.8}
-          onUpdate={(m) => { if (m.alphaMap) { m.alphaMap.repeat.set(pw / 0.3, h / 0.3); m.alphaMap.needsUpdate = true; } }} />
-      </mesh>,
-    );
-    parts.push(<Box key="jaali-frame-t" p={[cx, roof + PAR - 0.08, zf + 0.3]} s={[pw + 0.16, 0.16, 0.12]} color={c.feature_frame} />);
-    parts.push(<Box key="jaali-frame-l" p={[cx - pw / 2 - 0.04, upper + h / 2, zf + 0.3]} s={[0.08, h, 0.12]} color={c.feature_frame} />);
-    parts.push(<Box key="jaali-frame-r" p={[cx + pw / 2 + 0.04, upper + h / 2, zf + 0.3]} s={[0.08, h, 0.12]} color={c.feature_frame} />);
-    parts.push(<Box key="stone" p={[W / 2 - W * 0.1, roof / 2, zf + 0.04]} s={[W * 0.16, roof, 0.06]} color={c.cladding} rough={0.95} mat={m.cladding} />);
-  } else {
-    // modern classic: pilasters, cornices and a balustrade on the parapet
-    for (const x of [-W / 2 + 0.18, W / 2 - 0.18]) {
-      parts.push(<Box key={`pil-${x}`} p={[x, (roof + PAR) / 2, zf + 0.1]} s={[0.36, roof + PAR, 0.2]} color={c.feature} />);
-      parts.push(<Box key={`cap-${x}`} p={[x, roof + PAR + 0.08, zf + 0.12]} s={[0.46, 0.16, 0.28]} color={c.feature_frame} />);
+  // ---- draw the concept's moves ----------------------------------------------------------------
+  // Each element is written in fractions of the frontage and in floor numbers, so the same concept
+  // reads correctly on a narrow plot and a wide one. Spans map onto the facade left-to-right as seen
+  // from the road; floors map onto the storey bases the plan gives us.
+  const conc = tidyConcept(concept ?? conceptFor(style, Math.max(1, levels.length)), Math.max(1, levels.length));
+  const px = (f: number) => -W / 2 + W * f;
+  const floorBase = (i: number) => (levels[Math.min(i, levels.length - 1)]?.base ?? 0) * S;
+  const floorTop = (i: number) => {
+    const l = levels[Math.min(i, levels.length - 1)];
+    return l ? (l.base + l.height + slab) * S : roof;
+  };
+  const colourOf = (e: { colour?: string }, fallback: FacadeSurface) => e.colour ?? c[fallback];
+
+  conc.elements.forEach((e: FacadeElement, i: number) => {
+    const y0 = floorBase(e.from), y1 = floorTop(e.to), hh = Math.max(0.2, y1 - y0);
+    const x0 = "x0" in e ? px(e.x0) : -W / 2, x1 = "x1" in e ? px(e.x1) : W / 2;
+    const wSpan = Math.max(0.1, x1 - x0), cx = (x0 + x1) / 2;
+    const k = `e${i}`;
+    if (e.t === "band") {
+      // a band at each floor line between from and to, as deep as the element asks
+      for (let f = e.from; f <= e.to && f < levels.length - 1; f++) {
+        const y = floorTop(f) - (slab * S) / 2;
+        parts.push(<Box key={`${k}-b${f}`} p={[0, y, zf + e.project / 2]} s={[W + 0.1, slab * S + 0.12, e.project]} color={colourOf(e, "slab_band")} mat={e.material} />);
+      }
+    } else if (e.t === "volume") {
+      const d = Math.abs(e.project);
+      const z = e.project >= 0 ? zf + d / 2 : zf - d / 2;
+      parts.push(<Box key={k} p={[cx, y0 + hh / 2, z]} s={[wSpan, hh, Math.max(0.1, d)]} color={colourOf(e, "feature")} mat={e.material} />);
+    } else if (e.t === "clad") {
+      parts.push(<Box key={k} p={[cx, y0 + hh / 2, zf + 0.05]} s={[wSpan, hh, 0.08]} color={colourOf(e, "cladding")} rough={0.92} mat={e.material ?? m.cladding} />);
+    } else if (e.t === "glass") {
+      parts.push(
+        <mesh key={k} position={[cx, y0 + hh / 2, zf + 0.03]}>
+          <boxGeometry args={[wSpan, hh, 0.03]} />
+          <meshPhysicalMaterial color={e.colour ?? c.glazing} transparent opacity={0.32} roughness={0.05} metalness={0.25} />
+        </mesh>,
+      );
+    } else if (e.t === "screen") {
+      if (e.kind === "jaali") {
+        const t2 = jaaliTex();
+        parts.push(
+          <mesh key={k} position={[cx, y0 + hh / 2, zf + 0.3]} castShadow>
+            <boxGeometry args={[wSpan, hh, 0.04]} />
+            <meshStandardMaterial color={colourOf(e, "feature")} alphaMap={t2 ?? undefined} alphaTest={0.5} transparent={!!t2} roughness={0.8}
+              onUpdate={(mm) => { if (mm.alphaMap) { mm.alphaMap.repeat.set(wSpan / 0.3, hh / 0.3); mm.alphaMap.needsUpdate = true; } }} />
+          </mesh>,
+        );
+      } else {
+        const n = Math.max(3, Math.floor(wSpan / Math.max(0.08, e.spacing)));
+        for (let j = 0; j <= n; j++)
+          parts.push(<Box key={`${k}-f${j}`} p={[x0 + (wSpan * j) / n, y0 + hh / 2, zf + 0.22]} s={[0.05, hh, 0.24]} color={colourOf(e, "feature")} rough={0.6} mat={e.material ?? m.feature} />);
+      }
+      if (e.framed) {
+        parts.push(<Box key={`${k}-ft`} p={[cx, y0 + hh + 0.06, zf + 0.22]} s={[wSpan + 0.2, 0.12, 0.32]} color={c.feature_frame} />);
+        parts.push(<Box key={`${k}-fb`} p={[cx, y0 - 0.06, zf + 0.22]} s={[wSpan + 0.2, 0.12, 0.32]} color={c.feature_frame} />);
+        parts.push(<Box key={`${k}-fl`} p={[x0 - 0.1, y0 + hh / 2, zf + 0.22]} s={[0.12, hh, 0.32]} color={c.feature_frame} />);
+        parts.push(<Box key={`${k}-fr`} p={[x1 + 0.1, y0 + hh / 2, zf + 0.22]} s={[0.12, hh, 0.32]} color={c.feature_frame} />);
+      }
+    } else if (e.t === "balcony") {
+      for (let f = e.from; f <= e.to; f++) {
+        const y = floorBase(f);
+        const z = e.recessed ? zf - e.depth / 2 : zf + e.depth / 2;
+        parts.push(<Box key={`${k}-s${f}`} p={[cx, y + 0.06, z]} s={[wSpan, 0.12, e.depth]} color={c.slab_band} />);
+        const rz = e.recessed ? zf - 0.06 : zf + e.depth;
+        if (e.railing === "glass")
+          parts.push(
+            <mesh key={`${k}-g${f}`} position={[cx, y + 0.6, rz]}>
+              <boxGeometry args={[wSpan, 1.05, 0.03]} />
+              <meshPhysicalMaterial color="#cfe3ea" transparent opacity={0.3} roughness={0.08} metalness={0.1} />
+            </mesh>,
+          );
+        else if (e.railing === "solid")
+          parts.push(<Box key={`${k}-r${f}`} p={[cx, y + 0.5, rz]} s={[wSpan, 1, 0.12]} color={c.parapet} />);
+        else {
+          const n = Math.max(4, Math.floor(wSpan / 0.14));
+          for (let j = 0; j <= n; j++) parts.push(<Box key={`${k}-r${f}-${j}`} p={[x0 + (wSpan * j) / n, y + 0.55, rz]} s={[0.025, 1.1, 0.025]} color="#2f3238" />);
+        }
+        parts.push(<Box key={`${k}-h${f}`} p={[cx, y + 1.12, rz]} s={[wSpan, 0.06, 0.08]} color="#3b3f45" />);
+      }
+    } else if (e.t === "pergola") {
+      const n = Math.max(3, Math.floor(wSpan / Math.max(0.1, e.spacing)));
+      for (let j = 0; j <= n; j++)
+        parts.push(<Box key={`${k}-p${j}`} p={[x0 + (wSpan * j) / n, roof + PAR + 0.5, zf + e.depth / 2]} s={[0.06, 0.12, e.depth]} color={colourOf(e, "feature")} />);
+      parts.push(<Box key={`${k}-pb`} p={[cx, roof + PAR + 0.5, zf + e.depth]} s={[wSpan, 0.14, 0.1]} color={colourOf(e, "feature")} />);
+    } else if (e.t === "planter") {
+      const n = Math.max(2, Math.floor(wSpan / 0.9));
+      for (let j = 0; j < n; j++) {
+        const x = x0 + (wSpan * (j + 0.5)) / n, y = floorTop(e.to);
+        parts.push(<Box key={`${k}-pl${j}`} p={[x, y + 0.2, zf + 0.25]} s={[0.55, 0.4, 0.4]} color="#8d8577" />);
+        parts.push(<mesh key={`${k}-pg${j}`} position={[x, y + 0.62, zf + 0.25]}><sphereGeometry args={[0.32, 10, 8]} /><meshStandardMaterial color="#5f7b4a" roughness={1} /></mesh>);
+      }
+    } else if (e.t === "uplight") {
+      parts.push(<pointLight key={k} position={[cx, y0 + 0.4, zf + 0.7]} intensity={5} distance={7} color={e.kelvin < 3200 ? "#ffd7a3" : "#ffffff"} />);
     }
-    tops.forEach((y, i) => parts.push(<Box key={`cor-${i}`} p={[0, y + 0.12, zf + 0.12]} s={[W - 0.7, 0.1, 0.22]} color={c.feature_frame} />));
-    const n = Math.floor((W - 1) / 0.28);
-    for (let i = 0; i <= n; i++) parts.push(
-      <mesh key={`bal-${i}`} position={[-W / 2 + 0.5 + ((W - 1) * i) / n, roof + 0.45, zf + 0.02]} castShadow>
-        <cylinderGeometry args={[0.04, 0.06, 0.7, 10]} /><meshStandardMaterial color={c.feature} roughness={0.7} />
-      </mesh>,
-    );
-  }
+  });
 
   return (
     <group position={[frame.cx, 0, frame.cz]} rotation={[0, frame.turn, 0]}>
