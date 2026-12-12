@@ -162,21 +162,34 @@ export function journeyProblems(plans: Plan[], brief: HomeBrief): JourneyProblem
       const starts = matches(plan, j.from), ends = matches(plan, j.to);
       if (!starts.length || !ends.length) continue;
       for (const a of starts) {
-        // the nearest end is the one the family would actually use, so judge the best trip, not the worst
-        let best: Room[] | null = null;
+        // The family uses whichever end works, so a journey is only wrong when NO end works. Judge every
+        // one of them, prefer a trip that keeps out of the rooms it should, and fall back to the shortest
+        // only to say what is wrong. Picking the nearest first would fail a floor that has a perfectly
+        // good second toilet, which is a complaint about the checker rather than about the house.
+        const bad = (path: Room[]) => {
+          const middle = path.slice(1, -1);
+          const through = middle.find((r) => j.avoid.includes(r.kind) || (j.avoidName && j.avoidName.test(r.name)));
+          if (through) return { through, long: false as const };
+          if (j.cross !== undefined && middle.length > j.cross) return { through: undefined, long: true as const };
+          return null;
+        };
+        let best: Room[] | null = null, clean = false;
         for (const b of ends) {
-          if (b.id === a.id) { best = [a]; break; }
+          if (b.id === a.id) { best = [a]; clean = true; break; }
           const w = walkBetween(plan, a.id, b.id);
-          if (w && (!best || w.length < best.length)) best = w;
+          if (!w) continue;
+          if (!bad(w)) { best = w; clean = true; break; }
+          if (!best || w.length < best.length) best = w;
         }
+        if (clean) continue;
         if (!best) {
           out.push({ floor: li, id: j.id, text: `${floor}: ${j.label} — there is no way through at all from ${a.name}` });
           continue;
         }
         const middle = best.slice(1, -1);
-        const bad = middle.find((r) => j.avoid.includes(r.kind) || (j.avoidName && j.avoidName.test(r.name)));
-        if (bad) {
-          out.push({ floor: li, id: j.id, text: `${floor}: ${j.label} — but the way there goes through the ${bad.name.toLowerCase()}` });
+        const through = middle.find((r) => j.avoid.includes(r.kind) || (j.avoidName && j.avoidName.test(r.name)));
+        if (through) {
+          out.push({ floor: li, id: j.id, text: `${floor}: ${j.label} — but the way there goes through the ${through.name.toLowerCase()}` });
           continue;
         }
         if (j.cross !== undefined && middle.length > j.cross) {
