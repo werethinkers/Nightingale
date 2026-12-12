@@ -40,7 +40,7 @@ export function layoutInput(b: HomeBrief, opts: { retry?: string[] } = {}) {
   // per 22 sqm before it starts to feel subdivided, and its biggest room should be about a seventh of it.
   const envArea = env.w * env.h;
   const roomCap = Math.max(4, Math.round(envArea / 22e6));
-  const bigRoom = Math.max(18, Math.round(envArea / 7e6));
+  const bigRoom = Math.max(20, Math.round((envArea / 1e6) * 0.18));
   const deepPlan = env.h >= 12000 && env.w >= 9000;
   // the engine reads the compass in thirds, so give the same lines the checker uses
   const third = { north_to_y: Math.round(env.H / 3), south_from_y: Math.round((2 * env.H) / 3), west_to_x: Math.round(env.W / 3), east_from_x: Math.round((2 * env.W) / 3) };
@@ -94,11 +94,15 @@ export function layoutInput(b: HomeBrief, opts: { retry?: string[] } = {}) {
     spaciousness: {
       floor_area_sqm: Math.round(envArea / 1e6),
       max_rooms_per_floor: roomCap,
-      biggest_room_min_sqm: bigRoom,
+      // the one number that separates a plan that feels generous from one that does not
+      main_room_min_sqm: bigRoom,
+      main_room_share: "about a fifth of the floor, in one room, near square (not more than 2 to 1). Every floor gets one",
+      spend_unevenly: "a floor feels big because the area is spent unevenly, not fairly. Give one room a fifth of the plate and take it back from the rest: bedrooms at 3.0 to 3.3 m clear depth are correct and do not need widening, a dressing and its toilet are a 3.0 x 1.5 m module, and the small service rooms are a strip 1.2 m deep. Dividing the floor evenly is what makes every room mediocre",
+      balconies: "where there is a balcony, run it the full width of the rooms behind it and make it 2.4 m deep, so it is a place to sit rather than a ledge",
       aspect: "no room's long side more than 3 times its short side. This applies to passages too: a 17 m strip 1 m wide is not a passage, it is a mistake",
       circulation: `all passages on a floor together under ${Math.round(envArea / 1e7)} sqm, about a tenth of the floor`,
       no_corridor: "do not draw a corridor. Make the circulation an open bay at least 2.4 m wide that doubles as a family lounge, and let the rooms open off it. A space you only walk through is wasted; a space you walk through and sit in is not",
-      service_gang: "put the small service rooms (store, utility, wash, mandir) together in one shallow strip about 1.2 to 1.5 m deep against one wall, so they take depth from nothing else",
+      service_gang: "put the small service rooms (store, utility, wash, mandir) together in one strip 1.2 m deep against one wall. At that depth they read as 4 to 1 and that is correct: a 1.2 m strip is what pays for the main room. Do not give any of them a share of the plate",
       court: deepPlan
         ? `this floor plate is ${Math.round(env.h / 100) / 10} m deep, so the middle cannot be lit from the outside walls: put an open-to-sky court of at least 6 sqm (kind "void") in it, on every floor, in the same cells, and open the rooms around it onto it`
         : "the plate is shallow enough to light from the outside walls, so a court is optional",

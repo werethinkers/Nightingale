@@ -320,6 +320,8 @@ export const gridProblems = (r: GridResult): string[] =>
  * circulation under a tenth of the floor and never a long thin strip, one room on each floor that is
  * genuinely big, and the floor not cut into more rooms than it can carry.
  */
+const HABITABLE = new Set(["bedroom", "living", "dining", "kitchen", "study", "office"]);
+
 export const spaceProblems = (plans: Plan[]): string[] => {
   const out: string[] = [];
   for (const p of plans) {
@@ -329,13 +331,14 @@ export const spaceProblems = (plans: Plan[]): string[] => {
     const rooms = p.rooms.filter((r) => !isUnbuilt(r) && r.kind !== "garden" && r.kind !== "porch");
     if (!rooms.length) continue;
     const area = fp.w * fp.h;
+    // Proportion is only a rule for the rooms people sit in. A mandir, store or utility ganged into a
+    // 1.2 m strip against the wall reads as 3.8 to 1 and is exactly right: it is what buys the living
+    // room its size. Judge the habitable rooms, leave the service strip alone.
     for (const r of rooms) {
-      // circulation is judged by the two rules below instead: an open bay is long by nature, and the
-      // question about it is whether it is wide enough to sit in, not whether it is square
-      if (r.kind === "passage") continue;
+      if (!HABITABLE.has(r.kind)) continue;
       const lo = Math.min(r.w, r.h), hi = Math.max(r.w, r.h);
       if (lo > 0 && hi / lo > 3.05 && hi >= 4000)
-        out.push(`${name}: ${r.name} is ${Math.round(hi / 100) / 10} m long and only ${Math.round(lo / 100) / 10} m wide — no room may be more than 3 times as long as it is wide`);
+        out.push(`${name}: ${r.name} is ${Math.round(hi / 100) / 10} m long and only ${Math.round(lo / 100) / 10} m wide — a room people sit in may not be more than 3 times as long as it is wide`);
     }
     const halls = rooms.filter((r) => r.kind === "passage");
     const circ = halls.reduce((t, r) => t + r.w * r.h, 0);
@@ -344,10 +347,21 @@ export const spaceProblems = (plans: Plan[]): string[] => {
     for (const h of halls)
       if (Math.max(h.w, h.h) > 8000 && Math.min(h.w, h.h) < 2400)
         out.push(`${name}: ${h.name} is a ${Math.round(Math.max(h.w, h.h) / 1000)} m corridor only ${Math.round(Math.min(h.w, h.h) / 100) / 10} m wide — replace it with an open bay at least 2.4 m wide that doubles as a lounge`);
-    const big = Math.max(...rooms.map((r) => (r.w * r.h) / 1e6));
-    const want = Math.max(18, Math.round(area / 7e6));
-    if (big < want * 0.8)
-      out.push(`${name}: the biggest room is only ${Math.round(big)} sqm — one room on this floor should reach about ${want} sqm. Make the main rooms bigger rather than adding rooms the brief did not ask for`);
+    // One room taking about a fifth of the floor is what a plan that feels generous has in common, and
+    // it is scale-free, so it holds on a 60 sqm plate as well as a 220 sqm one. Spend the area there,
+    // not evenly: bedrooms at 3 m clear depth and a shallow service strip are what pay for it.
+    // the room a floor is built around is one people sit in: not a terrace, a corridor, a car lift or
+    // the parking. A floor with none of those rooms (a basement, a parking level) is not judged on it.
+    const living = rooms.filter((r) => HABITABLE.has(r.kind));
+    if (!living.length) continue;
+    const biggest = living.reduce((b, r) => ((r.w * r.h) > (b.w * b.h) ? r : b), living[0]);
+    const big = (biggest.w * biggest.h) / 1e6;
+    const want = Math.round((area / 1e6) * 0.18);
+    if (big < (area / 1e6) * 0.15)
+      out.push(`${name}: the biggest room, ${biggest.name}, is ${Math.round(big)} sqm — only ${Math.round((big / (area / 1e6)) * 100)}% of the floor. One room here should reach about ${want} sqm, near square. Take it from the bedrooms (3 m clear depth is enough) and from a 1.2 m service strip, not by adding rooms`);
+    const lo = Math.min(biggest.w, biggest.h), hi = Math.max(biggest.w, biggest.h);
+    if (lo > 0 && hi / lo > 2.1)
+      out.push(`${name}: ${biggest.name} is the main room but runs ${Math.round((hi / lo) * 10) / 10} to 1 — the room a floor is built around should be close to square`);
     const cap = Math.max(4, Math.round(area / 22e6));
     if (rooms.length > cap + 2)
       out.push(`${name}: ${rooms.length} rooms on a ${Math.round(area / 1e6)} sqm floor — about ${cap} is what it carries before everything feels small`);

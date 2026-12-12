@@ -57,12 +57,31 @@ describe("spaceProblems", () => {
     expect(p.some((x) => /passages take \d+% of the floor/.test(x))).toBe(true);
   });
 
+  it("leaves a shallow service strip alone, because that is what pays for the big room", () => {
+    const p = spaceProblems([floor([
+      room("Store", "store", 0, 0, 5000, 1200),
+      room("Utility", "utility", 5000, 0, 5000, 1200),
+      room("Living", "living", 0, 1200, 8000, 10800),
+      room("Bedroom", "bedroom", 8000, 1200, 6000, 10800),
+    ])]);
+    expect(p).toEqual([]);
+  });
+
+  it("wants the main room near square, not a long slab", () => {
+    const p = spaceProblems([floor([
+      room("Living", "living", 0, 0, 13000, 5000),
+      room("Bedroom", "bedroom", 0, 5000, 7000, 7000),
+      room("Bedroom 2", "bedroom", 7000, 5000, 7000, 7000),
+    ])]);
+    expect(p.some((x) => /Living is the main room but runs 2.6 to 1/.test(x))).toBe(true);
+  });
+
   it("catches a floor with no room that is actually big", () => {
     const rooms = Array.from({ length: 8 }, (_, i) =>
       room(`Room ${i + 1}`, "bedroom", (i % 4) * 3500, i < 4 ? 0 : 4000, 3500, 4000));
     const p = spaceProblems([floor(rooms)]);
-    expect(p.some((x) => /the biggest room is only 14 sqm/.test(x))).toBe(true);
-    expect(p.some((x) => /should reach about 24 sqm/.test(x))).toBe(true);
+    expect(p.some((x) => /the biggest room, Room 1, is 14 sqm — only 8% of the floor/.test(x))).toBe(true);
+    expect(p.some((x) => /should reach about 30 sqm, near square/.test(x))).toBe(true);
   });
 
   it("catches a floor cut into too many rooms", () => {
