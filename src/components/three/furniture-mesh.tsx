@@ -3,6 +3,7 @@
 // Local frame (mm): x = width, y = up, z = depth with the front at +z.
 import * as React from "react";
 import * as THREE from "three";
+import { Foliage } from "./scene-details";
 import { RoundedBox, Html } from "@react-three/drei";
 import { buildComponents, type Component, type FurnitureKind } from "@/lib/furniture";
 import { MATERIAL_BY_ID, rugById } from "@/lib/library";
@@ -97,7 +98,11 @@ function Fixture({ kind, w, d, h, color, rug }: { kind: FurnitureKind; w: number
       const t = cv ? new THREE.CanvasTexture(cv) : null; if (t) t.colorSpace = THREE.SRGBColorSpace;
       return <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, w > d ? Math.PI / 2 : 0]} receiveShadow><planeGeometry args={w > d ? [D, W] : [W, D]} /><meshStandardMaterial map={t ?? undefined} color={t ? "#ffffff" : color} roughness={0.95} /></mesh>;
     }
-    case "plant": return <group><mesh position={[0, 0.2, 0]} castShadow material={m("#8A5A3C")}><cylinderGeometry args={[W * 0.35, W * 0.28, 0.4, 16]} /></mesh><mesh position={[0, 0.4 + (H - 0.4) / 2, 0]} castShadow material={m("#4F7A3A")}><sphereGeometry args={[Math.max(W, D) * 0.6, 12, 10]} /></mesh></group>;
+    case "plant": return <group>
+      <mesh position={[0,.18,0]} castShadow receiveShadow><cylinderGeometry args={[W*.39,W*.31,.36,30]}/><meshStandardMaterial color="#a96143" roughness={.8}/></mesh>
+      <mesh position={[0,.362,0]}><cylinderGeometry args={[W*.34,W*.34,.01,24]}/><meshStandardMaterial color="#3f3025"/></mesh>
+      <group position={[0,.35,0]}><Foliage width={W*1.25} height={Math.max(.3,H-.35)}/></group>
+    </group>;
     case "car": return (
       <group>
         <RoundedBox args={[W, 0.75, D]} radius={0.12} position={[0, 0.55, 0]} castShadow material={m(color, { metalness: 0.6, roughness: 0.3 })} />

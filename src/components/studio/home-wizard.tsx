@@ -11,7 +11,7 @@
 // both rebuilt with this project's tokens. Picture cards and switches are credited in wizard-controls.
 import * as React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Bath, BedDouble, BookOpen, Check, ChevronDown, ChevronLeft, Download, LayoutGrid, RotateCcw, Lightbulb, Minus, Pencil, Plus, Shirt, Sun, Upload, Wand2, X } from "lucide-react";
+import { Bath, BedDouble, BookOpen, Check, ChevronDown, Download, LayoutGrid, RotateCcw, Lightbulb, Minus, Pencil, Plus, Shirt, Sun, Upload, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OptionCard, Pills, Counter, Chips, Check2, Switch, PictureCard } from "@/components/studio/wizard-controls";
@@ -34,7 +34,7 @@ import { RATE_CARDS } from "@/lib/library";
 import { MM_PER_FT, formatFtIn } from "@/lib/units";
 import type { Plan, Side } from "@/lib/plan";
 import { cn } from "@/lib/utils";
-import { PlanChoices } from "./plan-choices";
+import { PlanChoices, PlanPrint } from "./plan-choices";
 import { logError } from "@/lib/error-log";
 import { readRequirementsFile } from "@/lib/requirements-file";
 
@@ -118,18 +118,34 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
     onDone(generated.plans,generated.report,{text:requirementsHtml(req,{generated}),fileName:requirementsFileName(req,"html"),type:"text/html;charset=utf-8"});
   }} />;
 
+  const visible=STEPS.filter((_,i)=>!skip(i));
+  const position=visible.indexOf(cur)+1;
+  const sections=[["Site",0],["Family",3],["Spaces",7],["Style",10],["Review",13]] as const;
+  const section=sections.filter(item=>item[1]<=step).length-1;
+  const preview=gen.plans.find(p=>!p.level)??gen.plans[0];
   return (
-    <div className="flex min-h-[22rem] flex-1 flex-col" data-testid="guided-flow" data-step={cur.id}>
-      <div className="shrink-0" role="progressbar" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={step + 1} aria-valuetext={`Step ${step + 1} of ${STEPS.length}, ${cur.label}`}>
-        <div aria-hidden className="flex gap-1">
-          {STEPS.map((s, i) => <span key={s.id} className={cn("h-1 flex-1 rounded-full transition-colors", i <= step ? "bg-primary" : "bg-secondary")} />)}
+    <div className="flex min-h-0 flex-1 gap-6" data-testid="guided-flow" data-step={cur.id}>
+      <aside className="hidden w-[28%] shrink-0 overflow-y-auto rounded-2xl bg-[#f6f1e6] p-4 text-[#163b32] md:block">
+        <p className="text-[10px] font-bold uppercase tracking-[.19em]">Working brief</p>
+        <h3 className="mt-2 break-words font-serif text-2xl">{req.name||req.city+" home"}</h3>
+        <div className="my-4 rounded-xl bg-white/70 p-3">{preview?<PlanPrint compact plan={preview}/>:<p className="text-xs">Adjust the plot or rooms to see a new sketch.</p>}</div>
+        <p className="mb-4 text-xs">{preview?"Draft · "+levelName(preview.level??0):"Layout needs review"} · {req.touched.length?"Editable assumptions":"Sample values"}</p>
+        {sections.map(([label,at],i)=><button key={at} onClick={()=>go(at)} aria-current={i===section?"step":undefined} className="mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm hover:bg-black/5 aria-[current=step]:bg-[#163b32] aria-[current=step]:text-white"><span className="font-mono text-xs opacity-70">0{i+1}</span>{label}</button>)}
+        <div className="mt-4 divide-y divide-black/10 border-t border-black/15 text-xs">
+          {[["Plot",formatFtIn(req.plotW)+" × "+formatFtIn(req.plotD),"property"],["Bedrooms",String(req.bedrooms),"floors"],["Floors",String(req.floors),"floors"],["Budget",req.budgetTarget?"₹"+req.budgetTarget+" lakh":"Review range","budget"]].map(([k,v,id])=><button key={k} className="flex w-full justify-between gap-2 py-3 text-left" onClick={()=>goTo(id)}><span>{k}</span><b>{v}</b></button>)}
         </div>
-        <div className="mt-3 flex items-center gap-2">
-          <button onClick={back} aria-label="Back" className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid="wizard-back"><ChevronLeft className="size-4" /></button>
-          <span className="text-[11px] tabular-nums text-muted-foreground">Step {step + 1} of {STEPS.length} · {cur.label}</span>
+      </aside>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <select aria-label="Jump to question" className="max-w-[62%] rounded-lg border border-border bg-card px-2 py-2 text-xs" value={cur.id} onChange={e=>goTo(e.target.value)}>
+            {visible.map((v,i)=><option key={v.id} value={v.id}>{i+1}. {v.label}</option>)}
+          </select>
+          <span className="text-xs text-muted-foreground">{sections[section][0]} · {position} / {visible.length}</span>
         </div>
-        <h3 className="mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{cur.title}</h3>
-        {SUBTITLE[cur.id] && <p className="mt-0.5 text-sm text-muted-foreground">{SUBTITLE[cur.id]}</p>}
+        <progress aria-label="Setup progress" className="mt-3 block h-1 w-full accent-emerald-400" max={visible.length} value={position}/>
+        <h3 className="mt-4 font-serif text-2xl leading-tight sm:text-3xl">{cur.title}</h3>
+        {SUBTITLE[cur.id] && <p className="mt-1 text-sm text-muted-foreground">{SUBTITLE[cur.id]}</p>}
       </div>
 
       <div className="relative mt-4 min-h-0 flex-1 overflow-hidden">
@@ -146,7 +162,8 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
       </div>
 
       <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border pt-3 sm:pt-4">
-        <Button variant="ghost" onClick={back}>Back</Button>
+        <Button variant="ghost" data-testid="wizard-back" onClick={back}>Back</Button>
+        {cur.id !== "review" && <button className="ml-auto text-xs text-muted-foreground underline underline-offset-4" onClick={()=>goTo("review")}>Review brief</button>}
         {cur.id === "review"
           ? <span className="flex gap-2">
               <Button variant="outline" onClick={() => downloadText(requirementsHtml(req, { generated: gen }), requirementsFileName(req, "html"), "text/html;charset=utf-8")} data-testid="download-requirements"><Download className="size-4" /><span className="hidden sm:inline">Download</span></Button>
@@ -154,6 +171,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
               <Button onClick={() => setGenerating(true)} disabled={!fits} data-testid="generate">Compare plans</Button>
             </span>
           : <Button onClick={next} className="min-w-32 sm:min-w-40" data-testid="wizard-next">{cur.id === "understood" ? "Looks good, continue" : cur.id === "surroundings" ? "Yes, correct" : "Continue"}</Button>}
+      </div>
       </div>
     </div>
   );
@@ -208,6 +226,11 @@ function StepBody({ id, ...p }: { id: StepId } & BodyProps) {
     case "creating":
       return (
         <div className="space-y-2">
+          <div className="mb-4 rounded-xl border border-emerald-300/25 bg-emerald-400/5 p-4">
+            <label htmlFor="routine" className="text-sm font-semibold text-emerald-200">What would make this home yours?</label>
+            <textarea id="routine" value={r.notes} onChange={e=>set("notes",e.target.value)} rows={3} maxLength={3000} className="mt-2 w-full resize-y rounded-lg border border-border bg-background p-3 text-sm" placeholder="We host eight people on Sundays. Mum needs a quiet bedroom downstairs. Keep the kitchen out of sight."/>
+            <p className="mt-1 text-xs text-muted-foreground">Your notes travel with the brief. Confirm room counts and access needs in the next steps.</p>
+          </div>
           {(Object.keys(CREATING) as Creating[]).map((k) => (
             <OptionCard key={k} testId={`creating-${k}`} title={CREATING[k].label} description={CREATING[k].sub} selected={r.creating === k} onClick={() => set("creating", k)} />
           ))}
@@ -233,7 +256,9 @@ function StepBody({ id, ...p }: { id: StepId } & BodyProps) {
           <Label>The road faces</Label>
           <Chips testId="facing" value={r.facing} onChange={(v) => set("facing", v as Side)} options={[{ v: "n", label: "North" }, { v: "e", label: "East" }, { v: "s", label: "South" }, { v: "w", label: "West" }]} />
           <Label>City</Label>
-          <select className={sel} value={r.city} onChange={(e) => set("city", e.target.value)} aria-label="City">{RATE_CARDS.map((c) => <option key={c.city}>{c.city}</option>)}</select>
+          <Input list="city-rates" value={r.city} onChange={e=>set("city",e.target.value)} aria-label="City" placeholder="Enter your city"/>
+          <datalist id="city-rates">{RATE_CARDS.map(c=><option key={c.city} value={c.city}/>)}</datalist>
+          {!RATE_CARDS.some(c=>c.city===r.city) && <p className="mt-1 text-xs text-amber-200">Local rates unavailable. Check the reference city in your estimate.</p>}
           {r.creating !== "apartment" && <>
             <Label>Road in front</Label>
             <Chips testId="road" value={r.roadFt ?? 0} onChange={(v) => set("roadFt", v || null)} options={[...ROAD_WIDTHS.map((w) => ({ v: w, label: `${w} ft` })), { v: 0, label: "Not sure" }]} />
@@ -1439,6 +1464,17 @@ function Review({ req: r, goTo, gen, setReq }: BodyProps) {
   );
   return (
     <div className="space-y-3">
+      <div className="rounded-xl bg-[#f6f1e6] p-4 text-[#163b32]">
+        <p className="mb-2 text-sm font-semibold">Confirm the essentials</p>
+        <p className="mb-3 text-xs">Check every starting value before comparing. Select any detail to change it.</p>
+        <div className="grid grid-cols-2 gap-2">{[
+          ["Plot",formatFtIn(r.plotW)+" × "+formatFtIn(r.plotD),"property","plotW"],
+          ["Road",({n:"North",s:"South",e:"East",w:"West"})[r.facing],"property","facing"],
+          ["Family",r.bedrooms+" bedrooms · "+r.floors+" floors","floors","bedrooms"],
+          ["Budget",r.budgetTarget?"₹"+r.budgetTarget+" lakh":"₹"+r.budget.join("–")+" lakh","budget","budget"]
+        ].map(([label,value,id,key])=><button key={label} className="rounded-lg bg-white/75 p-2 text-left text-xs" onClick={()=>goTo(id)}>{label} · {r.touched.includes(key)?"Edited":"Check"}<b className="mt-1 block">{value}</b></button>)}</div>
+        {r.notes && <p className="mt-3 whitespace-pre-wrap break-words text-sm">{r.notes}</p>}
+      </div>
       {!fits && <FitPanel r={r} gen={gen} setReq={setReq} ok="" testId="gen-errors" />}
       {fits && !!(gen.report.smaller?.length || gen.report.advice?.length) && <FitPanel r={r} gen={gen} setReq={setReq} ok="" testId="gen-smaller" />}
       <div className="rounded-xl border border-border bg-background/60 p-4"><p className="text-sm">Compare layouts on this device first. You can request a Gemini layout in the next step.</p></div>

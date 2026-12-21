@@ -3,6 +3,7 @@
 // plinth and one of four facade treatments drawn on the front face.
 import * as React from "react";
 import * as THREE from "three";
+import { Foliage } from "../three/scene-details";
 import type { Side } from "@/lib/plan";
 import { conceptFor, facadeDefaults, tidyConcept, type FacadeConcept, type FacadeElement, type FacadeStyle, type FacadeSurface } from "../../lib/facade";
 import { MATERIAL_BY_ID } from "../../lib/library";
@@ -61,7 +62,7 @@ function surfaceTex(materialId: string | undefined, hex: string, sx: number, sy:
   const key = `${materialId}:${hex}`;
   let t = faceTex.get(key);
   if (t === undefined) {
-    const base = MATERIAL_BY_ID.get(materialId);
+    const base = MATERIAL_BY_ID.get(materialId==="wood"?"teak":materialId==="stone"?"indian-marble":materialId);
     const c = base ? materialCanvas({ ...base, hex }, 256) : null;
     t = c ? new THREE.CanvasTexture(c) : null;
     if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; }
@@ -105,7 +106,7 @@ function Street({W,z,lanes,c}:{W:number;z:number;lanes:Lane[];c:Record<FacadeSur
         <Box p={[x,.96,z+.87]} s={[w,.045,.21]} color={c.coping}/>
         {w>1 && <group>
           <Box p={[x,.23,z+1.19]} s={[w-.08,.46,.43]} color={c.cladding}/>
-          {Array.from({length:Math.floor(w/.28)},(_,j)=><mesh key={j} position={[x-w/2+.18+j*.28,.52,z+1.19]} scale={[.21,.16+.055*(j%3),.195]} castShadow><dodecahedronGeometry args={[1,1]}/><meshStandardMaterial color={j%2?"#435435":"#65794c"} roughness={.9}/></mesh>)}
+          {Array.from({length:Math.floor(w/.32)},(_,j)=><group key={j} position={[x-w/2+.21+j*.32,.46,z+1.19]}><Foliage seed={j} height={.36+.095*(j%4)} width={.56}/></group>)}
         </group>}
       </>}
     </group>)}
@@ -133,6 +134,12 @@ export function FacadeDressing({ frame, levels, slab, style, colors, materials, 
   parts.push(<Box key="par-r" p={[W / 2 - 0.06, roof + PAR / 2, 0]} s={[0.12, PAR, D]} color={c.parapet} rough={0.9} />);
   parts.push(<Box key="coping" p={[0, roof + PAR + 0.03, zf - 0.06]} s={[W + 0.1, 0.06, 0.25]} color={c.coping} />);
 
+  // Flush parapet cap with a timber reveal below it. Keep all details above the window heads.
+  parts.push(<Box key="reveal" p={[0,roof+.095,zf+.018]} s={[W,.18,.045]} mat="teak" color="#92623f"/>);
+  const battens=Math.ceil(W/.16);
+  for(let j=0;j<battens;j++){
+    parts.push(<Box key={"batten"+j} p={[-W/2+W*(j+.5)/battens,roof+.1,zf+.049]} s={[.012,.175,.025]} color="#543321"/>);
+  }
   // slab edge band and a chajja (sunshade) over every storey
   tops.forEach((y, i) => {
     if (i === tops.length - 1) return;
@@ -239,6 +246,17 @@ export function FacadeDressing({ frame, levels, slab, style, colors, materials, 
   return (
     <group position={[frame.cx, 0, frame.cz]} rotation={[0, frame.turn, 0]}>
       {parts}
+      {tops.map((y,i)=><group key={"fascia"+i} position={[0,y,zf]}>
+        <Box p={[0,-.04,.27]} s={[W+.14,.12,.61]} color={c.coping}/>
+        <Box p={[0,-.11,.28]} s={[W,.03,.52]} color="#976644" mat="teak"/>
+        <mesh position={[0,-.13,.425]}><boxGeometry args={[W*.94,.021,.04]}/><meshStandardMaterial emissive="#f7b066" emissiveIntensity={1.3}/></mesh>
+      </group>)}
+      {[-1,1].map(side=><group key={side} position={[side*(W/2+1.45),0,zf-1]}>
+        <mesh castShadow position={[0,1.36,0]}><cylinderGeometry args={[.065,.145,2.72,12]}/><meshStandardMaterial color="#5e4734"/></mesh>
+        {Array.from({length:12},(_,i)=><group key={i} position={[Math.sin(i*2.4)*.85,1.92+.13*i,Math.cos(i*2.4)*.85]} rotation={[0,i*2.4,.6]}>
+          <Foliage seed={i} height={1.36} width={1.95}/>
+        </group>)}
+      </group>)}
       <Street W={W} z={zf} c={c} lanes={lanes} />
       {/* road and footpath in front of the plot */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.025, zf + 1.2]} receiveShadow><planeGeometry args={[W + 30, 2]} /><meshStandardMaterial color="#9b968e" roughness={1} /></mesh>

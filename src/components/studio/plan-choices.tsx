@@ -29,7 +29,9 @@ export function PlanPrint({plan:p,compact=false,active}:{plan:Plan;compact?:bool
 
 export function PlanChoices({req,gen,back,accept}:{req:Requirements;gen:Generated;back:()=>void;accept:(result:Generated)=>void}) {
   const [brief]=React.useState(()=>toBrief(req));
-  const [local]=React.useState(()=>choices(brief,gen,[...req.priorities,...req.prefs,...(/host|entertain|guests often|gatherings/i.test(req.notes)?["hosting"]:[])],req.budgetTarget));
+  const [local,setLocal]=React.useState(()=>choices(brief,gen,[...req.priorities,...req.prefs,...(/host|entertain|guests often|gatherings/i.test(req.notes)?["hosting"]:[])],req.budgetTarget));
+  const [round,setRound]=React.useState(0);
+  const [notice,setNotice]=React.useState("");
   const [ai,setAI]=React.useState<DesignOption>();
   const [selected,setSelected]=React.useState(0);
   const [floor,setFloor]=React.useState(Math.max(0,gen.plans.findIndex(p=>p.level===0)));
@@ -45,32 +47,53 @@ export function PlanChoices({req,gen,back,accept}:{req:Requirements;gen:Generate
     Math.abs(privateDelta)>.1 && metric(privateDelta)+" for bedrooms",
     option.windows!==baseline.windows && Math.abs(option.windows-baseline.windows)+(option.windows>baseline.windows?" more":" fewer")+" windows"
   ].filter(Boolean);
+  function explore(){
+    for(let n=round+1;n<=4;n++){
+      const fresh=choices(brief,gen,[...req.priorities,...req.prefs],req.budgetTarget,n)
+        .filter(o=>!list.some(prev=>prev.signature===o.signature));
+      if(!fresh.length)continue;
+      setRound(n);setSelected(local.length);setLocal([...local,...fresh]);
+      setNotice(fresh.length+" more layouts passed the checks. Your earlier options are still available.");
+      return;
+    }
+    setRound(4);setNotice("No other distinct layout passed for this brief. Try changing a room priority.");
+  }
   async function assist() {
     if (used.current) return;
     used.current=true; setBusy(true);
     try {
       if(!(await supabase().auth.getSession()).data.session) {setMessage("Sign in for Gemini. You can keep any local plan below.");return;}
-      const client=clientBrief({...req,name:"",members:req.members.map(m=>({...m,label:m.kind})),notes:reviewText(req.notes),vastuNotes:reviewText(req.vastuNotes)});
+      const client={...clientBrief({...req,name:"",members:req.members.map(m=>({...m,label:m.kind})),notes:reviewText(req.notes),vastuNotes:reviewText(req.vastuNotes)}),
+        explicit_fields:req.touched,
+        previous_layouts:local.slice(-3).map(o=>o.plans.map(p=>p.rooms.filter(r=>!r.site).map(r=>[r.kind,Math.round(r.x/p.width*10),Math.round(r.y/p.height*10)]))),
+        instruction:"Preserve the required programme. Offer a different circulation pattern from these normalised room positions."};
       const result=await layoutHouse({...brief,client},{economy:true});
       const cost=totals(result.records), suffix=cost.input ? " · Estimated "+formatInr(cost.inr) : "";
-      if(!result.plans || !result.report) {setMessage("No usable layout returned. Local options are unchanged."+suffix);return;}
+      if(!result.plans || !result.report) {setMessage((result.down && result.error ? result.error : "No usable layout returned.")+" Local options are unchanged."+suffix);return;}
       const proposal=inspectOption({plans:result.plans,report:result.report},brief,"Gemini","gemini");
       if(result.missing || proposal.issues.length || !proposal.report.ok) {
         setMessage("Gemini option withheld. "+(proposal.issues[0]??result.problems[0]??"Incomplete programme")+suffix);return;
       }
       if(local.some(o=>o.signature===proposal.signature)) { setMessage("Gemini returned an existing layout."+suffix);return; }
-      setAI(proposal);
-      setMessage("An additional layout is ready for review."+suffix);
+      setAI(proposal); setSelected(local.length);
+      setMessage((result.concept||"An additional layout is ready for review.")+suffix);
     } catch { setMessage("Gemini unavailable. Your local options are ready."); }
-    finally {setBusy(false);}
+    finally {used.current=false;setBusy(false);}
   }
   return <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="plan-comparison">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><p className="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-300">{req.city} · {req.bedrooms} bedrooms</p>
       <h3 className="font-serif text-2xl">Choose how to use the space</h3></div>
-      <button disabled={busy||!!message} onClick={assist} className="rounded-full border border-border px-3 py-2 text-xs font-semibold disabled:opacity-60">{busy?"Checking layout…":"Gemini option · 1 request"}</button>
+      <button disabled={busy||!!ai} onClick={assist} className="rounded-full border border-border px-3 py-2 text-xs font-semibold disabled:opacity-60">{busy?"Checking layout…":"Gemini alternative"}</button>
     </div>
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <button data-testid="more-layouts" className="rounded-full bg-emerald-200 px-4 py-2 text-sm font-semibold text-emerald-950 disabled:opacity-50" disabled={busy||round>=4} onClick={explore}>Explore more · Free</button>
+        <select aria-label="Compare a layout" className="max-w-full rounded-lg border border-border bg-card p-2 text-xs" value={selected} onChange={e=>setSelected(Number(e.target.value))}>
+          {list.map((o,i)=><option value={i} key={o.label}>{i+1}. {o.label}</option>)}
+        </select>
+      </div>
+      {notice && <p className="text-xs text-emerald-200">{notice}</p>}
       <p role="status" className="text-xs text-muted-foreground">{message || "Local options use no AI credits. Gemini receives the reviewed brief only if requested."}</p>
       <div className="flex gap-2 overflow-x-auto pb-1">
         {list.map((o,i)=><button type="button" key={o.label} aria-pressed={i===selected} onClick={()=>setSelected(i)} className={"min-w-36 flex-1 rounded-xl border p-2 text-left "+(selected===i?"border-emerald-300 bg-emerald-400/10":"border-border")}>

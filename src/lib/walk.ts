@@ -104,12 +104,30 @@ export function walkRoute(plan: Plan, shut: ReadonlySet<string> = new Set(), req
     const feature=plan.furniture.filter(f=>f.roomId===room.id && anchors.includes(f.kind))
       .sort((a,b)=>anchors.indexOf(a.kind)-anchors.indexOf(b.kind))[0];
     const look=feature ? {x:feature.x+feature.w/2,y:feature.y+feature.h/2}:target;
+    const tall=plan.furniture.filter(f=>f.roomId===room.id && f!==feature &&
+      FURNITURE_CATALOG[f.kind]?.height>=1250 && (FURNITURE_CATALOG[f.kind]?.mount??0)<1650);
+    // Penalise tall pieces in the sightline. Keep the nearest available view in tight rooms.
+    const viewPenalty=(pt:WalkPoint)=>{
+      const dx=pt.x-look.x,dy=pt.y-look.y;
+      const facing=(feature?.rot??0)*Math.PI/180;
+      const back=feature?.kind==="sofa" && dx*Math.sin(facing)+dy*Math.cos(facing)<0;
+      let penalty=back?3500:0;
+      for(const f of tall){
+        for(let step=1;step<=10;step++){
+          const t=step/10,x=look.x+t*dx,y=look.y+t*dy,margin=90+310*t;
+          if(x>f.x-margin && x<f.x+f.w+margin && y>f.y-margin && y<f.y+f.h+margin){
+            penalty+=4000;break;
+          }
+        }
+      }
+      return penalty;
+    };
     // Favour the far side of the room for a clear, wider shot of its main piece.
     const doorways=plan.openings.filter(o=>o.kind==="door").map(o=>doorCentre(plan,o));
     for (const n of cells.get(room.id) ?? []) if(parent[n]!==-1) {
       const pt=point(n);
       const setback=Math.min(pt.x-room.x,room.x+room.w-pt.x,pt.y-room.y,room.y+room.h-pt.y);
-      const d=distance(pt,target)*.18 + Math.max(0,410-setback)*3 +
+      const d=viewPenalty(pt)+distance(pt,target)*.18 + Math.max(0,410-setback)*3 +
         Math.max(0,750-Math.min(...doorways.map(o=>distance(o,pt))))*2 -
         Math.min(3200,distance(pt,look));
       if (d<best) { best=d; k=n; }

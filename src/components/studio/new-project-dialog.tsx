@@ -51,7 +51,7 @@ export function NewProjectDialog({ open, onClose, onLevels, onPlan, onFloorPlans
   React.useEffect(() => { if (open && startWith) setMode(startWith); }, [open, startWith]);
   const title = mode === "talk" ? "Talk to your architect" : mode === "room" ? "Start with one room" : mode === "plans" ? "Your floor plans" : "New design";
   return (
-    <Dialog open={open} onClose={close} title={title} description={mode === "start" ? "How would you like to begin?" : undefined} sheet>
+    <Dialog className={mode==="guided"?"md:max-w-5xl":undefined} open={open} onClose={close} title={mode==="guided"?"Design your home":title} description={mode === "start" ? "How would you like to begin?" : undefined} sheet>
       {mode === "start" && (
         <div className="grid content-start gap-2 @xl:grid-cols-2 @xl:gap-3" data-testid="new-start">
           <OptionCard testId="new-guided" icon={<ListChecks className="size-4.5" />} title="Guided setup" description="One question at a time, then a requirements brief to check and download" selected={false} onClick={() => { setStartAt(0); setMode("guided"); }} />

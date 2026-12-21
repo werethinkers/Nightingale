@@ -7,6 +7,7 @@ import * as React from "react";
 import * as THREE from "three";
 import { Canvas, useThree, useFrame } from "@react-three/fiber";
 import { OrbitControls, OrthographicCamera, PerspectiveCamera, Html } from "@react-three/drei";
+import { Contact,Styling } from "../three/scene-details";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { FURNITURE_CATALOG, isOutdoor, neighbours, wallMat, floorMat, resolveMaterial, footprintOf, type Plan, type Room, type Furniture, type Side, isUnbuilt} from "@/lib/plan";
 import { wallSegments, wallPieces, type WallSeg } from "@/lib/walls";
@@ -76,6 +77,7 @@ function DoorLeaf({ id, w, h, into, doors }: { id: string; w: number; h: number;
       <mesh position={[w / 2, h / 2, 0]} castShadow onClick={click} onPointerOver={() => { if (doors) document.body.style.cursor = "pointer"; }} onPointerOut={() => { document.body.style.cursor = ""; }}>
         <boxGeometry args={[w - 0.01, h - 0.01, 0.035]} /><meshStandardMaterial color="#8A5E3B" roughness={0.6} />
       </mesh>
+      {Array.from({length:5},(_,i)=><mesh key={i} position={[w*(i+1)/6,h/2,0]}><boxGeometry args={[.007,h-.02,.037]}/><meshStandardMaterial color="#563827"/></mesh>)}
       <mesh position={[w - 0.08, h * 0.48, 0.03 * into]}><sphereGeometry args={[0.02, 10, 8]} /><meshStandardMaterial color="#C9A46A" metalness={0.8} roughness={0.3} /></mesh>
       <mesh position={[w - 0.08, h * 0.48, -0.03 * into]}><sphereGeometry args={[0.02, 10, 8]} /><meshStandardMaterial color="#C9A46A" metalness={0.8} roughness={0.3} /></mesh>
     </group>
@@ -167,6 +169,8 @@ function FurnitureItem({ f, hl, selected, onPick }: { f: Furniture; hl: boolean;
   return (
     <group position={[(f.x + f.w / 2) * S, 0, (f.y + f.h / 2) * S]} rotation={[0, (f.rot * Math.PI) / 180, 0]} onClick={(e) => { e.stopPropagation(); onPick(f.id); }}>
       <group position={[0,(c.mount??0)*S,0]}><FurnitureMesh kind={f.kind} params={params} width={width} depth={depth} height={Number(f.params?.height ?? c.height)} color={c.color} rug={f.rug?.patternId} opts={{ pulse: hl, castShadow: true }} /></group>
+      {c.mount===undefined && !["rug","yoga-mat","car"].includes(f.kind) && <Contact w={width*S} d={depth*S}/>}
+      <Styling kind={f.kind} w={width*S} d={depth*S} h={Number(f.params?.height??c.height)*S}/>
       {selected && <mesh position={[0, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}><planeGeometry args={[width * S + 0.06, depth * S + 0.06]} /><meshBasicMaterial color="#8b7cf6" transparent opacity={0.35} /></mesh>}
     </group>
   );
@@ -198,8 +202,8 @@ function pose(camera:THREE.Camera,route:Route,ms:number) {
 }
 
 const moods={
-  Day:{sky:"#cbdce7",fill:1.15,sun:2.35,power:.45},
-  Evening:{sky:"#826c70",fill:.47,sun:.58,power:1.65},
+  Day:{sky:"#8fb5da",fill:.77,sun:3.5,power:.62},
+  Evening:{sky:"#5b769c",fill:.46,sun:1.15,power:2.35},
   Task:{sky:"#d0ddeb",fill:.92,sun:1.6,power:1.95},
   Night:{sky:"#182639",fill:.21,sun:.12,power:.9}
 };
@@ -473,7 +477,21 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
   const frame: ElevationFrame = React.useMemo(() => elevationFrame(fp, plan.facing ?? "s"), [fp.x, fp.y, fp.w, fp.h, plan.facing]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalH = (storeys[storeys.length - 1].base + storeys[storeys.length - 1].height + SLAB) * S + 1.1;
   const [aspect,setAspect]=React.useState(1.25);
-  const front = React.useMemo(() => frontCamera(frame, totalH, aspect), [frame, totalH, aspect]);
+  const [angle,setAngle]=React.useState(true);
+  const front = React.useMemo(()=>{
+    const f=frontCamera(frame,totalH,aspect);
+    if(angle){
+      const offset=f.position.clone().sub(f.target).applyAxisAngle(new THREE.Vector3(0,1,0),.215);
+      f.position.copy(f.target).addScaledVector(offset,1.14);
+      f.position.y=Math.max(1.65,totalH*.32);
+    }
+    return f;
+  },[frame,totalH,aspect,angle]);
+  const sunTarget=React.useMemo(()=>{
+    const obj=new THREE.Object3D();
+    obj.position.copy(center);obj.updateMatrixWorld();
+    return obj;
+  },[center]);
   const style = facadeOf(plan.facade);
   const presentationDoors=React.useMemo<DoorState>(()=>({shut:new Set(plan.openings.filter(o=>o.kind==="door").map(o=>o.id)),toggle:()=>{}}),[plan]);
   const wrap = React.useRef<HTMLDivElement>(null);
@@ -518,17 +536,20 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
             fragmentShader={"varying float h; uniform vec3 zenith; uniform vec3 horizon; void main(){gl_FragColor=vec4(mix(horizon,zenith,smoothstep(-0.04,0.38,h)),1.0);\n#include <colorspace_fragment>\n}"}/>
         </mesh>}
         {elev
-          ? <PerspectiveCamera key="elev" makeDefault position={front.position.toArray()} fov={35} near={0.05} far={600} />
+          ? <PerspectiveCamera key={angle?"three-quarter":"elev"} makeDefault position={front.position.toArray()} fov={35} near={0.05} far={600} />
           : iso
           ? <OrthographicCamera makeDefault position={camPos} zoom={Math.min(1400 / (Math.max(fp.w, fp.h) * S * 1.4), 120)} near={-200} far={500} />
           : <PerspectiveCamera makeDefault position={walk ? [start.x, start.y, start.z] : camPos} fov={walk ? 70 : 42} near={0.05} far={500} />}
         {route ? <WalkControls plan={plan} start={start} doors={doors} route={route} motion={motion} dot={dot} stopped={stopped} />
-          : elev ? <OrbitControls key="front-orbit" target={front.target} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} minAzimuthAngle={front.azimuth - 1.1} maxAzimuthAngle={front.azimuth + 1.1} />
+          : elev ? <OrbitControls key={angle?"angle-orbit":"front-orbit"} target={front.target} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} minAzimuthAngle={front.azimuth - 1.1} maxAzimuthAngle={front.azimuth + 1.1} />
           : <OrbitControls target={center} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} />}
         <Env mood={mood}/>
         <hemisphereLight args={["#ffffff", "#5a5048", scene.fill]} />
-        <directionalLight position={[center.x + 12, 22, center.z + 8]} intensity={scene.sun} castShadow shadow-mapSize={walk?[1024,1024]:[2048,2048]} shadow-bias={-0.0004}
+        <directionalLight target={sunTarget} color={mood==="Evening"?"#ffba78":"#fff1d5"}
+          position={[center.x+16*Math.sin(frame.turn-.7),center.y+(mood==="Evening"?6:15),center.z+16*Math.cos(frame.turn-.7)]} intensity={scene.sun} castShadow shadow-mapSize={walk?[1024,1024]:[2048,2048]} shadow-bias={-0.00015} shadow-normalBias={.014} shadow-radius={3}
           shadow-camera-left={-radius} shadow-camera-right={radius} shadow-camera-top={radius} shadow-camera-bottom={-radius} shadow-camera-near={1} shadow-camera-far={80} />
+        {elev && (mood==="Evening" || mood==="Night") && storeys.slice(0,4).map((st,i)=>
+          <pointLight key={i} position={[frame.cx+Math.sin(frame.turn)*(frame.depth/2+1.25),st.base*S+2.15,frame.cz+Math.cos(frame.turn)*(frame.depth/2+1.25)]} color="#ffb261" intensity={5.5} distance={6} decay={2}/>)}
         {!iso && (!elev || mood!=="Day") && <LocalLights plan={plan} lift={lift} mood={mood} walk={walk}/>}
 
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[center.x, -0.03, center.z]} receiveShadow>
@@ -589,6 +610,7 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
                 className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium ${style === f ? "border-primary bg-primary text-primary-foreground" : "border-white/30 bg-black/45 text-white hover:bg-black/60"}`}>{f}</button>
             ))}
           </div>
+          <button className="shrink-0 rounded-md bg-black/70 px-2 py-1 text-xs text-white" onClick={()=>setAngle(!angle)}>{angle?"Straight":"Perspective"}</button>
           <button type="button" onClick={saveImage} className="shrink-0 rounded-md bg-black/60 px-2 py-1 text-[11px] font-medium text-white hover:bg-black/75" data-testid="elevation-save">Save image</button>
         </div>
       )}

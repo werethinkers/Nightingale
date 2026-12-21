@@ -58,19 +58,24 @@ export function inspectOption(source: Generated, brief: HomeBrief, label:string,
   return { ...source, issues, warnings, rank, label, origin, signature, fitout, rateCity, storage, passage, windows, social, sleeping };
 }
 export type DesignOption=ReturnType<typeof inspectOption>;
-export function choices(brief:HomeBrief, original:Generated, priorities:string[]=[],budgetLakh?:number|null) {
-  const outcomes=[inspectOption(original,brief,"Balanced")];
+export function choices(brief:HomeBrief, original:Generated, priorities:string[]=[],budgetLakh?:number|null,round=0) {
+  const outcomes:DesignOption[]=round?[]:[inspectOption(original,brief,"Balanced")];
   const wanted=roomProgramme(brief).flatMap(f=>f.rooms.map(r=>({...r,floor:f.floor})));
   for (const arrangement of ["gather","retreat","mirror"] as const) {
     const extra=arrangement==="gather" ? ["living","dining","kitchen"] : ["study","bedroom"];
     const roomSizes=[...(brief.roomSizes??[])];
-    if(arrangement!=="mirror") for(const slot of wanted) {
-      if(extra.includes(slot.kind)) roomSizes.push({name:slot.name, floor:slot.floor,area:slot.area*1.22});
+    if(round || arrangement!=="mirror") for(const slot of wanted) {
+      const focus=round ? [
+        ["living","kitchen","study"],["dining","bedroom","living"],["kitchen","study","bedroom"],["living","bedroom","kitchen"]
+      ][(round-1)%4][["gather","retreat","mirror"].indexOf(arrangement)] : "";
+      if(round ? slot.kind===focus : extra.includes(slot.kind))
+        roomSizes.push({name:slot.name,floor:slot.floor,area:slot.area*(round?1.37+round*.09:1.22)});
     }
     const alt = generateHome({...brief,arrangement,roomSizes,quick:true});
     if(!alt.plans.length || !alt.report.ok) continue;
     const item=inspectOption({...alt,report:{...alt.report,brief}},brief,arrangement==="gather"?"Gather together":arrangement==="retreat"?"Private retreat":"Reverse orientation");
     if (item.issues.length || outcomes.some(o=>o.signature===item.signature)) continue;
+    if(round)item.label="Study "+round+" · "+(arrangement==="mirror"?"Flipped":arrangement==="gather"?"Social":"Private");
     outcomes.push(item);
   }
   const priority=priorities.join(" ");
