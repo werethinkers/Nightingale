@@ -3,7 +3,7 @@
 // the client left, missing, or left to the architect). Nothing is filled in for the client.
 import { BED_TYPES, levelName, type SpaceKey } from "./generator";
 import { MANDIR_ABOVE, bedSlots, planOf, readiness, reviewIssues, sleepers } from "./discovery";
-import { SPACE_CONN_NAME, toBrief, type Generated, type Requirements } from "./requirements";
+import { SPACE_CONN_NAME, lowerLevel, parkingLevel, staffBelow, type Generated, type Requirements } from "./requirements";
 import { sheetPayload } from "./requirements-file";
 
 export type Status = "confirmed" | "default" | "missing" | "delegated";
@@ -20,9 +20,9 @@ const field = (r: Requirements, key: string, value: unknown) => ({ value: value 
 
 export function projectData(r: Requirements, gen?: Generated | null) {
   const plan = r.floors > 1 && r.floorUse === "flats" ? [] : planOf(r);
-  const base = r.parkingAt === "basement" && toBrief(r).parkingAt === "basement" ? -1 : 0;
+  const base = lowerLevel(r)==="basement" ? -1 : 0;
   const floors = [
-    ...(base < 0 ? [{ id: "L-1", level: -1, name: levelName(-1), spaces: ["parking"] as SpaceKey[], bedrooms: [] as { id: string; type: string; attached: boolean; dressing: boolean; balcony: boolean; studyTable: boolean }[] }] : []),
+    ...(base < 0 ? [{ id: "L-1", level: -1, name: levelName(-1), spaces: [...(parkingLevel(r)==="basement"?["parking"]:[]),...(staffBelow(r)?["staff"]:[])] as SpaceKey[], staffToilet:staffBelow(r), bedrooms: [] as { id: string; type: string; attached: boolean; dressing: boolean; balcony: boolean; studyTable: boolean }[] }] : []),
     ...plan.map((f, li) => ({
       id: `L${li}`, level: li, name: levelName(li),
       spaces: f.spaces,
@@ -41,7 +41,7 @@ export function projectData(r: Requirements, gen?: Generated | null) {
       status: (m.kind === "help" ? (r.staffToilet === "undecided" ? "missing" : "confirmed") : at ? "confirmed" : "missing") as Status,
     };
   });
-  const issues = reviewIssues(r, gen);
+  const issues = reviewIssues(r, gen).filter(i=>!i.id.startsWith("re-"));
   const ready = readiness(issues);
   const parking = gen?.report.parking;
   return {

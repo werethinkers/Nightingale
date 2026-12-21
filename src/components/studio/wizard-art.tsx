@@ -11,7 +11,10 @@ export type ArtKind =
   | "bedroom-master" | "bedroom-parents" | "bedroom-kids" | "bedroom-guest" | "dressing";
 
 /** Photos to use instead of the drawn scene, e.g. { bedroom: "/rooms/bedroom.jpg" }. */
-export const ROOM_PHOTOS: Partial<Record<ArtKind, string>> = {};
+export const ROOM_PHOTOS: Partial<Record<ArtKind, string>> = {
+  ...Object.fromEntries(["living","drawing","dining","bedroom-master","bedroom-kids","bedroom-guest","bedroom-parents","utility","store","garden","kitchen-open","kitchen-closed","bath","mandir","study","dressing","sitout","gym"].map(k=>[k,"/rooms/"+k+".webp"])),
+  bedroom:"/rooms/bedroom-master.webp","living-family":"/rooms/living.webp","living-formal":"/rooms/drawing.webp",
+};
 
 const WOOD = "#B07A4F", WOOD_D = "#7A5236", FAB = "#C9B6E4", FAB_D = "#8E73C2", WALL = "#2A2340", FLOOR = "#3B3052", LIGHT = "#F4D9A6", GREEN = "#5FA36B", GREEN_D = "#3D7A4A", STEEL = "#9AA3AE", WHITE = "#EDE9F5";
 
@@ -71,7 +74,7 @@ export function RoomArt({ kind, className }: { kind: ArtKind; className?: string
   const photo = ROOM_PHOTOS[kind];
   if (photo) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={photo} alt="" className={cn("h-full w-full object-cover", className)} />;
+    return <img loading="lazy" src={photo} alt="" className={cn("h-full w-full object-cover", className)} />;
   }
   return <svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" className={cn("h-full w-full", className)} aria-hidden>{SCENES[kind]}</svg>;
 }

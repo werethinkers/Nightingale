@@ -175,8 +175,8 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
     const all = levels.map((p, i) => (i === levelIndex ? plan : p));
     const costs = all.map((p) => costPlan(p, { marginRate }));
     return {
-      floors: all.length,
-      sqft: all.reduce((t, p) => t + p.rooms.filter((r) => r.kind !== "garden").reduce((s, r) => s + roomAreaSqft(r), 0), 0),
+      floors: all.filter(p=>p.level!==-1).length, basement:all.some(p=>p.level===-1),
+      sqft: all.reduce((t, p) => t + p.rooms.filter((r) => r.kind !== "garden" && !r.site && !r.voidSpace).reduce((s, r) => s + roomAreaSqft(r), 0), 0),
       total: costs.reduce((t, c) => t + c.total, 0),
       client: costs.reduce((t, c) => t + c.clientTotal, 0),
     };
@@ -318,7 +318,7 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
     );
   }
 
-  const totalSqft = plan.rooms.filter((r) => r.kind !== "garden").reduce((s, r) => s + roomAreaSqft(r), 0);
+  const totalSqft = plan.rooms.filter((r) => r.kind !== "garden" && !r.site && !r.voidSpace).reduce((s, r) => s + roomAreaSqft(r), 0);
   return (
     <div className="space-y-6 p-4" data-testid="properties">
       <Section title="Project">
@@ -333,7 +333,7 @@ export function PropertiesPanel({ onInspect }: { onInspect?: (id: string) => voi
       {building && (
         <Section title="Whole building">
           <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-background/50 p-3 font-mono text-sm" data-testid="building-card">
-            <span className="text-muted-foreground">Floors</span><span className="text-right">{floorLabel(building.floors)}</span>
+            <span className="text-muted-foreground">Floors</span><span className="text-right">{building.basement?"B + ":""}{floorLabel(building.floors)}</span>
             <span className="text-muted-foreground">Built-up, all floors</span><span className="text-right text-accent" data-testid="building-sqft">{building.sqft.toFixed(0)} sqft</span>
             <span className="text-muted-foreground">Total incl. GST</span><span className="text-right" data-testid="building-total">{formatINR(building.total)}</span>
             <span className="font-semibold">Client price</span><span className="text-right font-semibold">{formatINR(building.client)}</span>

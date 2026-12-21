@@ -53,5 +53,8 @@ export function fromObject(v: unknown): ReadResult {
     if (typeof def === "object") { if (val && typeof val === "object" && !Array.isArray(val)) out[k] = { ...(def as object), ...(val as object) }; continue; }
     if (typeof val === typeof def) out[k] = val;
   }
+  if(typeof x.smallerOk==="boolean")out.smallerOk=x.smallerOk;
+  if(typeof x.basement==="boolean") out.basement=x.basement;
+  if(x.staffAt==="parking"||x.staffAt==="home")out.staffAt=x.staffAt;
   return { ok: true, requirements: syncFloorPlan(out as unknown as Requirements) };
 }

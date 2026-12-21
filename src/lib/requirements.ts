@@ -357,6 +357,7 @@ export function toBrief(r: Requirements): HomeBrief {
       if (floors.length !== 1) continue;
       const li = floors[0];
       let here = greenOn(li);
+      if (!here && custom?.some((_,i)=>greenOn(i))) continue;
       if (!here) {
         if (li === 0) { if (custom) custom[0].spaces.push("garden"); else b.garden = true; here = "Garden"; }
         else if (custom) { custom[li].own = [...(custom[li].own ?? []), `Garden by the ${other.toLowerCase()}`]; here = "Garden"; }
@@ -462,7 +463,7 @@ export const startFloorPlan = (r: Requirements): FloorSpec[] => floorSpecs({ ...
 /** Move the cars. Stilt parking takes the whole ground floor, so the rooms the client put there move up a floor
  *  (the building gets a floor more when it can); going back brings them down again. */
 export function setParkingAt(r: Requirements, at: ParkingAt): Requirements {
-  if (at === r.parkingAt) return r;
+  if (at === r.parkingAt && (r.parking==="car" || r.parking==="two-cars")) return r;
   const flats = r.floors > 1 && r.floorUse === "flats";
   const parking = r.parking === "none" || r.parking === "bike" ? "car" : r.parking;
   if (flats) return { ...r, parkingAt: at, parking, stilt: at === "stilt" };
@@ -471,7 +472,17 @@ export function setParkingAt(r: Requirements, at: ParkingAt): Requirements {
     return syncFloorPlan({ ...r, parkingAt: at, parking, floors: Math.min(MAX_FLOORS, Math.max(2, r.floors + 1)) as FloorCount, floorPlan: customFloors(r) ? r.floorPlan : null });
   }
   if (r.parkingAt === "stilt" && customFloors(r)) { const plan = groundPlan(r.floorPlan!); return syncFloorPlan({ ...r, parkingAt: at, parking, floors: plan.length as FloorCount, floorPlan: plan }); }
-  return syncFloorPlan({ ...r, parkingAt: at, parking });
+  return syncFloorPlan({ ...r, parkingAt: at, parking, floorPlan:r.floorPlan?toggleSpace(r.floorPlan,"parking",at==="ground"):null });
+}
+
+export function chooseParking(r:Requirements,parking:Requirements["parking"]):Requirements{
+  const cars=parking==="two-cars" || parking==="car";
+  const base=!cars && r.parkingAt==="stilt"?setParkingAt(r,"ground"):r;
+  const parkingAt=cars?base.parkingAt:"ground";
+  const floorPlan=base.floorPlan?toggleSpace(base.floorPlan,"parking",parkingAt!=="basement" && parking!=="none"):null;
+  const resolved={...base.resolved};
+  delete resolved["parking-level"];
+  return syncFloorPlan({...base,parking,parkingAt,floorPlan,resolved,decisions:base.decisions.filter(d=>d.id!=="parking-level")});
 }
 
 /** Keep the answers that the whole house reads (bedrooms, dining, parking …) in step with the floors. */
@@ -479,13 +490,14 @@ export function syncFloorPlan(r: Requirements): Requirements {
   if (!r.floorPlan) return r;
   let plan = r.floorPlan.slice(0, r.floors).map((f, li) => tidyFloor({ ...f, spaces: li === 0 ? f.spaces : f.spaces.filter((k) => !ENTRY_ONLY.includes(k)) }));
   while (plan.length < r.floors) plan = [...plan, { beds: 1, baths: 1, spaces: ["lounge"], rooms: [{ type: "bedroom", attached: false, dressing: false }] }];
+  if(r.parkingAt==="basement" && plan[0]?.spaces.includes("parking"))plan=toggleSpace(plan,"parking",false);
   const any = (k: SpaceKey) => plan.some((f) => f.spaces.includes(k));
   const g = plan[0].spaces;
   return {
     ...r, floorPlan: plan,
     bedrooms: Math.max(1, plan.reduce((t, f) => t + f.beds, 0)), bathrooms: Math.max(1, plan.reduce((t, f) => t + Math.max(0, f.baths), 0)),
     dining: any("dining"), drawingRoom: any("drawing"), mandir: any("puja"), study: any("study"), utility: any("utility"), store: any("store"),
-    sitout: g.includes("sitout"), garden: g.includes("garden"), parking: g.includes("parking") ? (r.parking === "none" ? "car" : r.parking) : "none",
+    sitout: g.includes("sitout"), garden: g.includes("garden"), parking: r.parkingAt === "basement" && (r.parking==="car" || r.parking==="two-cars") ? r.parking : g.includes("parking") ? (r.parking === "none" ? "car" : r.parking) : "none",
   };
 }
 

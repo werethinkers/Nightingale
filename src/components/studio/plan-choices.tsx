@@ -27,7 +27,7 @@ export function PlanPrint({plan:p,compact=false,active}:{plan:Plan;compact?:bool
   </svg>
 }
 
-export function PlanChoices({req,gen,back,accept}:{req:Requirements;gen:Generated;back:()=>void;accept:(result:Generated)=>void}) {
+export function PlanChoices({req,gen,back,accept,requestAI=false}:{requestAI?:boolean;req:Requirements;gen:Generated;back:()=>void;accept:(result:Generated)=>void}) {
   const [brief]=React.useState(()=>toBrief(req));
   const [local,setLocal]=React.useState(()=>choices(brief,gen,[...req.priorities,...req.prefs,...(/host|entertain|guests often|gatherings/i.test(req.notes)?["hosting"]:[])],req.budgetTarget));
   const [round,setRound]=React.useState(0);
@@ -80,6 +80,14 @@ export function PlanChoices({req,gen,back,accept}:{req:Requirements;gen:Generate
     } catch { setMessage("Gemini unavailable. Your local options are ready."); }
     finally {used.current=false;setBusy(false);}
   }
+  // One explicit request per comparison. Cancel the scheduled start on unmount,
+  // including React's development remount. No generation on edits or navigation.
+  React.useEffect(()=>{
+    if(!requestAI)return;
+    const task=window.setTimeout(()=>void assist(),0);
+    return ()=>window.clearTimeout(task);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[requestAI]);
   return <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="plan-comparison">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><p className="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-300">{req.city} · {req.bedrooms} bedrooms</p>

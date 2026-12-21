@@ -1,5 +1,5 @@
 import {generateHome, roomProgramme, reportFor, levelName, type HomeBrief} from "./generator";
-import {roomAreaSqm, isUnbuilt, type Plan} from "./plan";
+import {roomAreaSqm, isUnbuilt, opensBetween, type Plan} from "./plan";
 import {costPlan} from "./cost";
 import {journeyProblems} from "./journeys";
 import type {Generated} from "./requirements";
@@ -24,7 +24,21 @@ export function inspectOption(source: Generated, brief: HomeBrief, label:string,
       if(index<0) issues.push(levelName(f.floor)+" · missing "+slot.name);
       else available.splice(index,1);
     }
+    for(const o of p.openings){
+      if(o.kind==="window")continue;
+      const pair=opensBetween(p,o);
+      if(!pair || !pair.some(r=>r.kind==="bedroom") || !pair.some(r=>r.kind==="living" && /drawing/i.test(r.name)))continue;
+      const bedroom=pair.find(r=>r.kind==="bedroom")!;
+      const explicit=brief.connections?.some(c=>c.how==="direct" && [c.a,c.b].includes(bedroom.name) && [c.a,c.b].some(n=>/drawing/i.test(n)));
+      if(!explicit)(origin==="gemini"?issues:warnings).push(bedroom.name+" opens directly into the drawing room. Review privacy.");
+    }
+    if(f.floor===-1 && brief.parkingAt==="basement"){
+      const asked=brief.parking==="two-cars"?2:brief.parking==="car"?1:0;
+      const cars=p.furniture.filter(f=>f.kind==="car").length;
+      if(asked>cars)(origin==="gemini"?issues:warnings).push("Basement fits "+cars+" of "+asked+" requested cars in the furnished plan.");
+    }
     for(const r of available) {
+      if(!isUnbuilt(r) && (r.kind==="garden" || /^(terrace )?garden/i.test(r.name)))issues.push(levelName(f.floor)+" · unexpected garden");
       if(r.kind==="bedroom" || (!brief.lift && /^lift$/i.test(r.name))) issues.push("Unexpected "+r.name);
     }
   }
@@ -45,8 +59,8 @@ export function inspectOption(source: Generated, brief: HomeBrief, label:string,
     const pieces=p.furniture.filter(f=>f.roomId===r.id);
     let have=0,wanted=0;
     if(r.kind==="dining" && brief.diningSeats){wanted=brief.diningSeats;have=pieces.filter(f=>f.kind==="dining-chair").length;}
-    if(r.kind==="living" && brief.loungeSeats && !/drawing/i.test(r.name)){
-      wanted=brief.loungeSeats;
+    if(r.kind==="living"){
+      wanted=(/drawing/i.test(r.name)?brief.drawingSeats:brief.loungeSeats)??0;
       have=pieces.reduce((n,f)=>n+(f.kind==="sofa"?Number(f.params?.seats??3):["armchair","lounge-chair"].includes(f.kind)?1:0),0);
     }
     if(wanted>have)warnings.push(r.name+" fits "+have+" of "+wanted+" requested seats in this arrangement.");

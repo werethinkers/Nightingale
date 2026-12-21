@@ -17,6 +17,9 @@ export function clientBrief(r: Requirements): ClientBrief {
   return compact({
     project: r.name.trim() || null,
     family: r.members.map((m) => `${m.label || m.kind}${m.people > 1 ? ` (${m.people})` : ""}${m.groundFloor ? ", wants the ground floor" : ""}`),
+    bedrooms_by_floor:r.floorPlan?.map((f,level)=>({level,rooms:f.rooms?.map((bed,index)=>({
+      ...bed,occupants:r.members.filter(m=>r.sleeps[m.id]===level+":"+index).map(m=>[m.kind,m.people])
+    })),spaces:f.spaces,bathrooms:f.baths})),
     guests: r.guests, pets: r.pets,
     needs: on(r.needs),
     access: r.access.set ? on({ step_free: r.access.stepFree, grab_bars: r.access.grabBars, wide_doors: r.access.wideDoors, shower_seat: r.access.seatShower, night_lights: r.access.nightLights }) : [],

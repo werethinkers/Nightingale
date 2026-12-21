@@ -44,6 +44,7 @@ export type FurnishOpts = {
   diningSeats?: number; drawingSeats?: number; loungeSeats?: number;
   kitchenExtras?: string[]; gymUse?: string[];
   study?: boolean; kids?: number; elderly?: number;
+  studyRooms?: string[];
   parking?: "none" | "bike" | "car" | "two-cars";
 };
 
@@ -53,12 +54,14 @@ const has = (list: string[] | undefined, re: RegExp) => (list ?? []).some((x) =>
 /** A dining table for this many people, and how deep it has to be. */
 export function tableFor(seats: number): [number, number] {
   const s = clamp(Math.round(seats || 6), 2, 14);
-  return [s <= 4 ? 1200 : s <= 6 ? 1800 : s <= 8 ? 2100 : s <= 10 ? 2700 : 3000, s <= 6 ? 900 : 1050];
+  return [s <= 4 ? 1200 : s <= 6 ? 1800 : s <= 8 ? 2100 : s <= 10 ? 2700 : 3180, s <= 6 ? 900 : 1050];
 }
 /** Sofas and chairs for a room that seats this many. */
 function seating(seats: number): Want[] {
   const s = clamp(Math.round(seats || 5), 2, 14);
   const out: Want[] = [{ kind: "sofa", w: s >= 6 ? 2400 : 2200 }];
+  if(s>=8)return [{kind:"sofa",w:2200,params:{seats:3}},{kind:"sofa",w:2200,params:{seats:3}},
+    ...(s>=9?[{kind:"sofa" as const,w:1700,params:{seats:2}}]:[]),{kind:"armchair",n:s>=9?s-8:2}];
   if (s >= 5) out.push({ kind: "sofa", w: 1700, params: { seats: 2 } });
   out.push({ kind: "armchair", n: s >= 8 ? 2 : 1 });
   return out;
@@ -97,7 +100,7 @@ export function needsFor(room: Room, o: FurnishOpts): Want[] {
       const out: Want[] = [bed, { kind: "wardrobe", w: Math.min(2100, Math.max(room.w, room.h) - 1200) }];
       out.push({ kind: "bedside-table", n: kidsRoom ? 1 : 2 });
       if (area >= 13) out.push({ kind: /master/i.test(name) ? "dresser" : "chest-of-drawers" });
-      if (kidsRoom || (o.study && /master/i.test(name) === false)) out.push({ kind: "desk", w: 1100 }, { kind: "office-chair" });
+      if (kidsRoom || o.studyRooms?.includes(room.id) || (o.study && /master/i.test(name) === false)) out.push({ kind: "desk", w: 1100 }, { kind: "office-chair" });
       if (area >= 16) out.push({ kind: "armchair" });
       out.push({ kind: "rug" }, { kind: "curtain" });
       return out;
@@ -143,7 +146,10 @@ export function needsFor(room: Room, o: FurnishOpts): Want[] {
     case "puja": return [{ kind: "altar", w: Math.min(1200, Math.max(room.w, room.h) - 400) }, { kind: "rug", w: 900, d: 1200 }];
     case "study": case "office": return [{ kind: "desk", w: Math.min(1500, Math.max(room.w, room.h) - 900) }, { kind: "office-chair" }, { kind: "bookshelf", n: area >= 9 ? 2 : 1 }, { kind: "rug" }, { kind: "curtain" }];
     case "store": return [{ kind: "shelving-rack", n: area > 4 ? 2 : 1 }];
-    case "porch": return o.parking === "car" || o.parking === "two-cars" ? [{ kind: "car", n: o.parking === "two-cars" ? 2 : 1 }] : [];
+    case "porch":
+      if(/car lift|drive aisle/i.test(name))return [];
+      if(/basement parking/i.test(name) && o.parking==="two-cars")return [{kind:"car"}];
+      return o.parking === "car" || o.parking === "two-cars" ? [{ kind: "car", n: o.parking === "two-cars" ? 2 : 1 }] : [];
     case "sitout": case "balcony": return area >= 4 ? [{ kind: "outdoor-chair", n: 2 }, { kind: "outdoor-table", w: 700, d: 700 }, { kind: "plant" }] : [{ kind: "plant" }];
     case "garden": return area >= 8 ? [{ kind: "plant", n: 2 }, { kind: "outdoor-chair", n: 2 }] : [];
     default: {
@@ -166,6 +172,19 @@ function put(plan: Plan, room: Room, want: Want): Furniture | null {
   // Relational placements win over unrelated free wall slots.
   const here = plan.furniture.filter(item => item.roomId === room.id);
   const fits=(piece:Furniture)=>fitsAt(plan,piece,room) && preservesAisle(plan,room,here,piece);
+  if(want.kind==="car"){
+    const car={...f,x:room.x+Math.round((room.w-d)/2),y:room.y+Math.round((room.h-w)/2),w:d,h:w,rot:90 as const};
+    const horizontal=room.w>room.h;
+    const pose=horizontal?car:{...f,x:room.x+Math.round((room.w-w)/2),y:room.y+Math.round((room.h-d)/2)};
+    for(const offset of [0,300,-300,400,-400]){
+      const parked={...pose,x:pose.x+(horizontal?offset:0),y:pose.y+(horizontal?0:offset)};
+      if(fits(parked))return parked;
+    }
+  }
+  if(want.kind==="dining-table" && room.h>room.w && room.h>w+1600){
+    const table={...f,x:room.x+Math.round((room.w-d)/2),y:room.y+Math.round((room.h-w)/2),w:d,h:w,rot:90 as const};
+    if(fits(table))return table;
+  }
   const sofa=here.find(item=>item.kind==="sofa");
   if(sofa && want.kind==="coffee-table") {
     const vertical=sofa.rot%180!==0;
@@ -233,14 +252,24 @@ function put(plan: Plan, room: Room, want: Want): Furniture | null {
   }
   const table = here.find(item => item.kind === "dining-table");
   if (want.kind === "dining-chair" && table) {
-    const count = Math.max(1, Math.floor(table.w / (w + 60)));
+    const vertical=table.h>table.w;
+    const count = Math.max(1, Math.floor((vertical?table.h:table.w) / (w + 60)));
     const slots: Pick<Furniture, "x" | "y" | "rot" | "w" | "h">[] = [];
+    if(vertical){
+      for(let i=0;i<count;i++){
+        const y=Math.round(table.y+(i+.5)*table.h/count-w/2);
+        slots.push({x:table.x-d-25,y,rot:90,w:d,h:w},{x:table.x+table.w+25,y,rot:270,w:d,h:w});
+      }
+      const x=Math.round(table.x+(table.w-w)/2);
+      slots.push({x,y:table.y-d-25,rot:0,w,h:d},{x,y:table.y+table.h+25,rot:180,w,h:d});
+    }else{
     for (let i = 0; i < count; i++) {
       const x = Math.round(table.x + (i + .5) * table.w / count - w / 2);
       slots.push({ x, y: table.y - d - 25, rot: 0, w, h: d }, { x, y: table.y + table.h + 25, rot: 180, w, h: d });
     }
     const y = Math.round(table.y + (table.h - w) / 2);
     slots.push({ x: table.x - d - 25, y, rot: 90, w: d, h: w }, { x: table.x + table.w + 25, y, rot: 270, w: d, h: w });
+    }
     for (const slot of slots) {
       const chair = { ...f, ...slot };
       const pulled = { ...chair, x: chair.x + (chair.rot === 90 ? -300 : chair.rot === 270 ? 300 : 0), y: chair.y + (chair.rot === 0 ? -300 : chair.rot === 180 ? 300 : 0) };

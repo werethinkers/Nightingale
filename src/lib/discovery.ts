@@ -324,9 +324,9 @@ export function reviewIssues(r: Requirements, gen?: Generated | null): Issue[] {
     const other = c.a === "Garden" ? c.b : c.a;
     const k = (Object.entries(SPACE_CONN_NAME).find(([, n]) => n === other)?.[0] as SpaceKey | undefined);
     const at = k ? floorOf(plan, k) : -1;
-    if (at > 0 && !hasSpace("terrace")) add({
+    if (at > 0 && plan[0]?.spaces.includes("garden") && plan[at] && !plan[at].spaces.some(k=>k==="garden"||k==="terrace") && !plan[at].own?.some(n=>/^garden/i.test(n))) add({
       id: `garden-${other}`, kind: "conflict", severity: "medium", title: `Garden and ${lower(other)}`,
-      question: `The garden is on the ground floor but the ${lower(other)} is on the ${levelName(at).toLowerCase()}. How should they connect?`,
+      question: `The ${lower(other)} is on the ${levelName(at).toLowerCase()} without a garden on that floor. How should they connect?`,
       why: "A room can only open onto a garden on its own floor. Upstairs, that means a terrace garden or a deep planter balcony.",
       affects: ["Floor allocation", "Terrace", "Structure"], blocks: false,
       choices: [
@@ -552,7 +552,7 @@ const ASSUMED: [keyof Requirements, string, (r: Requirements) => string][] = [
  *  first concept. */
 export function reviewSections(r: Requirements, gen: Generated | null | undefined, confirm: string[]): DocSection[] {
   const flats = r.floors > 1 && r.floorUse === "flats";
-  const issues = reviewIssues(r, gen);
+  const issues = reviewIssues(r, gen).filter(i=>!i.id.startsWith("re-"));
   const st = readiness(issues);
   const out: DocSection[] = [];
   const slots = bedSlots(r);
