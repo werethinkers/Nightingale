@@ -2,7 +2,7 @@
 // so Gemini sees only what the task needs.
 import { FURNITURE_CATALOG } from "../furniture";
 import { LUX_TARGET } from "../lighting";
-import { openingGeom, isOutdoor, type Plan, type Room, type Side } from "../plan";
+import { openingGeom, isOutdoor, isUnbuilt, type Plan, type Room, type Side } from "../plan";
 import { MIN_ROOM } from "../plan";
 import { PRODUCTS } from "../products";
 import { FURNITURE_KINDS, type PaletteItem } from "./contract";
@@ -24,7 +24,7 @@ export function capabilityCatalog() {
 }
 
 /** Rooms the interior stage designs: everything but circulation, cores and parking. */
-export const designable = (r: Room) => !["stair", "passage"].includes(r.kind) && !/lift|parking|drive-in|car lift/i.test(r.name);
+export const designable = (r: Room) => !isUnbuilt(r) && !["stair", "passage"].includes(r.kind) && !/lift|parking|drive-in|car lift/i.test(r.name);
 
 // ---------------------------------------------------------------------------
 // Stage 0: the layout — the whole building on one structural grid
@@ -226,27 +226,8 @@ export function interiorInput(plan: Plan, opts: { level: number; style?: string;
 // ---------------------------------------------------------------------------
 // Stage 3: the road-facing elevation
 // ---------------------------------------------------------------------------
-export function frontEdge(fp: { x: number; y: number; w: number; h: number }, facing: Side) {
-  return facing === "s" ? fp.y + fp.h : facing === "n" ? fp.y : facing === "e" ? fp.x + fp.w : fp.x;
-}
-const footprintOf = (p: Plan) => p.footprint ?? (p.rooms.length ? {
-  x: Math.min(...p.rooms.map((r) => r.x)), y: Math.min(...p.rooms.map((r) => r.y)),
-  w: Math.max(...p.rooms.map((r) => r.x + r.w)) - Math.min(...p.rooms.map((r) => r.x)), h: Math.max(...p.rooms.map((r) => r.y + r.h)) - Math.min(...p.rooms.map((r) => r.y)),
-} : { x: 0, y: 0, w: p.width, h: p.height });
-
-/** Windows, doors and balconies on the road-facing face of every floor. */
-export function frontOpenings(levels: Plan[], facing: Side) {
-  return levels.flatMap((p, i) => {
-    const edge = frontEdge(footprintOf(p), facing);
-    return p.openings.flatMap((o) => {
-      const r = p.rooms.find((x) => x.id === o.roomId);
-      if (!r || o.side !== facing) return [];
-      const at = facing === "s" ? r.y + r.h : facing === "n" ? r.y : facing === "e" ? r.x + r.w : r.x;
-      return Math.abs(at - edge) < 5 ? [{ id: o.id, level: levelOf(p, i), room: r.name, kind: o.kind, width: mm(o.width), height: mm(o.height), sill: o.sill }] : [];
-    });
-  });
-}
-
+import { frontOpenings, frontEdge, footprintOf } from "../road";
+export { frontOpenings };
 export function elevationInput(levels: Plan[], opts: { facing?: Side; style?: string; palette?: PaletteItem[]; brief?: Partial<HomeBrief> | null }) {
   const facing = opts.facing ?? levels[0]?.facing ?? "s";
   const fp = footprintOf(levels[0]);
@@ -259,7 +240,7 @@ export function elevationInput(levels: Plan[], opts: { facing?: Side; style?: st
   return {
     legend: {
       floors: "[level, storey height]",
-      front: "openings on the road face [id, level, room, kind, width, height, sill]",
+      front: "openings on the road face [id, level, room, kind, width, height, sill, left from road viewer, inset, room id, entrance]",
       open_spaces: "balconies, porches and sit-outs on the road face [level, name, width]",
       surfaces: "the facade surfaces the engine colours",
       palette: "the interior palette, for coherence: the exterior may add its own colours",
@@ -271,7 +252,7 @@ export function elevationInput(levels: Plan[], opts: { facing?: Side; style?: st
     goals: DESIGN_GOALS.elevation,
     road: facing, frontage: mm(front), depth: mm(facing === "e" || facing === "w" ? fp.w : fp.h),
     floors: levels.map((p, i) => [levelOf(p, i), p.wallHeight]),
-    front: frontOpenings(levels, facing).map((o) => [o.id, o.level, o.room, o.kind, o.width, o.height, o.sill]),
+    front: frontOpenings(levels, facing).map((o) => [o.id, o.level, o.room, o.kind, o.width, o.height, o.sill, o.left, o.inset, o.roomId, o.entrance]),
     open_spaces: balconies,
     current_style: opts.style ?? levels[0]?.facade ?? null,
     surfaces: ["main_wall", "plinth", "parapet", "coping", "slab_band", "sunshade", "feature", "feature_frame", "cladding", "glazing", "window_frame"],

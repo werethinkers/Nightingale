@@ -4,12 +4,13 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Cloud, CloudOff, ShoppingBag, DoorOpen, Download, FilePlus2, FolderOpen, GitCompare, Layers, Lightbulb, MousePointer2, Redo2, Ruler, Scissors, Share2, SquareDashed, Undo2, AppWindow,
+  Sofa, Cloud, CloudOff, ShoppingBag, DoorOpen, Download, FilePlus2, FolderOpen, GitCompare, Layers, Lightbulb, MousePointer2, Redo2, Ruler, Scissors, Share2, SquareDashed, Undo2, AppWindow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Logo } from "@/components/logo";
 import { PlanCanvas, type Tool } from "@/components/studio/plan-canvas";
+import { InteriorPanel } from "@/components/studio/interior-panel";
 import { PropertiesPanel } from "@/components/studio/properties-panel";
 import { VoiceBar } from "@/components/studio/voice-bar";
 import { FurnitureCard } from "@/components/studio/furniture-card";
@@ -47,6 +48,7 @@ const VIEWS: { v: ViewMode; label: string }[] = [{ v: "2d", label: "2D" }, { v: 
 
 export default function StudioPage() {
   const s = useStudio();
+  const [interior,setInterior]=React.useState(false);
   const router = useRouter();
   const { plan, view, selectedId, highlightIds, overlays } = s;
   const { tier, user, setTier } = useTier();
@@ -177,7 +179,7 @@ export default function StudioPage() {
     setDimEdit(null);
   };
 
-  const setViewMode = (v: ViewMode) => { if (v === "ar") { saveLocal(bundle()).finally(() => router.push("/ar")); return; } s.setView(v); };
+  const setViewMode = (v: ViewMode) => { if(v!=="3d" && v!=="2d")setInterior(false); if (v === "ar") { saveLocal(bundle()).finally(() => router.push("/ar")); return; } s.setView(v); };
   const inspectF = s.inspect ? plan.furniture.find((f) => f.id === s.inspect!.id) : undefined;
   const levels = s.levels;
 
@@ -201,7 +203,7 @@ export default function StudioPage() {
         </span>
         <Button variant="ghost" size="icon" onClick={s.undo} disabled={!s.past.length} aria-label="Undo"><Undo2 /></Button>
         <Button variant="ghost" size="icon" onClick={s.redo} disabled={!s.future.length} aria-label="Redo"><Redo2 /></Button>
-        <Button variant="outline" size="sm" data-testid="open-new" onClick={() => setDlg("new")}><FilePlus2 /> <span className="hidden sm:inline">New</span></Button>
+        <Button variant="outline" size="sm" data-testid="open-new" aria-label="New design" onClick={() => setDlg("new")}><FilePlus2 /> <span className="hidden sm:inline">New</span></Button>
         <Button variant="outline" size="sm" data-testid="open-import" onClick={() => setDlg("import")}><FolderOpen /> <span className="hidden sm:inline">Import</span></Button>
         <Button variant="outline" size="sm" data-testid="open-revisions" onClick={() => setDlg("revisions")} className="hidden md:inline-flex"><GitCompare /> Revisions</Button>
         </div>
@@ -214,7 +216,9 @@ export default function StudioPage() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-border py-3">
+        <aside className="flex w-14 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border py-3">
+          <button data-testid="mobile-new" className="flex w-12 flex-col items-center gap-1 py-2 text-[10px] font-semibold md:hidden" onClick={()=>{setInterior(false);setDlg("new");}}><FilePlus2 size={18}/>New</button>
+          <button data-testid="open-interiors" className="flex w-12 flex-col items-center gap-1 rounded-lg py-2 text-[10px] font-semibold hover:bg-secondary aria-pressed:bg-primary aria-pressed:text-primary-foreground" aria-pressed={interior} onClick={()=>{if(!interior){s.setInspect(null);s.setView("3d");setTool("select");}setInterior(!interior);}}><Sofa size={18}/>Interiors</button>
           <ToolBtn tool={tool} setTool={setTool} t="select" icon={MousePointer2} label="Select, move, drag walls (Esc)" />
           <ToolBtn tool={tool} setTool={setTool} t="room" icon={SquareDashed} label="Draw room" />
           <ToolBtn tool={tool} setTool={setTool} t="wall" icon={Scissors} label="Wall: split a room" />
@@ -249,11 +253,11 @@ export default function StudioPage() {
               onCalibrate={(a, b) => { setCal({ a, b }); setTool("select"); }}
             />
           ) : (
-            <Plan3D plan={plan} below={levels && levels.length > 1 && (plan.level ?? 0) >= 0 ? levels.slice(0, s.levelIndex).filter((l) => (l.level ?? 0) >= 0) : undefined} above={levels && levels.length > 1 && (plan.level ?? 0) >= 0 ? levels.slice(s.levelIndex + 1) : undefined}
+            <Plan3D plan={plan} wallsCut={interior && view==="3d"} below={levels && levels.length > 1 && (plan.level ?? 0) >= 0 ? levels.slice(0, s.levelIndex).filter((l) => (l.level ?? 0) >= 0) : undefined} above={levels && levels.length > 1 && (plan.level ?? 0) >= 0 ? levels.slice(s.levelIndex + 1) : undefined}
               mode={view === "inspect" ? "3d" : view} highlightIds={highlightIds} selectedId={selectedId} onSelect={s.select}
-              onFacade={(f) => useStudio.setState((st) => ({ plan: { ...st.plan, facade: f }, levels: st.levels?.map((p) => ({ ...p, facade: f })) ?? null }))} />
+              onFacade={f=>s.replaceLevels((levels??[plan]).map((p,i)=>({...((i===s.levelIndex)?plan:p),facade:f,facadeDesign:undefined})),"Changed elevation")} />
           )}
-          {!s.inspect && <FurnitureCard onInspect={(id) => s.setInspect({ id, mode: "solid" })} />}
+          {!interior && view!=="walk" && !s.inspect && <FurnitureCard onInspect={(id) => s.setInspect({ id, mode: "solid" })} />}
           {s.inspect && inspectF && <Inspect3D f={inspectF} mode={s.inspect.mode} onMode={(m) => s.setInspect({ id: inspectF.id, mode: m })} onClose={() => s.setInspect(null)} />}
 
           <div className="pointer-events-none absolute inset-x-0 top-3 flex flex-col items-center gap-2 px-4">
@@ -322,11 +326,11 @@ export default function StudioPage() {
             </div>
           )}
 
-          <div className="pointer-events-none absolute bottom-5 right-5 flex flex-col items-end"><VoiceBar /></div>
+          {view!=="walk" && view!=="elevation" && !interior && <div className="pointer-events-none absolute bottom-5 right-5 flex flex-col items-end"><VoiceBar /></div>}
         </main>
 
-        <aside className="hidden w-80 shrink-0 overflow-y-auto border-l border-border md:block">
-          <PropertiesPanel onInspect={(id) => s.setInspect({ id, mode: "solid" })} />
+        <aside className={cn("shrink-0 overflow-y-auto border-l border-border bg-background md:block md:w-80",interior?"max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-40 max-md:h-[48dvh] max-md:rounded-t-2xl max-md:border-t":"hidden")}>
+          {interior?<InteriorPanel close={()=>setInterior(false)}/>: <PropertiesPanel onInspect={(id) => s.setInspect({ id, mode: "solid" })} />}
         </aside>
       </div>
 
@@ -343,7 +347,7 @@ export default function StudioPage() {
           const todo = results.filter((r) => !r.ready).length;
           say(`${floorLabel(l.length)} built from your plans${todo ? `. ${todo === l.length ? "Trace the rooms on each floor" : `${todo} floor${todo > 1 ? "s" : ""} still need${todo > 1 ? "" : "s"} rooms traced`}; switch floors at the top left.` : ": every floor is in 3D."}`);
         }}
-        onLevels={(l, r, req) => { s.setLevels(l, r, req); s.setCloudId(null); s.setView("3d"); saveCloud(false, true); say(`Generated ${l.length > 1 ? `${l.length} floors` : "the plan"}: every room tiles the plot exactly.`); }}
+        onLevels={(l, r, req) => { setInterior(false); s.setLevels(l, r, req); s.setCloudId(null); s.setView("3d"); saveCloud(false, true); say(`Generated ${l.length > 1 ? `${l.length} floors` : "the plan"}. Check the dimensions and walkthrough before approval.`); }}
         onPlan={(p) => { s.setPlan(p, { label: "New room", newDesign: true }); s.setCloudId(null); s.setView("3d"); saveCloud(false, true); }}
         onImport={() => setDlg("import")} />
       <ShareDialog open={dlg === "share"} onClose={() => setDlg(null)} plan={plan} marginRate={s.marginRate} projectId={s.cloudId} />

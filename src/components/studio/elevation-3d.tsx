@@ -73,7 +73,9 @@ function surfaceTex(materialId: string | undefined, hex: string, sx: number, sy:
 }
 
 function Box({ p, s, color, rough = 0.8, metal = 0, mat }: { p: [number, number, number]; s: [number, number, number]; color: string; rough?: number; metal?: number; mat?: string }) {
-  const map = React.useMemo(() => surfaceTex(mat, color, s[0], s[1]), [mat, color, s[0], s[1]]);
+  const [w,h]=s;
+  const map=React.useMemo(()=>surfaceTex(mat,color,w,h),[mat,color,w,h]);
+  React.useEffect(()=>()=>map?.dispose(),[map]);
   return (
     <mesh position={p} castShadow receiveShadow>
       <boxGeometry args={s} />
@@ -82,31 +84,39 @@ function Box({ p, s, color, rough = 0.8, metal = 0, mat }: { p: [number, number,
   );
 }
 
-/** A boundary wall along the road with a gate in the middle: what the house is actually seen behind. */
-function Compound({ W, z, color, gateColor }: { W: number; z: number; color: string; gateColor: string }) {
-  const H = 1.25, span = W + 1.6, gate = Math.min(3.2, span * 0.34), side = (span - gate) / 2;
-  const post = (x: number) => <mesh key={`p${x}`} position={[x, H / 2 + 0.12, z]} castShadow receiveShadow><boxGeometry args={[0.3, H + 0.24, 0.3]} /><meshStandardMaterial color={color} roughness={0.9} /></mesh>;
-  const bars = Math.max(6, Math.floor(gate / 0.16));
-  return (
-    <group>
-      <mesh position={[-span / 2 + side / 2, H / 2, z]} castShadow receiveShadow><boxGeometry args={[side, H, 0.18]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>
-      <mesh position={[span / 2 - side / 2, H / 2, z]} castShadow receiveShadow><boxGeometry args={[side, H, 0.18]} /><meshStandardMaterial color={color} roughness={0.95} /></mesh>
-      {[-span / 2, -gate / 2, gate / 2, span / 2].map(post)}
-      {Array.from({ length: bars + 1 }, (_, i) => (
-        <mesh key={`g${i}`} position={[-gate / 2 + (gate * i) / bars, H / 2 - 0.05, z]} castShadow>
-          <boxGeometry args={[0.03, H - 0.1, 0.03]} /><meshStandardMaterial color={gateColor} roughness={0.4} metalness={0.7} />
-        </mesh>
-      ))}
-      <mesh position={[0, H - 0.12, z]} castShadow><boxGeometry args={[gate, 0.06, 0.05]} /><meshStandardMaterial color={gateColor} roughness={0.4} metalness={0.7} /></mesh>
-    </group>
-  );
+type Lane={a:number;b:number};
+/** Open gate leaves are shown retracted. Piers and the plinth stop before each approach. */
+function Street({W,z,lanes,c}:{W:number;z:number;lanes:Lane[];c:Record<FacadeSurface,string>}){
+  const gaps=lanes.map(g=>[g.a*S-W/2,g.b*S-W/2]);
+  const piers=gaps.concat([[W/2,W/2]]).map(([to],i)=>{
+    const from=i?gaps[i-1][1]:-W/2;
+    return {x:(from+to)/2,w:to-from};
+  }).filter(p=>p.w>.07);
+  return <>
+    {gaps.map(([a,b],i)=><group key={"gate"+i}>
+      <Box p={[(a+b)/2,.006,z+.65]} s={[b-a,.015,1.5]} color="#837a6c"/>
+      {b-a>1 && <Box p={[(a+b)/2,2.59,z+.21]} s={[b-a,.115,.56]} color={c.sunshade}/>}
+      {b-a>1 && <mesh position={[(a+b)/2,2.52,z+.32]}><boxGeometry args={[(b-a)*.78,.02,.035]}/><meshStandardMaterial emissive="#fcb86c" emissiveIntensity={1.5}/></mesh>}
+    </group>)}
+    {piers.map(({x,w},i)=><group key={i}>
+      <Box p={[x,.14,z+.03]} s={[w,.28,.095]} color={c.plinth}/>
+      {lanes.length>0 && <>
+        <Box p={[x,.47,z+.87]} s={[w,.94,.17]} color={c.main_wall}/>
+        <Box p={[x,.96,z+.87]} s={[w,.045,.21]} color={c.coping}/>
+        {w>1 && <group>
+          <Box p={[x,.23,z+1.19]} s={[w-.08,.46,.43]} color={c.cladding}/>
+          {Array.from({length:Math.floor(w/.28)},(_,j)=><mesh key={j} position={[x-w/2+.18+j*.28,.52,z+1.19]} scale={[.21,.16+.055*(j%3),.195]} castShadow><dodecahedronGeometry args={[1,1]}/><meshStandardMaterial color={j%2?"#435435":"#65794c"} roughness={.9}/></mesh>)}
+        </group>}
+      </>}
+    </group>)}
+  </>;
 }
 
 /**
  * Slab bands, parapet, plinth and the facade treatment, in the road-facing frame.
  * levels: base and wall height of every storey in mm, ground first. slab: slab thickness in mm.
  */
-export function FacadeDressing({ frame, levels, slab, style, colors, materials, concept }: { frame: ElevationFrame; levels: { base: number; height: number }[]; slab: number; style: FacadeStyle; colors?: Record<FacadeSurface, string>; materials?: Partial<Record<FacadeSurface, string>>; concept?: FacadeConcept }) {
+export function FacadeDressing({ frame, levels, slab, style, colors, materials, concept, lanes=[] }: { lanes?:Lane[]; frame: ElevationFrame; levels: { base: number; height: number }[]; slab: number; style: FacadeStyle; colors?: Record<FacadeSurface, string>; materials?: Partial<Record<FacadeSurface, string>>; concept?: FacadeConcept }) {
   const c = colors ?? facadeDefaults(style);
   const m = materials ?? {};
   const { width: W, depth: D } = frame;
@@ -117,7 +127,6 @@ export function FacadeDressing({ frame, levels, slab, style, colors, materials, 
   const parts: React.ReactNode[] = [];
 
   // plinth and parapet, every style
-  parts.push(<Box key="plinth" p={[0, 0.225, zf + 0.03]} s={[W + 0.06, 0.45, 0.08]} color={c.plinth} mat={m.plinth} />);
   parts.push(<Box key="par-f" p={[0, roof + PAR / 2, zf - 0.06]} s={[W, PAR, 0.12]} color={c.parapet} rough={0.9} />);
   parts.push(<Box key="par-b" p={[0, roof + PAR / 2, -zf + 0.06]} s={[W, PAR, 0.12]} color={c.parapet} rough={0.9} />);
   parts.push(<Box key="par-l" p={[-W / 2 + 0.06, roof + PAR / 2, 0]} s={[0.12, PAR, D]} color={c.parapet} rough={0.9} />);
@@ -230,7 +239,7 @@ export function FacadeDressing({ frame, levels, slab, style, colors, materials, 
   return (
     <group position={[frame.cx, 0, frame.cz]} rotation={[0, frame.turn, 0]}>
       {parts}
-      <Compound W={W} z={zf + 0.9} color={c.main_wall} gateColor={c.feature_frame} />
+      <Street W={W} z={zf} c={c} lanes={lanes} />
       {/* road and footpath in front of the plot */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.025, zf + 1.2]} receiveShadow><planeGeometry args={[W + 30, 2]} /><meshStandardMaterial color="#9b968e" roughness={1} /></mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.028, zf + 6.2]} receiveShadow><planeGeometry args={[W + 30, 8]} /><meshStandardMaterial color="#3b3c40" roughness={1} /></mesh>

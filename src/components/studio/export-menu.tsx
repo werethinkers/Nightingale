@@ -19,6 +19,8 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
   const [msg, setMsg] = React.useState<string | null>(null);
   const [renders, setRenders] = React.useState<string[]>([]);
   const [video, setVideo] = React.useState<string | null>(null);
+  const [ext,setExt]=React.useState("webm");
+  React.useEffect(()=>()=>{if(video)URL.revokeObjectURL(video);},[video]);
   const [sheet, setSheet] = React.useState<SheetSize>("A2");
   const [style, setStyle] = React.useState<"blueprint" | "white">("blueprint");
   const [zipStep, setZipStep] = React.useState<string | null>(null);
@@ -78,7 +80,7 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
         <Item k="boq-pdf" icon={FileText} title="BOQ · PDF" sub="Line items, rates, GST and total" feature="boq" onClick={() => run("boq-pdf", "boq", async () => (await ex()).exportBoqPdf(plan, marginRate))} />
         <Item k="render-2k" icon={ImageIcon} title="Renders · 2048 px" sub="4 angles with shadows" feature={null} onClick={() => run("render-2k", null, async () => { await need3d(); const { requestRenders } = await import("@/components/studio/plan-3d"); setRenders(await requestRenders(2048)); })} />
         <Item k="render-4k" icon={ImageIcon} title="Renders · 4096 px (UHD)" sub="4 angles for print and clients" feature="render-4k" onClick={() => run("render-4k", "render-4k", async () => { await need3d(); const { requestRenders } = await import("@/components/studio/plan-3d"); setRenders(await requestRenders(4096)); })} />
-        <Item k="video" icon={Film} title="Fly-through video" sub="Walk through every room, WebM" feature="flythrough" onClick={() => run("video", "flythrough", async () => { await need3d(); const { requestFlythrough } = await import("@/components/studio/plan-3d"); const b = await requestFlythrough(); if (!b) throw new Error("This browser can't record video. Use Chrome or Edge."); setVideo(URL.createObjectURL(b)); })} />
+        <Item k="video" icon={Film} title="Fly-through video" sub="Record a clear route on this floor" feature="flythrough" onClick={() => run("video", "flythrough", async () => { setView("walk"); const { requestFlythrough } = await import("@/components/studio/plan-3d"); const b = await requestFlythrough(); if (!b) throw new Error("No recording. Check the route and browser recording support."); setExt(b.type.includes("mp4")?"mp4":"webm"); setVideo(URL.createObjectURL(b)); })} />
         <Item k="referral" icon={Share} title="“Designed with Nightingale” image" sub="1200 × 630 PNG for Instagram, LinkedIn, WhatsApp" feature={null} onClick={() => run("referral", null, async () => { const e = await ex(); e.download(await e.referralPng(plan, referralCode ?? "guest", renders[0]), "designed-with-nightingale.png"); if (referralCode) (await import("@/lib/supabase")).supabase().rpc("ng_log_referral", { p_code: referralCode, p_kind: "share" }).then(() => {}, () => {}); })} />
       </div>
 
@@ -104,7 +106,7 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
           {renders.map((r, i) => <a key={i} href={r} download={`render-${i + 1}.png`} className="overflow-hidden rounded-lg border border-border"><img src={r} alt={`Render angle ${i + 1}`} className="w-full" /></a>)}
         </div>
       )}
-      {video && <div className="mt-4"><video src={video} controls className="w-full rounded-lg" /><a href={video} download="fly-through.webm" className="mt-1 inline-block text-xs text-pink-300 underline">Download video</a></div>}
+      {video && <div className="mt-4"><video src={video} controls className="w-full rounded-lg" /><a href={video} download={"fly-through."+ext} className="mt-1 inline-block text-xs text-pink-300 underline">Download video</a></div>}
     </Dialog>
   );
 }

@@ -1,6 +1,6 @@
 // What each Gemini call cost, from its own usage numbers and the configured prices. Gemini reports thinking
 // tokens apart from the answer (candidates) and counts cached tokens inside the prompt, so nothing is counted twice.
-import { MODELS, type Task } from "./contract";
+import { MODELS, TASKS, type Task } from "./contract";
 
 /** Rupees per US dollar, an assumption kept in one place (NEXT_PUBLIC_NG_USD_INR overrides it). */
 export const USD_INR = Number(process.env.NEXT_PUBLIC_NG_USD_INR) || 88;
@@ -36,5 +36,5 @@ export function totals(rs: CallRecord[]): Totals {
   return rs.reduce((t, r) => ({ calls: t.calls + 1, failed: t.failed + (r.valid ? 0 : 1), usd: t.usd + r.usd, inr: t.inr + r.inr, input: t.input + r.input, output: t.output + r.output, thinking: t.thinking + r.thinking }),
     { calls: 0, failed: 0, usd: 0, inr: 0, input: 0, output: 0, thinking: 0 });
 }
-export const byTask = (rs: CallRecord[]) => Object.fromEntries((["planning", "interior", "elevation", "repair"] as Task[]).map((t) => [t, totals(rs.filter((r) => r.task === t))])) as Record<Task, Totals>;
+export const byTask = (rs: CallRecord[]) => Object.fromEntries(TASKS.map((t) => [t, totals(rs.filter((r) => r.task === t))])) as Record<Task, Totals>;
 export const formatInr = (v: number) => `₹${v < 1 ? v.toFixed(3) : v.toFixed(2)}`;

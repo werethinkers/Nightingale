@@ -54,7 +54,7 @@ export const QUALITY_MODEL = "gemini-3.5-flash";
 export const PRICES_CHECKED = "2026-12-12";
 export const PRICES_SOURCE = "https://ai.google.dev/gemini-api/docs/pricing";
 
-export const TASKS = ["layout", "planning", "interior", "elevation", "repair"] as const;
+export const TASKS = ["refine_brief", "layout", "planning", "interior", "elevation", "repair"] as const;
 export type Task = (typeof TASKS)[number];
 export const STATUSES = ["success", "partial", "clarification_required", "infeasible", "unsupported"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -164,6 +164,12 @@ const cellRoom = O({
 }, ["name", "kind", "c0", "r0", "c1", "r1"]);
 
 export const SCHEMAS: Record<Task, unknown> = {
+  refine_brief: envelope(O({
+    summary:S("Brief in the family's language, no invented facts"),
+    questions:A(S("One unanswered layout decision and why it matters")),
+    suggestions:A(S("A proposed change and its trade-off")),
+    evidence:A(S("Short verbatim excerpt from message"))
+  },["summary","questions","suggestions","evidence"])),
   layout: envelope(O({
     concept: S("how this house works for this family, two or three sentences"),
     grid: O({
@@ -237,6 +243,7 @@ export const MAX_INPUT_CHARS = 60000;
  * short answer costs no more for having been allowed to be long.
  */
 export const THINKING_FOR_TASK: Partial<Record<Task, "minimal" | "low" | "high">> = {
+  refine_brief: "minimal",
   layout: "high",
   repair: "high",
   interior: "low",

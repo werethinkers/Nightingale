@@ -16,7 +16,8 @@ import { FurnitureMesh } from "@/components/three/furniture-mesh";
 import { FacadeDressing, FACADE_STYLES, elevationFrame, facadeOf, frontCamera, type ElevationFrame } from "@/components/studio/elevation-3d";
 import { facadeColors } from "@/lib/facade";
 import { levelName } from "@/lib/generator";
-import { canStand, nearestDoor } from "@/lib/walk";
+import { composeFront,frontAccess,frontEdge } from "@/lib/road";
+import { canStand, nearestDoor, walkRoute, tourFrame } from "@/lib/walk";
 
 const S = 0.001;
 export type Mode3D = "iso" | "3d" | "walk" | "elevation";
@@ -58,9 +59,10 @@ function DoorLeaf({ id, w, h, into, doors }: { id: string; w: number; h: number;
   const hinge = React.useRef<THREE.Group>(null!);
   const open = !doors?.shut.has(id);
   const target = open ? -into * 1.5 : 0;
-  useFrame((_, dt) => {
+  useFrame(({invalidate}, dt) => {
     const g = hinge.current; if (!g) return;
     const d = target - g.rotation.y;
+    if(Math.abs(d)>.002)invalidate();
     g.rotation.y = Math.abs(d) < 0.002 ? target : g.rotation.y + d * Math.min(1, dt * 8);
   });
   const click = (e: { stopPropagation: () => void; delta: number }) => {
@@ -131,10 +133,11 @@ function Wall({ plan, s, height, roomsById, doors }: { plan: Plan; s: WallSeg; h
         const ry = s.horiz ? 0 : Math.PI / 2;
         if (o.kind === "window") {
           const h = Math.min(o.height, height - o.sill) * S;
+          if(h<=0)return null;
           return (
             <group key={o.id} position={base} rotation={[0, ry, 0]}>
-              <mesh position={[0, o.sill * S + h / 2, 0]}><boxGeometry args={[w, h, 0.01]} /><meshPhysicalMaterial color="#BFD8E6" transparent opacity={0.3} roughness={0.05} transmission={0.6} /></mesh>
-              {[[-w / 2, h], [w / 2, h], [0, h]].map(([x], i) => <mesh key={i} position={[x as number, o.sill * S + h / 2, 0]}><boxGeometry args={[0.04, h, 0.06]} /><meshStandardMaterial color="#F2F0EA" /></mesh>)}
+              <mesh position={[0, o.sill * S + h / 2, 0]}><boxGeometry args={[w, h, 0.01]} /><meshStandardMaterial color="#8db0c4" transparent opacity={0.37} roughness={0.16} metalness={.26} /></mesh>
+              {[[-w / 2, h], [w / 2, h], [0, h]].map(([x], i) => <mesh key={i} position={[x as number, o.sill * S + h / 2, 0]}><boxGeometry args={[0.04, h, 0.06]} /><meshStandardMaterial color={plan.facadeDesign?.colors.window_frame??"#443f38"} metalness={.3} roughness={.48}/></mesh>)}
               <mesh position={[0, o.sill * S, 0]}><boxGeometry args={[w, 0.04, s.thick * S + 0.04]} /><meshStandardMaterial color="#D8D2C6" /></mesh>
             </group>
           );
@@ -163,27 +166,67 @@ function FurnitureItem({ f, hl, selected, onPick }: { f: Furniture; hl: boolean;
   const params = React.useMemo(() => ({ ...(f.params ?? {}), width, depth }), [f.params, width, depth]);
   return (
     <group position={[(f.x + f.w / 2) * S, 0, (f.y + f.h / 2) * S]} rotation={[0, (f.rot * Math.PI) / 180, 0]} onClick={(e) => { e.stopPropagation(); onPick(f.id); }}>
-      <FurnitureMesh kind={f.kind} params={params} width={width} depth={depth} height={Number(f.params?.height ?? c.height)} color={c.color} rug={f.rug?.patternId} opts={{ pulse: hl, castShadow: true }} />
+      <group position={[0,(c.mount??0)*S,0]}><FurnitureMesh kind={f.kind} params={params} width={width} depth={depth} height={Number(f.params?.height ?? c.height)} color={c.color} rug={f.rug?.patternId} opts={{ pulse: hl, castShadow: true }} /></group>
       {selected && <mesh position={[0, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}><planeGeometry args={[width * S + 0.06, depth * S + 0.06]} /><meshBasicMaterial color="#8b7cf6" transparent opacity={0.35} /></mesh>}
     </group>
   );
 }
 
-function Env() {
+function Env({mood}:{mood:Mood}) {
   const { gl, scene } = useThree();
   React.useEffect(() => {
     const pm = new THREE.PMREMGenerator(gl);
-    const env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room=new RoomEnvironment(), target=pm.fromScene(room, 0.04);
+    const env=target.texture;
+    room.dispose();
     scene.environment = env;
-    return () => { env.dispose(); pm.dispose(); scene.environment = null; };
+    return () => { target.dispose(); pm.dispose(); scene.environment = null; };
   }, [gl, scene]);
+  React.useEffect(()=>{
+    scene.environmentIntensity=mood==="Night"?.065:mood==="Evening"?.18:.38;
+    gl.toneMappingExposure=mood==="Day"?.89:1;
+  },[mood,gl,scene]);
   return null;
 }
 
+type Route = ReturnType<typeof walkRoute>;
+type Motion = { distance:number; playing:boolean; forward:boolean; jump?:number };
+function pose(camera:THREE.Camera,route:Route,ms:number) {
+  const {p,yaw,pitch}=tourFrame(route,ms);
+  camera.position.set(p.x*S,1.6,p.y*S);
+  camera.rotation.set(pitch,yaw,0,"YXZ");
+}
+
+const moods={
+  Day:{sky:"#cbdce7",fill:1.15,sun:2.35,power:.45},
+  Evening:{sky:"#826c70",fill:.47,sun:.58,power:1.65},
+  Task:{sky:"#d0ddeb",fill:.92,sun:1.6,power:1.95},
+  Night:{sky:"#182639",fill:.21,sun:.12,power:.9}
+};
+type Mood=keyof typeof moods;
+function LocalLights({plan,lift,mood,walk}:{plan:Plan;lift:number;mood:Mood;walk:boolean}){
+  const [roomId,setRoomId]=React.useState("");
+  useFrame(({camera})=>{
+    if(!walk)return;
+    const x=camera.position.x/S,y=camera.position.z/S;
+    const id=plan.rooms.find(r=>x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h)?.id??"";
+    if(id!==roomId)setRoomId(id);
+  });
+  const lights=React.useMemo(()=>{
+    const room=walk && plan.rooms.find(r=>r.id===roomId);
+    if(!room)return plan.lights.slice(0,14);
+    const dist=(l:Plan["lights"][number])=>l.roomId===room.id ? 0 : Math.hypot(l.x-room.x-room.w/2,l.y-room.y-room.h/2);
+    return plan.lights.slice().sort((a,b)=>dist(a)-dist(b)).slice(0,8);
+  },[roomId,walk,plan]);
+  return <>{lights.map(l=><pointLight key={l.id} position={[l.x*S,lift+Math.min(l.mountH,plan.wallHeight-(l.kind==="pendant"?620:210))*S,l.y*S]}
+    intensity={Math.min(6,l.lumens/850)*moods[mood].power} distance={5.6} decay={2}
+    color={mood==="Task"?"#fffdf7":l.cct<3500 || mood==="Night"?"#ffd8a4":l.cct>=5000?"#eaf0ff":"#ffeed8"}/>)}</>;
+}
+
 /** Renders (4 angles, 2048/4096) and fly-through recording, triggered from the studio by window events. */
-function Exporter({ center, radius, plan }: { center: THREE.Vector3; radius: number; plan: Plan }) {
+function Exporter({ center, radius, plan,route }: { route:Route|null; center: THREE.Vector3; radius: number; plan: Plan }) {
   const { gl, scene, camera, size } = useThree();
-  const fly = React.useRef<{ t0: number; path: THREE.Vector3[]; look: THREE.Vector3[]; dur: number; done: () => void } | null>(null);
+  const fly = React.useRef<{ t0:number; route:Route; dur:number; finish:(ok:boolean)=>void } | null>(null);
   React.useEffect(() => {
     const onRender = (ev: Event) => {
       const { px, resolve } = (ev as CustomEvent<{ px: number; resolve: (urls: string[]) => void }>).detail;
@@ -205,32 +248,45 @@ function Exporter({ center, radius, plan }: { center: THREE.Vector3; radius: num
       resolve(urls);
     };
     const onFly = (ev: Event) => {
+      (ev as CustomEvent).detail.handled=true;
       const { resolve } = (ev as CustomEvent<{ resolve: (b: Blob | null) => void }>).detail;
-      const rooms = plan.rooms.filter((r) => !isOutdoor(r) && r.kind !== "passage" && r.kind !== "store");
-      if (!rooms.length || typeof MediaRecorder === "undefined") { resolve(null); return; }
-      const eye = 1.6;
-      const path = rooms.map((r) => new THREE.Vector3((r.x + r.w * 0.2) * S, eye, (r.y + r.h * 0.8) * S));
-      const look = rooms.map((r) => new THREE.Vector3((r.x + r.w * 0.8) * S, 1.1, (r.y + r.h * 0.2) * S));
-      const stream = gl.domElement.captureStream(30);
-      const mime = MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : "video/webm";
-      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
-      const chunks: Blob[] = [];
-      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-      rec.onstop = () => resolve(new Blob(chunks, { type: mime }));
-      rec.start();
-      fly.current = { t0: performance.now(), path, look, dur: rooms.length * 3000, done: () => rec.stop() };
+      if(!route?.path.length || fly.current || typeof MediaRecorder==="undefined") {resolve(null);return;}
+      const length=route.duration;
+      const oldPos=camera.position.clone(), oldRotation=camera.rotation.clone();
+      let stream:MediaStream|undefined;
+      try {
+        const mime=["video/mp4","video/webm;codecs=vp8","video/webm"].find(t=>MediaRecorder.isTypeSupported(t));
+        if(!mime || length<1){resolve(null);return;}
+        stream=gl.domElement.captureStream(30);
+        const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:6000000});
+        const chunks:Blob[]=[];
+        let complete=false;
+        const finish=(ok:boolean)=>{
+          if(!fly.current)return;
+          fly.current=null;
+          complete=ok;
+          if(rec.state!=="inactive") rec.stop();
+          stream?.getTracks().forEach(t=>t.stop());
+          camera.position.copy(oldPos); camera.rotation.copy(oldRotation);
+          if(!ok) resolve(null);
+        };
+        rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+        rec.onstop=()=>resolve(complete && chunks.length ? new Blob(chunks,{type:mime}) : null);
+        rec.onerror=()=>finish(false);
+        rec.start();
+        fly.current={t0:performance.now(),route,dur:length,finish};
+      } catch {stream?.getTracks().forEach(t=>t.stop());resolve(null);}
     };
     window.addEventListener("ng:render", onRender);
-    window.addEventListener("ng:flythrough", onFly);
-    return () => { window.removeEventListener("ng:render", onRender); window.removeEventListener("ng:flythrough", onFly); };
-  }, [gl, scene, camera, size, center, radius, plan]);
+    if(route)window.addEventListener("ng:flythrough", onFly);
+    return () => { fly.current?.finish(false); window.removeEventListener("ng:render", onRender); window.removeEventListener("ng:flythrough", onFly); };
+  }, [gl, scene, camera, size, center, radius, plan,route]);
   useFrame(() => {
-    const f = fly.current; if (!f) return;
-    const t = Math.min(1, (performance.now() - f.t0) / f.dur);
-    const k = t * (f.path.length - 1), i = Math.min(f.path.length - 2, Math.floor(k)), u = k - i;
-    if (f.path.length === 1) { camera.position.copy(f.path[0]); camera.lookAt(f.look[0]); }
-    else { camera.position.lerpVectors(f.path[i], f.path[i + 1], u); camera.lookAt(new THREE.Vector3().lerpVectors(f.look[i], f.look[i + 1], u)); }
-    if (t >= 1) { const done = f.done; fly.current = null; done(); }
+    const f=fly.current;
+    if(!f)return;
+    const t=Math.min(1,(performance.now()-f.t0)/f.dur);
+    pose(camera,f.route,t*f.dur);
+    if(t===1)f.finish(true);
   });
   return null;
 }
@@ -241,7 +297,10 @@ export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => 
   /** Doors the viewer can open and close (this floor only). */
   doors?: DoorState;
 }) {
-  const walls = React.useMemo(() => wallSegments(plan), [plan]);
+  const walls = React.useMemo(() => {
+    const face=plan.facing??"s",edge=frontEdge(footprintOf(plan),face),horizontal=face==="s"||face==="n";
+    return wallSegments(plan).filter(w=>!w.compound || w.horiz!==horizontal || Math.abs((horizontal?w.y1:w.x1)-edge)>1);
+  }, [plan]);
   const roomsById = React.useMemo(() => new Map(plan.rooms.map((r) => [r.id, r])), [plan.rooms]);
   const ceiling = (r: Room) => CEILINGS.find((c) => c.id === r.ceiling);
   const pick = onPick;
@@ -251,12 +310,19 @@ export function PlanModel({ plan, highlightIds = [], selectedId, onPick = () => 
       {walls.map((s, i) => <Wall key={i} plan={plan} s={s} height={height} roomsById={roomsById} doors={doors} />)}
       {plan.rooms.filter((r) => isOutdoor(r) && !r.site && r.kind !== "garden" && (r.voidSpace || (plan.level ?? 0) > 0)).map((r) => <Railing key={`rail-${r.id}`} plan={plan} r={r} />)}
       {plan.furniture.map((f) => <FurnitureItem key={f.id} f={f} hl={highlightIds.includes(f.id)} selected={f.id === selectedId} onPick={pick} />)}
-      {plan.lights.map((l) => (
-        <mesh key={l.id} position={[l.x * S, (Math.min(l.mountH, height) - (l.kind === "pendant" ? 0 : 30)) * S, l.y * S]}>
-          {l.kind === "pendant" ? <coneGeometry args={[0.18, 0.2, 18, 1, true]} /> : <cylinderGeometry args={[0.09, 0.09, 0.03, 16]} />}
-          <meshStandardMaterial color="#fff6e0" emissive="#ffe3a8" emissiveIntensity={1.4} side={THREE.DoubleSide} />
-        </mesh>
-      ))}
+      {!wallsCut && plan.lights.map(l=>{
+        const hanging=l.kind==="pendant",y=Math.min(l.mountH,height)*S;
+        return <group key={l.id} position={[l.x*S,y,l.y*S]}>
+          {hanging && <>
+            <mesh position={[0,-.22,0]}><cylinderGeometry args={[.006,.006,.44,8]}/><meshStandardMaterial color="#3f3424"/></mesh>
+            <mesh position={[0,-.45,0]}><cylinderGeometry args={[.064,.22,.21,28,1,true]}/><meshStandardMaterial color="#aa7a43" metalness={.58} roughness={.33} side={THREE.DoubleSide}/></mesh>
+          </>}
+          <mesh position={[0,hanging?-.53:-.035,0]}>
+            {hanging?<sphereGeometry args={[.074,16,12]} />:<cylinderGeometry args={[.09,.09,.03,16]}/>}
+            <meshStandardMaterial color="#fff6e0" emissive={l.cct<3300?"#ffe3a8":"#fffefa"} emissiveIntensity={1.4} />
+          </mesh>
+        </group>;
+      })}
       {/* false ceilings: a cove band so the ceiling choice is visible in a cut-away */}
       {!wallsCut && plan.rooms.filter((r) => ceiling(r) && !isOutdoor(r)).map((r) => (
         <mesh key={`c-${r.id}`} position={[(r.x + r.w / 2) * S, (plan.wallHeight - 150) * S, (r.y + r.h / 2) * S]}>
@@ -303,7 +369,7 @@ function Railing({ plan, r }: { plan: Plan; r: Room }) {
 
 /** First-person walk: eye height 1.6 m, drag to look, WASD / arrow keys to move, walls and shut
  *  doors stop you, F opens or closes the nearest door. */
-function WalkControls({ plan, start, doors }: { plan: Plan; start: THREE.Vector3; doors: DoorState }) {
+function WalkControls({ plan, start, doors,route,motion,dot,stopped }: { route:Route;motion:React.RefObject<Motion>;dot:React.RefObject<SVGCircleElement|null>;stopped:()=>void; plan: Plan; start: THREE.Vector3; doors: DoorState }) {
   const { camera, gl } = useThree();
   const yaw = React.useRef(0), pitch = React.useRef(0), keys = React.useRef(new Set<string>());
   const live = React.useRef(doors);
@@ -311,7 +377,7 @@ function WalkControls({ plan, start, doors }: { plan: Plan; start: THREE.Vector3
   React.useEffect(() => {
     camera.position.copy(start); camera.rotation.order = "YXZ";
     const el = gl.domElement; let drag: { x: number; y: number } | null = null;
-    const down = (e: PointerEvent) => { drag = { x: e.clientX, y: e.clientY }; };
+    const down = (e: PointerEvent) => { if(motion.current.playing) stopped(); drag = { x: e.clientX, y: e.clientY }; };
     const move = (e: PointerEvent) => {
       if (!drag) return;
       yaw.current -= (e.clientX - drag.x) * 0.005; pitch.current = Math.max(-1.2, Math.min(1.2, pitch.current - (e.clientY - drag.y) * 0.005));
@@ -328,14 +394,28 @@ function WalkControls({ plan, start, doors }: { plan: Plan; start: THREE.Vector3
       }
       keys.current.add(k);
     };
+    const blur=()=>{keys.current.clear();motion.current.forward=false;drag=null;};
+    window.addEventListener("blur",blur);
     const ku = (e: KeyboardEvent) => keys.current.delete(e.key.toLowerCase());
     el.addEventListener("pointerdown", down); window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
     window.addEventListener("keydown", kd); window.addEventListener("keyup", ku);
-    return () => { el.removeEventListener("pointerdown", down); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("keydown", kd); window.removeEventListener("keyup", ku); };
-  }, [camera, gl, start]);
+    return () => { window.removeEventListener("blur",blur); el.removeEventListener("pointerdown", down); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("keydown", kd); window.removeEventListener("keyup", ku); };
+  }, [camera, gl, start,plan,motion,stopped]);
   useFrame((_, dt) => {
     const k = keys.current, v = 1.4 * Math.min(dt, 0.05);
-    const f = (k.has("w") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0);
+    const state=motion.current;
+    dot.current?.setAttribute("cx",String(camera.position.x/S));
+    dot.current?.setAttribute("cy",String(camera.position.z/S));
+    if(route.path.length && (state.playing || state.jump!==undefined)){
+      const len=route.duration;
+      state.distance=state.jump ?? Math.min(len,state.distance+Math.min(.1,dt)*1000);
+      state.jump=undefined;
+      pose(camera,route,state.distance);
+      yaw.current=camera.rotation.y; pitch.current=camera.rotation.x;
+      if(state.distance>=len) stopped();
+      return;
+    }
+    const f = (state.forward || k.has("w") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0);
     const r = (k.has("d") || k.has("arrowright") ? 1 : 0) - (k.has("a") || k.has("arrowleft") ? 1 : 0);
     if (k.has("q")) yaw.current += 1.5 * Math.min(dt, 0.05);
     if (k.has("e")) yaw.current -= 1.5 * Math.min(dt, 0.05);
@@ -343,9 +423,7 @@ function WalkControls({ plan, start, doors }: { plan: Plan; start: THREE.Vector3
       const nx = camera.position.x + (-Math.sin(yaw.current) * f + Math.cos(yaw.current) * r) * v;
       const nz = camera.position.z + (-Math.cos(yaw.current) * f - Math.sin(yaw.current) * r) * v;
       const shut = live.current.shut;
-      // slide along a wall when the straight step is blocked; if a door was shut on you, step free
-      const stuck = !canStand(plan, camera.position.x / S, camera.position.z / S, shut);
-      if (stuck || canStand(plan, nx / S, nz / S, shut)) { camera.position.x = nx; camera.position.z = nz; }
+      if (canStand(plan, nx / S, nz / S, shut)) { camera.position.x = nx; camera.position.z = nz; }
       else if (canStand(plan, nx / S, camera.position.z / S, shut)) camera.position.x = nx;
       else if (canStand(plan, camera.position.x / S, nz / S, shut)) camera.position.z = nz;
     }
@@ -381,7 +459,8 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
   const iso = mode === "iso";
   const az = Math.PI / 4, el = (35 * Math.PI) / 180;
   const camPos: [number, number, number] = [center.x + radius * Math.cos(el) * Math.sin(az), radius * Math.sin(el), center.z + radius * Math.cos(el) * Math.cos(az)];
-  const lights = plan.lights.slice(0, 14);
+  const [mood,setMood]=React.useState<Mood>("Day");
+  const scene=moods[mood];
   const walk = mode === "walk";
   const [shut, setShut] = React.useState<ReadonlySet<string>>(() => new Set());
   const doors = React.useMemo<DoorState>(() => ({ shut, toggle: (id) => setShut((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; }) }), [shut]);
@@ -393,40 +472,68 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
   const storeys = [...stack.map((p, i) => ({ base: bases[i], height: p.wallHeight })), { base: lift / S, height: plan.wallHeight }, ...ups.map((p, i) => ({ base: upBases[i], height: p.wallHeight }))];
   const frame: ElevationFrame = React.useMemo(() => elevationFrame(fp, plan.facing ?? "s"), [fp.x, fp.y, fp.w, fp.h, plan.facing]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalH = (storeys[storeys.length - 1].base + storeys[storeys.length - 1].height + SLAB) * S + 1.1;
-  const front = React.useMemo(() => frontCamera(frame, totalH), [frame, totalH]);
+  const [aspect,setAspect]=React.useState(1.25);
+  const front = React.useMemo(() => frontCamera(frame, totalH, aspect), [frame, totalH, aspect]);
   const style = facadeOf(plan.facade);
+  const presentationDoors=React.useMemo<DoorState>(()=>({shut:new Set(plan.openings.filter(o=>o.kind==="door").map(o=>o.id)),toggle:()=>{}}),[plan]);
   const wrap = React.useRef<HTMLDivElement>(null);
+  React.useEffect(()=>{
+    if(!wrap.current || !elev)return;
+    const observer=new ResizeObserver(([entry])=>{
+      const {width,height}=entry.contentRect;
+      if(width&&height)setAspect(width/height);
+    });
+    observer.observe(wrap.current);
+    return ()=>observer.disconnect();
+  },[elev]);
   const saveImage = () => {
     const c = wrap.current?.querySelector("canvas"); if (!c) return;
     const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = "front-elevation.png"; document.body.appendChild(a); a.click(); a.remove();
   };
-  const start = React.useMemo(() => {
-    const inside = plan.rooms.filter((r) => !isOutdoor(r));
-    const big = (inside.length ? inside : plan.rooms).slice().sort((a, b) => b.w * b.h - a.w * a.h)[0];
-    return big ? new THREE.Vector3((big.x + big.w / 2) * S, 1.6, (big.y + big.h / 2) * S) : new THREE.Vector3(center.x, 1.6, center.z);
-  }, [plan.rooms, center]);
+  const route=React.useMemo(()=>walk ? walkRoute(plan,shut) : null,[walk,plan,shut]);
+  const start=React.useMemo(()=>{
+    const p=route?.path[0];
+    return p ? new THREE.Vector3(p.x*S,1.6,p.y*S) : new THREE.Vector3(center.x,1.6,center.z);
+  },[route,center]);
+  const dot=React.useRef<SVGCircleElement>(null);
+  const motion=React.useRef<Motion>({distance:0,playing:false,forward:false});
+  const [playing,setPlaying]=React.useState(false);
+  const stopped=React.useCallback(()=>{motion.current.playing=false;setPlaying(false);},[setPlaying]);
+  React.useEffect(()=>{motion.current={distance:0,playing:false,forward:false};stopped();},[route,stopped]);
+  const jumpTo=(ms:number)=>{
+    if(!route)return;
+    stopped();
+    motion.current.jump=ms;
+  };
 
   return (
     <div ref={wrap} className={`relative ${className ?? "h-full w-full"}`} data-testid="plan-3d" data-mode={mode}>
-      <Canvas shadows gl={{ preserveDrawingBuffer: true, antialias: true, toneMapping: THREE.ACESFilmicToneMapping }} dpr={[1, 2]} onPointerMissed={() => onSelect?.(null)}>
-        <color attach="background" args={[elev ? "#cfdde8" : "#14141a"]} />
+      <Canvas frameloop={walk?"always":"demand"} shadows={{type:THREE.PCFShadowMap}} gl={{ preserveDrawingBuffer: true, antialias: true, toneMapping: THREE.ACESFilmicToneMapping }} dpr={[1, walk?1.2:1.5]} onPointerMissed={() => onSelect?.(null)}>
+        <color attach="background" args={[elev || walk ? scene.sky : "#14141a"]} />
+        {elev && <mesh position={[center.x,0,center.z]}>
+          <sphereGeometry args={[190,40,24]}/>
+          <shaderMaterial side={THREE.BackSide} depthWrite={false}
+            uniforms={{zenith:{value:new THREE.Color(scene.sky)},horizon:{value:new THREE.Color(mood==="Night"?"#46516a":mood==="Evening"?"#efa675":"#fff3df")}}}
+            vertexShader="varying float h; void main(){ h=normalize(position).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}"
+            fragmentShader={"varying float h; uniform vec3 zenith; uniform vec3 horizon; void main(){gl_FragColor=vec4(mix(horizon,zenith,smoothstep(-0.04,0.38,h)),1.0);\n#include <colorspace_fragment>\n}"}/>
+        </mesh>}
         {elev
           ? <PerspectiveCamera key="elev" makeDefault position={front.position.toArray()} fov={35} near={0.05} far={600} />
           : iso
           ? <OrthographicCamera makeDefault position={camPos} zoom={Math.min(1400 / (Math.max(fp.w, fp.h) * S * 1.4), 120)} near={-200} far={500} />
           : <PerspectiveCamera makeDefault position={walk ? [start.x, start.y, start.z] : camPos} fov={walk ? 70 : 42} near={0.05} far={500} />}
-        {walk ? <WalkControls plan={plan} start={start} doors={doors} />
-          : elev ? <OrbitControls key="elev" target={front.target} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} minAzimuthAngle={front.azimuth - 1.1} maxAzimuthAngle={front.azimuth + 1.1} />
+        {route ? <WalkControls plan={plan} start={start} doors={doors} route={route} motion={motion} dot={dot} stopped={stopped} />
+          : elev ? <OrbitControls key="front-orbit" target={front.target} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} minAzimuthAngle={front.azimuth - 1.1} maxAzimuthAngle={front.azimuth + 1.1} />
           : <OrbitControls target={center} makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} />}
-        <Env />
-        <hemisphereLight args={["#ffffff", "#5a5048", 0.5]} />
-        <directionalLight position={[center.x + 12, 22, center.z + 8]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004}
+        <Env mood={mood}/>
+        <hemisphereLight args={["#ffffff", "#5a5048", scene.fill]} />
+        <directionalLight position={[center.x + 12, 22, center.z + 8]} intensity={scene.sun} castShadow shadow-mapSize={walk?[1024,1024]:[2048,2048]} shadow-bias={-0.0004}
           shadow-camera-left={-radius} shadow-camera-right={radius} shadow-camera-top={radius} shadow-camera-bottom={-radius} shadow-camera-near={1} shadow-camera-far={80} />
-        {!iso && !elev && lights.map((l) => <pointLight key={l.id} position={[l.x * S, lift + Math.min(l.mountH, plan.wallHeight - 100) * S, l.y * S]} intensity={l.lumens / 900} distance={7} decay={2} color={l.cct < 3500 ? "#ffd9a8" : "#f4f1ff"} />)}
+        {!iso && (!elev || mood!=="Day") && <LocalLights plan={plan} lift={lift} mood={mood} walk={walk}/>}
 
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[center.x, -0.03, center.z]} receiveShadow>
-          <planeGeometry args={[fp.w * S + 20, fp.h * S + 20]} />
-          <meshStandardMaterial color={elev ? "#7f9466" : "#25252c"} roughness={1} />
+          <planeGeometry args={[elev?320:fp.w * S + 20, elev?320:fp.h * S + 20]} />
+          <meshStandardMaterial color={elev ? "#777368" : "#25252c"} roughness={1} />
         </mesh>
         {stack.map((p, i) => (
           <group key={`below-${i}`} position={[0, bases[i] * S, 0]}>
@@ -438,8 +545,12 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
           </group>
         ))}
         <group position={[0, lift, 0]}>
-          <PlanModel plan={plan} highlightIds={highlightIds} selectedId={selectedId} onPick={pick} height={height} wallsCut={wallsCut} doors={doors} />
+          <PlanModel plan={plan} highlightIds={highlightIds} selectedId={selectedId} onPick={pick} height={height} wallsCut={wallsCut} doors={elev?presentationDoors:doors} />
         </group>
+        {walk && plan.rooms.filter(r=>!isOutdoor(r)&&!isUnbuilt(r)).map(r=>
+          <mesh key={"roof-"+r.id} position={[(r.x+r.w/2)*S,(plan.wallHeight-10)*S,(r.y+r.h/2)*S]} rotation={[Math.PI/2,0,0]} receiveShadow>
+            <planeGeometry args={[r.w*S,r.h*S]}/><meshStandardMaterial color="#f1ede7" roughness={.94}/>
+          </mesh>)}
         {elev && (
           <>
             {[...storeys.slice(stack.length)].map((st, i) => (
@@ -448,7 +559,7 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
               </mesh>
             ))}
             {ups.map((p, i) => <group key={`above-${i}`} position={[0, upBases[i] * S, 0]}><PlanModel plan={p} height={p.wallHeight} /></group>)}
-            <FacadeDressing frame={frame} levels={storeys} slab={SLAB} style={style} colors={facadeColors(style, plan.facadeDesign)} materials={plan.facadeDesign?.materials} />
+            <FacadeDressing lanes={frontAccess(stack[0]??plan)} concept={composeFront([...stack,plan,...ups],style,plan.facadeDesign?.concept)} frame={frame} levels={storeys} slab={SLAB} style={style} colors={facadeColors(style, plan.facadeDesign)} materials={plan.facadeDesign?.materials} />
             {storeys.map((st, i) => {
               const at = frame;
               const c = Math.cos(at.turn), sn = Math.sin(at.turn), lx = at.width / 2 + 0.9, lz = at.depth / 2;
@@ -461,12 +572,12 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
             <ElevationShot frame={frame} totalH={totalH} />
           </>
         )}
-        {!elev && plan.rooms.filter((r) => r.w > 1500 && r.h > 1500).map((r) => (
+        {!walk && !elev && !wallsCut && plan.rooms.filter((r) => r.w > 1500 && r.h > 1500).map((r) => (
           <Html key={`lbl-${r.id}`} portal={labels} position={[(r.x + r.w / 2) * S, lift + 0.05, (r.y + r.h / 2) * S]} center zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
             <span className="whitespace-nowrap rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">{r.name}</span>
           </Html>
         ))}
-        <Exporter center={center} radius={radius} plan={plan} />
+        <Exporter route={route} center={center} radius={radius} plan={plan} />
       </Canvas>
       <div ref={labels} className="pointer-events-none absolute inset-0 isolate overflow-hidden" />
       {elev && (
@@ -481,7 +592,31 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
           <button type="button" onClick={saveImage} className="shrink-0 rounded-md bg-black/60 px-2 py-1 text-[11px] font-medium text-white hover:bg-black/75" data-testid="elevation-save">Save image</button>
         </div>
       )}
-      {walk && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] text-white" data-testid="walk-help">Drag to look · W A S D or arrows to walk · Q / E to turn · Click a door or press F to open or close it</p>}
+      {!iso && <div className="absolute right-2 top-12 flex gap-1 rounded-xl bg-black/75 p-1 text-xs text-white" aria-label="Lighting scene">
+        {(Object.keys(moods) as Mood[]).map(m=><button key={m} aria-pressed={m===mood} className="rounded-lg px-2 py-2 aria-pressed:bg-white aria-pressed:text-black" onClick={()=>setMood(m)}>{m}</button>)}
+      </div>}
+      {route && <div className="absolute inset-x-2 bottom-3 flex flex-col items-center gap-2 text-xs text-white" data-testid="walk-help">
+        {route.path.length>0 && <svg className="pointer-events-none h-24 w-28 self-start rounded-xl bg-black/65 p-2" viewBox={[-200,-200,plan.width+400,plan.height+400].join(" ")} role="img" aria-label="Walking route">
+          {plan.rooms.filter(r=>!r.site).map(r=><rect key={r.id} x={r.x} y={r.y} width={r.w} height={r.h} stroke="#fff9" strokeWidth={100} fill="#ffffff17"/>)}
+          <polyline points={route.path.map(p=>p.x+","+p.y).join(" ")} fill="none" stroke="#ffe0aa" strokeWidth={165}/>
+          <circle ref={dot} r={Math.max(plan.width,plan.height)/28} fill="#6afccc"/>
+        </svg>}
+        <div className="flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl bg-black/80 p-1.5">
+          {route.path.length>1 ? <>
+            <button className="rounded-xl bg-white px-3 py-2 font-medium text-black" data-testid="play-tour" onClick={()=>{
+              if(playing){stopped();return;}
+              if(motion.current.distance>=route.duration)motion.current.distance=0;
+              motion.current.playing=true;setPlaying(true);
+            }}>{playing?"Pause":"Play tour"}</button>
+            <button className="p-2" onClick={()=>jumpTo(0)}>Restart</button>
+            <select aria-label="Visit a room" className="max-w-32 rounded-lg bg-neutral-800 p-2" value="" onChange={e=>jumpTo(Number(e.target.value))}>
+              <option disabled value="">Visit room</option>{route.stops.map(s=><option key={s.roomId} value={s.at+1100}>{s.name}</option>)}
+            </select></> : <span className="p-2">No continuous route</span>}
+          <button className="touch-none select-none rounded-lg bg-white/15 p-2" onPointerDown={e=>{stopped();e.currentTarget.setPointerCapture(e.pointerId);motion.current.forward=true;}} onLostPointerCapture={()=>{motion.current.forward=false;}}>Hold ↑</button>
+          <span className="hidden px-2 lg:block">Drag to look · WASD to move · F for doors</span>
+        </div>
+        {!!route.skipped.length && <p className="rounded-lg bg-black/75 p-1">No clear path to {route.skipped.join(", ")}</p>}
+      </div>}
     </div>
   );
 }
@@ -524,5 +659,13 @@ export function requestRenders(px: 2048 | 4096): Promise<string[]> {
   return new Promise((resolve) => window.dispatchEvent(new CustomEvent("ng:render", { detail: { px, resolve } })));
 }
 export function requestFlythrough(): Promise<Blob | null> {
-  return new Promise((resolve) => window.dispatchEvent(new CustomEvent("ng:flythrough", { detail: { resolve } })));
+  return new Promise(resolve=>{
+    let attempts=0;
+    const send=()=>{
+      const detail={resolve,handled:false};
+      window.dispatchEvent(new CustomEvent("ng:flythrough",{detail}));
+      if(!detail.handled){ if(++attempts<80)setTimeout(send,125);else resolve(null); }
+    };
+    send();
+  });
 }

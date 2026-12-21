@@ -58,6 +58,7 @@ export type Furniture = {
   params?: Record<string, number | string>;
   rug?: { patternId: string };
   /** Catalogue product (manufacturer API) when placed from the live catalogue. */
+  generated?: boolean;
   sku?: { brand: string; code: string; price: number; leadDays: number; name?: string; url?: string };
   revision?: string;
   locked?: boolean;
@@ -428,9 +429,10 @@ export function unreachableRooms(plan: Plan): Room[] {
   if (!usable.length) return [];
   const adj = roomGraph(plan);
   const entry = plan.openings.find((o) => o.entrance)?.roomId;
-  const seeds = usable.filter((r) => r.id === entry || r.kind === "stair" || r.kind === "passage");
-  const start = seeds.length ? seeds : [usable[0]];
-  const seen = new Set(start.map((r) => r.id));
+  // One route origin per floor. Seeding every corridor hides disconnected wings.
+  const start = usable.find(r=>r.id===entry) ?? usable.find(r=>r.kind==="stair") ??
+    usable.find(r=>r.kind==="living") ?? usable.find(r=>r.kind==="passage") ?? usable[0];
+  const seen = new Set([start.id]);
   const queue = [...seen];
   while (queue.length) {
     const id = queue.shift()!;
@@ -501,7 +503,13 @@ const solid = (f: Furniture) => f.kind !== "rug" && !isMounted(f.kind);
 
 export function blockers(plan: Plan, roomId: string, exceptId?: string): Rect[] {
   const out: Rect[] = plan.furniture.filter((f) => f.roomId === roomId && f.id !== exceptId && solid(f));
-  for (const o of plan.openings) out.push(...doorClearRects(plan, o));
+  for (const o of plan.openings) {
+    out.push(...doorClearRects(plan, o));
+    const g = o.kind === "door" ? openingGeom(plan, o) : null;
+    if (g) out.push(g.horiz
+      ? {x:g.x1 + o.width/2 - 150,y:g.y1 - 950,w:300,h:1900}
+      : {x:g.x1 - 950,y:g.y1 + o.width/2 - 150,w:1900,h:300});
+  }
   return out;
 }
 
@@ -509,7 +517,13 @@ export function fitsAt(plan: Plan, f: Rect & { id?: string; kind?: FurnitureKind
   if (f.x < room.x - 0.5 || f.y < room.y - 0.5 || f.x + f.w > room.x + room.w + 0.5 || f.y + f.h > room.y + room.h + 0.5) return false;
   if (f.kind === "rug") return true;
   // a piece hung on the wall is above head height: you walk under it, but a door leaf must not swing into it
-  if (f.kind && isMounted(f.kind)) return !plan.openings.some((o) => { const s = doorSwingRect(plan, o); return s && overlapRect(s, f); });
+  if (f.kind && isMounted(f.kind)) return !plan.openings.some(o=>{
+    const g=openingGeom(plan,o), swing=doorSwingRect(plan,o);
+    if(swing && overlapRect(swing,f)) return true;
+    if(g && o.kind==="door" && overlapRect(f,g.horiz ? {x:g.x1+o.width/2-150,y:g.y1-950,w:300,h:1900} : {x:g.x1-950,y:g.y1+o.width/2-150,w:1900,h:300})) return true;
+    if(!g || (o.kind==="window" && f.kind==="curtain")) return false;
+    return overlapRect({x:g.x1-10,y:g.y1-10,w:g.x2-g.x1+20,h:g.y2-g.y1+20},f);
+  });
   return !blockers(plan, room.id, f.id).some((b) => overlapRect(b, f));
 }
 
@@ -700,6 +714,10 @@ export function sampleImagePlan(imageSrc?: string): Plan {
   add("bed", "bed2"); add("bed", "master"); add("bed", "bed3"); add("wardrobe", "master");
   add("sofa", "living"); add("coffee-table", "living"); add("dining-table", "dining"); add("car", "porch");
   for (const r of plan.rooms) if (!isOutdoor(r)) plan.lights.push({ id: uid("l"), roomId: r.id, x: r.x + r.w / 2, y: r.y + r.h / 2, kind: "ceiling", lumens: r.kind === "kitchen" ? 2400 : 1600, beam: 120, cct: 3000, mountH: plan.wallHeight });
+  // Stable identifiers for the bundled preview across server and client rendering.
+  plan.furniture.forEach((item,i)=>{item.id="sample-f-"+i;item.generated=true;});
+  plan.openings.forEach((o,i)=>{o.id="sample-o-"+i;});
+  plan.lights.forEach((l,i)=>{l.id="sample-l-"+i;});
   if (imageSrc) plan.underlay = { src: imageSrc, x: -PX.x0 * sx, y: -PX.y0 * sy, w: 447 * sx, h: 447 * sy, opacity: 0.35 };
   return plan;
 }

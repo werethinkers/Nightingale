@@ -64,7 +64,7 @@ describe("contract matches the app", () => {
     expect(MODELS.slice(0, first < 0 ? MODELS.length : first).every((m) => m.tier === "fast")).toBe(true);
     expect(MODELS.filter((m) => m.tier === "best").every((m) => m.input > d.input)).toBe(true);
     expect(SYSTEM_INSTRUCTION).toMatch(/Nightingale/);
-    expect(Object.keys(SCHEMAS).sort()).toEqual(["elevation", "interior", "layout", "planning", "repair"]);
+    expect(Object.keys(SCHEMAS).sort()).toEqual(["elevation", "interior", "layout", "planning", "refine_brief", "repair"]);
   });
 });
 
@@ -294,7 +294,9 @@ describe("New design runs the whole house through Gemini", () => {
     const tasks: string[] = [];
     // byTask answers an unknown task with an empty envelope, so the layout stage has nothing usable
     const call: Caller = async (body) => { tasks.push(body.task as string); return byTask(body); };
-    const r = await designHouse(DEFAULT_BRIEF, levels, gen.report, { call, ledger: () => {}, onStep: (s) => steps.push(s) });
+    // Use the same deliberately weak baseline as the successful layout case.
+    // A fallback now has to beat the original, too.
+    const r = await designHouse(DEFAULT_BRIEF, levels, poorDraft, { call, ledger: () => {}, onStep: (s) => steps.push(s) });
     expect(steps).toEqual(["layout", "engine", "plan", "interior", "facade"]);
     expect(r.builtFrom).toBe("gemini");
     expect(r.done).toEqual(["plan", "interior", "facade"]);

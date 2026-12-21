@@ -14,7 +14,6 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Bath, BedDouble, BookOpen, Check, ChevronDown, ChevronLeft, Download, LayoutGrid, RotateCcw, Lightbulb, Minus, Pencil, Plus, Shirt, Sun, Upload, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Logo } from "@/components/logo";
 import { OptionCard, Pills, Counter, Chips, Check2, Switch, PictureCard } from "@/components/studio/wizard-controls";
 import { RoomArt, Avatar, type ArtKind } from "@/components/studio/wizard-art";
 import { PlotMap, Building, cycleNeighbour } from "@/components/studio/wizard-plot";
@@ -35,12 +34,9 @@ import { RATE_CARDS } from "@/lib/library";
 import { MM_PER_FT, formatFtIn } from "@/lib/units";
 import type { Plan, Side } from "@/lib/plan";
 import { cn } from "@/lib/utils";
-import { supabase } from "@/lib/supabase";
-import { useStudio } from "@/lib/store";
-import { designHouse, houseNote, modelsFor, QUALITIES, type HouseStep, type Quality } from "@/lib/design-ai/client";
+import { PlanChoices } from "./plan-choices";
 import { logError } from "@/lib/error-log";
 import { readRequirementsFile } from "@/lib/requirements-file";
-import { clientBrief } from "@/lib/design-ai/client-brief";
 
 const EASE = [0.23, 1, 0.32, 1] as const;
 
@@ -118,47 +114,9 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
   const gen = useGenerated(req);
   const fits = gen.plans.length > 0 && gen.report.ok;
 
-  // Gemini plans the house first (rooms, sizes, links), the engine builds every floor from that plan, then
-  // Gemini designs the interiors and the facade on it. Signed out, or if Gemini cannot plan, the engine builds
-  // from the brief alone; "Skip" keeps whatever is done so far.
-  const build = React.useCallback(async (step: (s: HouseStep | "engine" | "model") => void, latest: { levels: Plan[]; report: GenReport }, stopped: () => boolean) => {
-    if (!fits) return null;
-    latest.levels = gen.plans; latest.report = gen.report;
-    let note: { ok: boolean; text: string; issues?: string[] };
-    let signedIn = false;
-    try { signedIn = !!(await supabase().auth.getSession()).data.session; } catch { signedIn = false; }
-    if (!signedIn || !gen.report.brief) {
-      step("engine");
-      note = !signedIn
-        ? { ok: false, text: "Gemini did not plan this house because you are not signed in, so the engine built it from your brief. Sign in, then use the Design assistant to have Gemini plan the rooms, the interiors and the facade." }
-        : { ok: false, text: "Gemini did not run: the plan had no brief to work from." };
-    } else {
-      const studio = useStudio.getState();
-      // everything the client told us goes to Gemini with the brief, so it designs for this family
-      const brief = { ...gen.report.brief, client: clientBrief(req) };
-      const report = { ...gen.report, brief };
-      latest.report = report;
-      const run = await designHouse(brief, gen.plans, report, {
-        project: studio.cloudId ?? gen.plans[0]?.name, stopped, models: modelsFor(readQuality()),
-        onStep: (s, levels, report) => { latest.levels = levels; latest.report = report; step(s); },
-      });
-      latest.levels = run.levels; latest.report = run.report;
-      note = houseNote(run);
-    }
-    step("model");
-    return note;
-  }, [fits, gen, req]);
-
-  const finish = React.useCallback((levels: Plan[], report: GenReport, note: { ok: boolean; text: string; issues?: string[] } | null) => {
-    setGenerating(false);
-    if (note && !note.ok) logError("design", note.text, note.issues?.slice(0, 5).join(" · "));
-    if (!fits || !levels.length) return;
-    const generated = { ...gen, plans: levels, report };
-    onDone(levels, report, { text: requirementsHtml(req, { generated }), fileName: requirementsFileName(req, "html"), type: "text/html;charset=utf-8" });
-    useStudio.getState().setAiNote(note);
-  }, [req, gen, fits, onDone]);
-
-  if (generating) return <Generating floors={req.floors} run={build} onDone={finish} />;
+  if (generating) return <PlanChoices req={req} gen={gen} back={()=>setGenerating(false)} accept={generated=>{
+    onDone(generated.plans,generated.report,{text:requirementsHtml(req,{generated}),fileName:requirementsFileName(req,"html"),type:"text/html;charset=utf-8"});
+  }} />;
 
   return (
     <div className="flex min-h-[22rem] flex-1 flex-col" data-testid="guided-flow" data-step={cur.id}>
@@ -193,7 +151,7 @@ export function GuidedFlow({ req, setReq, startAt = 0, onExit, onDone }: {
           ? <span className="flex gap-2">
               <Button variant="outline" onClick={() => downloadText(requirementsHtml(req, { generated: gen }), requirementsFileName(req, "html"), "text/html;charset=utf-8")} data-testid="download-requirements"><Download className="size-4" /><span className="hidden sm:inline">Download</span></Button>
               <Button variant="outline" onClick={() => downloadText(JSON.stringify(projectData(req, gen), null, 2), projectFileName(req), "application/json")} data-testid="download-json" aria-label="Download the project data"><Download className="size-4" /><span className="hidden sm:inline">Data</span></Button>
-              <Button onClick={() => setGenerating(true)} disabled={!fits} data-testid="generate">Generate plan and 3D</Button>
+              <Button onClick={() => setGenerating(true)} disabled={!fits} data-testid="generate">Compare plans</Button>
             </span>
           : <Button onClick={next} className="min-w-32 sm:min-w-40" data-testid="wizard-next">{cur.id === "understood" ? "Looks good, continue" : cur.id === "surroundings" ? "Yes, correct" : "Continue"}</Button>}
       </div>
@@ -1483,7 +1441,7 @@ function Review({ req: r, goTo, gen, setReq }: BodyProps) {
     <div className="space-y-3">
       {!fits && <FitPanel r={r} gen={gen} setReq={setReq} ok="" testId="gen-errors" />}
       {fits && !!(gen.report.smaller?.length || gen.report.advice?.length) && <FitPanel r={r} gen={gen} setReq={setReq} ok="" testId="gen-smaller" />}
-      <div className="rounded-xl border border-border bg-background/60 p-4"><QualityPicker /></div>
+      <div className="rounded-xl border border-border bg-background/60 p-4"><p className="text-sm">Compare layouts on this device first. You can request a Gemini layout in the next step.</p></div>
       <article className="rounded-xl border border-border bg-background/60 p-5" data-testid="requirements-doc">
         <header className="border-b border-border pb-4 text-center">
           <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-primary">Nightingale · Design brief</p>
@@ -1509,89 +1467,6 @@ function Review({ req: r, goTo, gen, setReq }: BodyProps) {
         ))}
       </article>
       <p className="text-[11px] text-muted-foreground">The download is a formatted brief that opens in any browser and prints well, with all of this, the room schedule and a drawing of every floor.</p>
-    </div>
-  );
-}
-
-/** How hard Gemini should think, remembered between designs so the two can be compared on the same brief. */
-const QUALITY_KEY = "nightingale:ai-quality";
-export function readQuality(): Quality {
-  try { return localStorage.getItem(QUALITY_KEY) === "best" ? "best" : "fast"; } catch { return "fast"; }
-}
-function QualityPicker() {
-  const [q, setQ] = React.useState<Quality>("fast");
-  React.useEffect(() => setQ(readQuality()), []);
-  const pick = (v: Quality) => { setQ(v); try { localStorage.setItem(QUALITY_KEY, v); } catch { /* private mode */ } };
-  return (
-    <div data-testid="ai-quality">
-      <p className="mb-1.5 text-xs font-medium text-muted-foreground">How hard should Gemini think?</p>
-      <div className="grid gap-2 @sm:grid-cols-2">
-        {QUALITIES.map((x) => (
-          <button key={x.id} type="button" onClick={() => pick(x.id)} data-testid={`quality-${x.id}`}
-            className={cn("rounded-lg border p-2.5 text-left text-xs", q === x.id ? "border-pink-500 bg-pink-500/10" : "border-border hover:bg-secondary")}>
-            <b className="text-sm">{x.label}</b>
-            <span className="block text-muted-foreground">{x.note}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-const GEN_STEPS: { id: HouseStep | "engine" | "model"; label: (floors: number) => string }[] = [
-  { id: "layout", label: (f) => `Gemini lays out ${f > 1 ? `all ${f} floors` : "the floor"} room by room` },
-  { id: "engine", label: () => "The engine checks every room against Vastu and NBC" },
-  { id: "interior", label: () => "Gemini furnishes every room" },
-  { id: "facade", label: () => "Gemini designs the facade" },
-  { id: "model", label: () => "Building the 3D model and cost" },
-];
-const AI_STEPS = new Set(["layout", "plan", "interior", "facade"]);
-type GenNote = { ok: boolean; text: string; issues?: string[] } | null;
-
-function Generating({ floors, run, onDone }: {
-  floors: number;
-  run: (step: (s: HouseStep | "engine" | "model") => void, latest: { levels: Plan[]; report: GenReport }, stopped: () => boolean) => Promise<GenNote>;
-  onDone: (levels: Plan[], report: GenReport, note: GenNote) => void;
-}) {
-  const [at, setAt] = React.useState(0);
-  const latest = React.useRef<{ levels: Plan[]; report: GenReport }>({ levels: [], report: null as unknown as GenReport });
-  const over = React.useRef(false);
-  const done = React.useRef(onDone);
-  React.useEffect(() => { done.current = onDone; });
-  const end = React.useCallback((note: GenNote) => {
-    if (over.current) return;
-    over.current = true;
-    done.current(latest.current.levels, latest.current.report, note);
-  }, []);
-  const mounted = React.useRef(true);
-  const started = React.useRef(false);
-  React.useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  React.useEffect(() => {
-    if (started.current) return; // one run, even when React mounts the effect twice in development
-    started.current = true;
-    // the room-sizes fallback shows on the same row as the layout it stands in for
-    run((s) => { if (mounted.current) setAt(Math.max(0, GEN_STEPS.findIndex((x) => x.id === (s === "plan" ? "layout" : s)))); }, latest.current, () => over.current || !mounted.current)
-      .then((note) => setTimeout(() => { if (mounted.current) end(note); }, 350))
-      .catch((e: unknown) => { if (mounted.current) end({ ok: false, text: `Gemini did not run (${(e as Error).message}). The engine's own plan is shown.` }); });
-  }, [run, end]);
-  const ai = AI_STEPS.has(GEN_STEPS[at]?.id ?? "");
-  return (
-    <div className="flex min-h-[22rem] flex-1 flex-col items-center justify-center gap-6 text-center" data-testid="generating">
-      <div className="grid size-20 place-items-center rounded-full bg-primary/15"><Logo className="size-10 animate-pulse" /></div>
-      <p className="text-lg font-semibold">Designing your home</p>
-      <div className="w-full max-w-xs space-y-2 text-left text-sm">
-        {GEN_STEPS.map((l, i) => (
-          <p key={l.id} className={cn("flex items-center gap-2", i < at ? "text-foreground" : i === at ? "text-foreground" : "text-muted-foreground")} data-testid={`gen-step-${l.id}`}>
-            {i < at ? <Check className="size-4 shrink-0 text-emerald-400" /> : i === at ? <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" /> : <span className="size-4 shrink-0 rounded-full border border-border" />}{l.label(floors)}
-          </p>
-        ))}
-      </div>
-      <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-secondary"><div className="h-full rounded-full bg-primary transition-all duration-300" style={{ width: `${Math.round((at / GEN_STEPS.length) * 100)}%` }} /></div>
-      {ai && (
-        <Button variant="ghost" size="sm" onClick={() => end({ ok: false, text: "You skipped the rest of the Gemini design. Anything it finished before that is kept; the Design assistant can run the rest." })} data-testid="gen-skip">
-          Skip Gemini and open the plan
-        </Button>
-      )}
     </div>
   );
 }

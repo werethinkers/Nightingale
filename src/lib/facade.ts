@@ -27,6 +27,7 @@ export function facadeDefaults(style: FacadeStyle): Record<FacadeSurface, string
 
 /** The facade the design layer chose: one treatment, a colour (and matched material) for each surface. */
 export type FacadeDesign = {
+  concept?: FacadeConcept;
   style: FacadeStyle;
   colors: Partial<Record<FacadeSurface, string>>;
   materials?: Partial<Record<FacadeSurface, string>>;

@@ -47,7 +47,7 @@ function Result({ run }: { run: Run }) {
 }
 
 export function DesignAssistant() {
-  const { plan, levels, levelIndex, genReport, requirements, setLevels, replaceLevels, cloudId, aiNote } = useStudio();
+  const { plan, levels, levelIndex, genReport, requirements, setLevels, replaceLevels, cloudId, aiNote,selectedId } = useStudio();
   const [model, setModel] = React.useState(DEFAULT_MODEL);
   const [ledger, setLedger] = React.useState<CallRecord[]>([]);
   const [plan1, setPlan1] = React.useState<Run>({ busy: false });
@@ -55,16 +55,23 @@ export function DesignAssistant() {
   const [front, setFront] = React.useState<Run>({ busy: false });
   React.useEffect(() => setLedger(readLedger()), [aiNote]);
   const all = (): Plan[] => (levels ? levels.map((l, i) => (i === levelIndex ? plan : l)) : [plan]);
-  const opts = { model, project: cloudId ?? plan.name };
+  const opts = { model, economy:true, project: cloudId ?? undefined };
+  const selectedRoom=plan.rooms.find(r=>r.id===selectedId || r.id===plan.furniture.find(f=>f.id===selectedId)?.roomId);
+  const assertCurrent=()=>{
+    const s=useStudio.getState();
+    if(s.plan!==plan || s.levels!==levels || s.levelIndex!==levelIndex)throw new Error("Your plan changed while the request was running. Your latest edits were kept.");
+  };
   const done = () => setLedger(readLedger());
   const spent = (rs: CallRecord[]) => formatInr(rs.reduce((s, r) => s + r.inr, 0));
 
   async function doPlan() {
     const brief = genReport?.brief;
     if (!brief) return setPlan1({ busy: false, error: "Room sizing works on a house made in New design in this session. Make the house there first." });
+    if(all().some(p=>p.furniture.some(f=>f.locked || !!f.sku || !f.generated)))return setPlan1({busy:false,error:"This layout has locked, purchased or manually placed furniture. Keep this version and start a new design for a different floor plan."});
     setPlan1({ busy: true });
     try {
       const r = await planRooms(brief, all(), genReport, opts);
+      assertCurrent();
       if (r.generated) setLevels(r.generated.plans, r.generated.report, requirements);
       setPlan1({ busy: false, error: r.error ?? (r.generated ? undefined : "The answer could not be used, so nothing changed."), note: r.env ? `${r.env.result.concept} Rooms resized: ${r.env.result.rooms.length}. Cost ${spent(r.records)}.` : undefined, recs: r.env?.recommendations, conflicts: r.env?.conflicts, issues: r.errors });
     } catch (e) { setPlan1({ busy: false, error: (e as Error).message }); }
@@ -73,7 +80,8 @@ export function DesignAssistant() {
   async function doInterior() {
     setInner({ busy: true });
     try {
-      const r = await designInteriors(all(), { ...opts, style: plan.style, city: plan.city, brief: genReport?.brief });
+      const r = await designInteriors(all(), { ...opts, only:[levelIndex],roomIds:selectedRoom?[selectedRoom.id]:undefined, style: plan.style, city: plan.city, brief: genReport?.brief });
+      assertCurrent();
       if (r.floors.some((f) => f.log)) replaceLevels(r.levels, "Design assistant: interiors");
       const placed = r.floors.reduce((s, f) => s + (f.log ? f.log.placed.length + f.log.resized.length + f.log.fallback.length : 0), 0);
       const failed = r.floors.flatMap((f) => f.log?.failed ?? []);
@@ -93,6 +101,7 @@ export function DesignAssistant() {
     try {
       const pal = Object.values(plan.palette).filter((p) => p.hex && p.role).map((p, i) => ({ id: `H${i + 1}`, role: p.role!, hex: p.hex!, cat: "paint" }));
       const r = await designFacade(all(), { ...opts, style: plan.facade, palette: pal, brief: genReport?.brief });
+      assertCurrent();
       if (r.levels) replaceLevels(r.levels, "Design assistant: facade");
       setFront({ busy: false, error: r.error ?? (r.levels ? undefined : "The answer could not be used, so nothing changed."), note: r.env ? `${r.env.result.style}, ${r.env.result.surfaces.length} surfaces coloured. Cost ${spent(r.records)}.` : undefined, recs: r.env?.recommendations, conflicts: r.env?.conflicts, issues: r.errors });
     } catch (e) { setFront({ busy: false, error: (e as Error).message }); }
@@ -120,8 +129,8 @@ export function DesignAssistant() {
         <Result run={plan1} />
       </Item>
       <Item icon={Sofa} title="Design interiors" summary="colours, furniture, lights">
-        <p className="text-muted-foreground">One palette for the whole house, then furniture, lights and AC sizes for every floor. Replaces the furniture and lights in the rooms it designs; undo brings them back.</p>
-        <Button size="sm" disabled={busy} onClick={doInterior} data-testid="ai-interior">Design interiors</Button>
+        <p className="text-muted-foreground">One Gemini request for {selectedRoom?.name??"the current floor"}. Select a room to limit the scope. Manual and locked furniture stays in place.</p>
+        <Button size="sm" disabled={busy} onClick={doInterior} data-testid="ai-interior">Design {selectedRoom?.name??"this floor"}</Button>
         <Result run={inner} />
       </Item>
       <Item icon={Building2} title="Design facade" summary="front elevation">

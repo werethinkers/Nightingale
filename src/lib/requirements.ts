@@ -335,10 +335,10 @@ export function toBrief(r: Requirements): HomeBrief {
   // to the layout
   const GREEN = ["Garden", "Terrace garden", "Sit-out"];
   const wants: Connection[] = r.connections.map((c) => ({ ...c }));
-  if (r.mandir && r.mandirPrefs.nearGarden && !wants.some((c) => [c.a, c.b].includes("Mandir") && [c.a, c.b].some((n) => GREEN.includes(n))))
+  if (r.mandir && !(r.touched.includes("garden") && !r.garden) && r.mandirPrefs.nearGarden && !wants.some((c) => [c.a, c.b].includes("Mandir") && [c.a, c.b].some((n) => GREEN.includes(n))))
     wants.push({ a: "Mandir", b: "Garden", how: "direct" });
   const keyOf = (n: string) => (Object.keys(SPACE_CONN_NAME) as SpaceKey[]).find((k) => SPACE_CONN_NAME[k] === n);
-  if (wants.some((c) => c.how !== "apart" && (GREEN.includes(c.a) || GREEN.includes(c.b)))) {
+  if (!(r.touched.includes("garden") && !r.garden) && wants.some((c) => c.how !== "apart" && (GREEN.includes(c.a) || GREEN.includes(c.b)))) {
     const specs = floorSpecs(b);
     const custom = b.custom ? b.custom.map((f) => ({ ...f, spaces: [...f.spaces] })) : undefined;
     const has = (li: number, k: SpaceKey) => (custom ? custom[li]?.spaces : specs[li]?.spaces)?.includes(k) || (li === 0 && !custom && k === "garden" && b.garden);
@@ -535,7 +535,7 @@ export function fromBrief(b: HomeBrief, base: Requirements = DEFAULT_REQUIREMENT
     parking: b.parking, sitout: b.sitout, garden: b.garden, floorPlan: null,
     needs: { ...base.needs, wheelchair: b.wheelchair, wfh: b.study, elderly: base.needs.elderly || b.elderly > 0 },
     vastu: b.vastu ? (base.vastu === "none" ? "balanced" : base.vastu) : "none",
-    style: b.style,
+    style: b.style, loungeSeats:b.loungeSeats ?? base.loungeSeats, diningSeats:b.diningSeats ?? base.diningSeats,
     left: b.sideSetback ? "open" : base.left, right: b.sideSetback ? "open" : base.right,
   };
 }

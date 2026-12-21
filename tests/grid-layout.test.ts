@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildFromGrid, envelopeOf, normaliseRun } from "../src/lib/design-ai/grid";
 import { reportFor, roomProgramme, type HomeBrief } from "../src/lib/generator";
 import { layoutInput } from "../src/lib/design-ai/input";
-import { findGaps, findOverlaps, MIN_ROOM, isOutdoor, roomAreaSqm } from "../src/lib/plan";
+import { opensBetween, unreachableRooms, findGaps, findOverlaps, MIN_ROOM, isOutdoor, roomAreaSqm } from "../src/lib/plan";
 import { DEFAULT_REQUIREMENTS, syncFloorPlan, toBrief, type Requirements } from "../src/lib/requirements";
 import type { CellRoom, LayoutResult } from "../src/lib/design-ai/contract";
 
@@ -89,7 +89,8 @@ describe("the grid the design layer plans", () => {
     const g = buildFromGrid(b, packed(b));
     for (const p of g.plans) {
       expect(p.rooms.map((r) => r.name).filter((n) => /open space|open bay|open hall|leftover|spare/i.test(n) && !/side open space|rear open/i.test(n))).toHaveLength(0);
-      const shut = p.rooms.filter((r) => !isOutdoor(r) && !r.site && r.kind !== "passage" && !p.openings.some((o) => o.roomId === r.id && (o.kind === "door" || o.kind === "opening")));
+      const shut = p.rooms.filter((r) => !isOutdoor(r) && !r.site && r.kind !== "passage" && !p.openings.some((o) => o.kind !== "window" && (o.roomId === r.id || opensBetween(p,o)?.some(other=>other.id===r.id))));
+      expect(unreachableRooms(p).map(r=>r.name)).toEqual([]);
       expect(shut.map((r) => r.name)).toHaveLength(0);
     }
   });

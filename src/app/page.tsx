@@ -29,7 +29,7 @@ const features: BentoFeature[] = [
     ),
   },
   {
-    id: "generate", title: "Plan a home from a brief", description: "Answer a form or just say “3BHK on 30×40, east facing, parents live with us”. Rooms tile the plot exactly, with NBC and Vastu checks.", className: card,
+    id: "generate", title: "Compare home designs from one brief", description: "Answer a form or just say “3BHK on 30×40, east facing, parents live with us”. Rooms tile the plot exactly, with NBC and Vastu checks.", className: card,
     content: <div className="mt-4 grid grid-cols-4 gap-0.5 overflow-hidden rounded-xl border border-border text-[10px]">{["Parking", "Living", "Living", "Puja", "Bed 1", "Passage", "Dining", "Kitchen", "Toilet", "Passage", "Bed 2", "Utility"].map((r, i) => <span key={i} className="bg-secondary/60 px-1 py-2 text-center text-muted-foreground">{r}</span>)}</div>,
   },
   {
@@ -68,9 +68,9 @@ export default function Home() {
       <SiteHeader />
       <ReferralCapture />
       <Hero
-        badgeText="New: plan a whole home by voice, then walk through it in 3D"
+        badgeText="From a family brief to a 3D walkthrough"
         title={<>Design your home <span className="bg-gradient-to-r from-primary via-violet-300 to-accent bg-clip-text text-transparent">by talking to it</span></>}
-        subtitle="Describe the home or answer a few questions and get an exact floor plan. Change rooms, walls and furniture by voice, see it in real 3D with a live cost, export DXF and BOQ, and get client approval on WhatsApp."
+        subtitle="Describe your plot and how your family lives. Compare floor plans, choose a façade, furnish each room and walk through your design. Start on your device without using AI credits."
         primaryAction={{ label: "Plan my home", href: "/studio?new=1" }}
         secondaryAction={{ label: "Open the Studio", href: "/studio", icon: <Play className="size-3.5" /> }}
         footerNote="Free to try · No sign-up · Works in Chrome, Edge and Safari"

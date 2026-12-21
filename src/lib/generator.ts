@@ -7,6 +7,7 @@ import {
   opensBetween, unreachableRooms,} from "./plan";
 import { applyStyle, type StyleId } from "./styles";
 import { furnishPlan, type FurnishOpts } from "./furnish";
+import { roomLights } from "./interior-room";
 import { journeyProblems } from "./journeys";
 
 export type FloorCount = 1 | 2 | 3 | 4 | 5;
@@ -86,6 +87,8 @@ export type HomeBrief = {
   /** Sizes recommended for named rooms by the design layer: area in m², narrowest sides in mm. floor -1 is the
    *  basement, 0 the ground floor; no floor means that room on every floor. The layout still keeps NBC minimums. */
   roomSizes?: RoomSize[];
+  /** Alternative plan generated from the same room programme and site. */
+  arrangement?: "gather" | "retreat" | "mirror";
 };
 export type RoomSize = { name: string; floor?: number; area: number; minW?: number; minD?: number };
 export type ParkingAt = "ground" | "stilt" | "basement";
@@ -532,6 +535,17 @@ function ownCell(name: string): Cell {
 /** The room programme for one floor: front cells, public cells, private cells (bedrooms with their attached toilet next). */
 function programme(b: HomeBrief, li: number, alloc: FloorAlloc[]) {
   const p = programmeBase(b, li, alloc);
+  if (b.arrangement === "retreat") {
+    // Opposite end of the private band, keeping attached spaces with the bedroom.
+    const groups: Cell[][] = [];
+    for (const c of p.priv) {
+      if (!groups.length || c.kind==="bedroom") groups.push([]);
+      groups[groups.length-1].push(c);
+    }
+    p.priv = groups.reverse().flat();
+  } else if (b.arrangement === "gather") {
+    p.pub.sort((a,b)=>Number(b.kind==="dining")-Number(a.kind==="dining"));
+  }
   return b.roomSizes?.length ? { front: p.front.map((c) => sized(c, b, li)), pub: p.pub.map((c) => sized(c, b, li)), priv: p.priv.map((c) => sized(c, b, li)) } : p;
 }
 
@@ -1295,7 +1309,8 @@ function generateHomeOnce(input: HomeBrief): { plans: Plan[]; report: GenReport 
     const floorsRooms: Room[][] = laid.map((l) => world(l.local, mirror));
     return { mirror, floorsRooms, v: vastuScore(floorsRooms.flat(), W, H) };
   });
-  const pick = brief.vastu ? [...variants].sort((a, b) => b.v.score - a.v.score)[0] : variants[0];
+  const preferred = brief.vastu && variants[1].v.score > variants[0].v.score ? 1 : 0;
+  const pick = variants[brief.arrangement === "mirror" ? 1-preferred : preferred];
   const bhk = `${brief.bedrooms}BHK`;
   const plot = `${formatLen(brief.plotW)} × ${formatLen(brief.plotD)} ${({ n: "North", s: "South", e: "East", w: "West" })[brief.facing]}-facing`;
   const arches: string[] = [];
@@ -1347,29 +1362,13 @@ function generateHomeOnce(input: HomeBrief): { plans: Plan[]; report: GenReport 
     else parking.note += `, with the staff room and its toilet on the same level`;
   }
   // ---- checks ----
-  const checks: GenReport["checks"] = [];
-  for (const p of all) {
-    const gaps = findGaps(p), overlaps = findOverlaps(p);
-    checks.push({ label: `${p.name}: rooms tile the plot`, ok: !gaps.length && !overlaps.length, detail: gaps.length || overlaps.length ? `${gaps.length} gaps, ${overlaps.length} overlaps` : "no gaps, no overlaps" });
-    for (const r of p.rooms) {
-      const m = MIN_ROOM[r.kind];
-      if (!m || isOutdoor(r) || r.kind === "passage") continue;
-      const ok = roomAreaSqm(r) >= m.area - 0.005 && Math.min(r.w, r.h) >= m.side - 1;
-      if (!ok) checks.push({ label: `${r.name} meets NBC minimum`, ok, detail: `${roomAreaSqm(r).toFixed(2)} m², ${formatLen(Math.min(r.w, r.h))} across (needs ${m.area} m², ${formatLen(m.side)})` });
-    }
-    // a door, or the wide opening of an open kitchen onto the dining, both let you in
-    const unreached = p.rooms.filter((r) => !isOutdoor(r) && r.kind !== "passage" && !p.openings.some((o) => (o.kind === "door" || o.kind === "opening") && o.roomId === r.id));
-    checks.push({ label: `${p.name}: every room has a door`, ok: !unreached.length, detail: unreached.length ? unreached.map((r) => r.name).join(", ") : "all rooms reachable" });
-  }
-  if (all.length > 1) {
-    const key = (p: Plan) => p.rooms.filter((r) => r.kind === "stair" || r.name === "Lift").map((r) => `${r.name}:${r.x},${r.y},${r.w},${r.h}`).sort().join("|");
-    const aligned = all.every((p) => key(p) === key(all[0])) && !!key(all[0]);
-    checks.push({ label: `Stair${brief.lift ? " and lift" : ""} line up on all ${all.length} ${basePlan ? "levels" : "floors"}`, ok: aligned, detail: aligned ? "same position on every floor" : "the core moves between floors" });
-  }
+  const audited = reportFor(all, brief).checks.slice(1);
+  const checks = audited.filter(c => !c.soft);
+  for (const c of audited) if (c.soft && !c.ok) warnings.push(c.label + " — " + c.detail);
   if (brief.elderly > 0 && !flats && (brief.elderlyGround || F === 1) && !stiltAt(brief)) {
     const g = plans[0];
     const eb = g.rooms.find((r) => r.kind === "bedroom");
-    checks.push({ label: "Elderly-friendly ground-floor bedroom", soft: true, ok: !!eb, detail: eb ? `${eb.name}: 1000 mm door, attached toilet with grab bars noted, no steps` : "no ground-floor bedroom" });
+    checks.push({ label: "Elderly-friendly ground-floor bedroom", soft: true, ok: !!eb, detail: eb ? `${eb.name} on the ground floor. Verify door widths, toilet access and steps.` : "no ground-floor bedroom" });
     if (eb) g.notes?.push(`${eb.name}: use 1000 mm wide doors, anti-skid floor in the toilet, grab bars near the WC and shower, and a night light.`);
   }
   if (brief.wheelchair) plans[0].notes?.push("Wheelchair access: 1000 mm doors to rooms, 900 mm to toilets, a ramp at 1:12 beside the entrance steps.");
@@ -2144,7 +2143,7 @@ export function reportFor(plans: Plan[], input: HomeBrief): GenReport {
     checks.push({ label: `${p.name}: you can walk into every room`, ok: !unreached.length, detail: unreached.length ? `${unreached.map((r) => r.name).join(", ")} — no door or opening leads in` : "every room reachable from the entrance and the stair" });
     // a habitable room with no window has no light or air
     const dark = p.rooms.filter((r) => ["bedroom", "living", "dining", "kitchen", "study"].includes(r.kind) && !p.openings.some((o) => o.kind === "window" && o.roomId === r.id));
-    if (dark.length) checks.push({ label: `${p.name}: every habitable room has a window`, ok: false, detail: `${dark.map((r) => r.name).join(", ")} has no outside wall` });
+    if (dark.length) checks.push({ soft:true, label: `${p.name}: every habitable room has a window`, ok: false, detail: `No direct window in ${dark.map((r) => r.name).join(", ")}. Review daylight and ventilation.` });
   }
   if (plans.length > 1) {
     const key = (p: Plan) => p.rooms.filter((r) => r.kind === "stair" || r.name === "Lift").map((r) => `${r.name}:${r.x},${r.y},${r.w},${r.h}`).sort().join("|");
@@ -2166,7 +2165,7 @@ export function reportFor(plans: Plan[], input: HomeBrief): GenReport {
   }
   const v = vastuScore(plans.flatMap((p) => p.rooms), W, H);
   const cars = brief.parking === "none" ? 0 : brief.parking === "two-cars" ? 2 : brief.parking === "bike" ? 0 : 1;
-  const ok = checks.every((c) => c.ok || c.soft);
+  const ok = plans.length>0 && checks.every((c) => c.ok || c.soft);
   return {
     ok, errors, warnings, brief: input, checks: [{ label: "NBC 2016 minimum sizes", ok: !checks.some((c) => c.label.includes("NBC") && !c.ok), detail: "habitable 9.5 m² / 2.4 m, kitchen 5.0 m² / 1.8 m, bath 1.8 m² / 1.2 m" }, ...checks],
     vastu: brief.vastu ? v.checks : [], connections,
@@ -2180,6 +2179,69 @@ export function reportFor(plans: Plan[], input: HomeBrief): GenReport {
  * furniture and lights placed and the style applied. Shared by the engine's own layout and by the
  * grid the design layer plans, so both produce the same kind of drawing.
  */
+/** Resolve reciprocal openings once in physical wall coordinates. Preserve entrances
+ * and portals before finding the largest remaining interval for each window. */
+export function reconcileOpenings(plan: Plan) {
+  // Keep only one cut for reciprocal demands from neighbouring rooms.
+  const priority = (o: Opening) => o.entrance ? 0 : o.kind === "window" ? 3 : o.kind === "opening" ? 1 : 2;
+  const slots = new Map<string, {a:number;b:number;bottom:number;top:number}[]>();
+  const kept: Opening[] = [];
+  for (const o of [...plan.openings].sort((a,b)=>priority(a)-priority(b))) {
+    const g=openingGeom(plan,o);
+    if (!g) continue;
+    const key=(g.horiz?"y":"x") + Math.round(g.horiz ? g.y1 : g.x1);
+    const origin=g.horiz ? g.room.x : g.room.y;
+    const width=g.horiz ? g.room.w : g.room.h;
+    const wall=slots.get(key) ?? [];
+    const used=wall.filter(s=>s.bottom<o.sill+o.height && s.top>o.sill);
+    let a=origin+o.offset;
+    if (used.some(u=>u.a<a+o.width && u.b>a)) {
+      const lo=o.kind==="window" ? origin+100 : a;
+      const hi=o.kind==="window" ? origin+width-100 : a+o.width;
+      let free=[[lo,hi]];
+      for (const u of used) free=free.flatMap(([l,r])=>u.b<=l || u.a>=r ? [[l,r]] : [[l,u.a-100],[u.b+100,r]].filter(([x,y])=>y>x));
+      const gap=free.sort((x,y)=>(y[1]-y[0])-(x[1]-x[0]))[0];
+      if (!gap || gap[1]-gap[0] < (o.kind==="window" ? 600 : o.width)) continue;
+      o.width=Math.min(o.width,Math.floor(gap[1]-gap[0]));
+      a=Math.round((gap[0]+gap[1]-o.width)/2);
+      o.offset=a-origin;
+    }
+    kept.push(o);
+    wall.push({a,b:a+o.width,bottom:o.sill,top:o.sill+o.height});
+    slots.set(key,wall);
+  }
+  plan.openings=plan.openings.filter(o=>kept.includes(o));
+}
+
+/** Establish a real route from an accessible room into each disconnected group,
+ * preferring circulation and common rooms. Only used on freshly generated geometry. */
+function connectIslands(plan: Plan, brief: HomeBrief) {
+  const rank = (room: Room) => ["passage","living","dining","stair","kitchen","utility","store","sitout","porch","bedroom","toilet"].indexOf(room.kind);
+  for (let pass=0;pass<plan.rooms.length;pass++) {
+    const disconnected = new Set(unreachableRooms(plan));
+    if (!disconnected.size) return;
+    const links = [...disconnected].flatMap(r=>neighbours(plan,r.id)
+      .filter(n=>!disconnected.has(n.room) && !isUnbuilt(n.room) && n.room.name!=="Lift" && n.shared>=950 && !isWet(n.room))
+      .map(n=>({...n,r,rank:(rank(n.room)<0?8:rank(n.room)) + (rank(r)<0?8:rank(r))})))
+      .sort((a,b)=>a.rank-b.rank || b.shared-a.shared);
+    let connected=false;
+    for (const {r,room,side,shared} of links) {
+      const horizontal = side==="n" || side==="s";
+      const width = Math.min(shared-200,brief.wheelchair ? 1000 : 900);
+      const start=horizontal?Math.max(r.x,room.x)-r.x:Math.max(r.y,room.y)-r.y;
+      for (const frac of [.5,0,1]) {
+        const o=addOpening(plan,r.id,"door",side,width,Math.round(start+100+frac*(shared-width-200)));
+        if (!o) continue;
+        plan.openings.push(o);
+        reconcileOpenings(plan);
+        if (plan.openings.includes(o)) { connected=true; break; }
+      }
+      if (connected) break;
+    }
+    if (!connected) return;
+  }
+}
+
 export function planFromRooms(rooms: Room[], brief: HomeBrief, li: number, opts: {
   W: number; H: number; name: string; note?: string; arches?: string[]; furnish?: boolean;
 }): Plan {
@@ -2196,21 +2258,31 @@ export function planFromRooms(rooms: Room[], brief: HomeBrief, li: number, opts:
   if (li === 0) markEntrance(plan);
   // rooms the family linked that ended up across the passage from each other open onto it, before the furniture goes in
   for (const a of openAcross(plan, brief.connections ?? [], li === 0)) opts.arches?.push(F > 1 && li >= 0 ? `${a} on the ${levelName(li).toLowerCase()}` : a);
+  reconcileOpenings(plan);
+  connectIslands(plan, brief);
   if (opts.furnish !== false) furnish(plan, brief);
-  for (const r of plan.rooms) if (!isOutdoor(r) && r.name !== "Lift") plan.lights.push({ id: uid("l"), roomId: r.id, x: r.x + r.w / 2, y: r.y + r.h / 2, kind: r.kind === "living" || r.kind === "dining" ? "pendant" : "ceiling", lumens: r.kind === "kitchen" || r.kind === "study" ? 2800 : r.kind === "toilet" ? 900 : 1800, beam: 120, cct: r.kind === "kitchen" || r.kind === "study" ? 4000 : 3000, mountH: plan.wallHeight });
+  for(const r of plan.rooms) if(r.name!=="Lift") roomLights(plan,r);
   return applyStyle(plan, brief.style);
 }
 
 /** Parse a spoken or typed brief ("3BHK on a 30 by 40 feet plot, east facing, with car parking"). */
 export function briefFromText(text: string, base: HomeBrief = DEFAULT_BRIEF): { brief: HomeBrief; missing: string[]; understood: string[] } {
-  const t = text.toLowerCase().replace(/×/g, " x ");
+  const counts:Record<string,string>={one:"1",two:"2",three:"3",four:"4",five:"5",six:"6",seven:"7",eight:"8","एक":"1","दो":"2","तीन":"3","चार":"4","पांच":"5","पाँच":"5"};
+  const t = text.toLowerCase().replace(/×/g, " x ").replace(/[०-९]/g,s=>String("०१२३४५६७८९".indexOf(s)))
+    .replace(/(?:\b(?:one|two|three|four|five|six|seven|eight)\b|एक|दो|तीन|चार|पांच|पाँच)(?=\s*(?:bed|bhk|bath|बेड|कार|car|मंज़?िल|से लोग))/g,s=>counts[s])
+    .replace(/बेडरूम|बेड रूम/g," bedroom").replace(/फीट|फुट/g," feet").replace(/बाई/g," by ")
+    .replace(/पूर्व/g,"east").replace(/पश्चिम/g,"west").replace(/उत्तर/g,"north").replace(/दक्षिण/g,"south")
+    .replace(/रोड|सड़क/g," road").replace(/लिफ्ट/g,"lift").replace(/पूजा/g,"puja").replace(/मम्मी|पापा/g,"parents")
+    .replace(/मंदिर/g,"mandir").replace(/नहीं/g,"nahi").replace(/मंज़?िल(?:ें)?/g," floors").replace(/कार/g," car").replace(/इंदौर/g,"indore")
+    .replace(/ग्राउंड फ्लोर/g,"ground floor").replace(/भूतल/g,"ground floor")
+    .replace(/पूर्व मुखी|east मुखी/g,"east facing").replace(/ की तरफ /g," ");
   const b = { ...base };
   const understood: string[] = [], missing: string[] = [];
   const bhk = t.match(/\b(\d{1,2})\s*(?:bhk|b h k|bedroom|bed room)/);
   if (bhk) { b.bedrooms = +bhk[1]; b.bathrooms = Math.max(1, Math.min(+bhk[1] + 1, +bhk[1] === 1 ? 1 : +bhk[1], 12)); understood.push(`${b.bedrooms} bedrooms`); }
-  const plot = t.match(/(\d{2,3}(?:\.\d+)?)\s*(?:ft|feet|foot|')?\s*(?:x|by|into|bai)\s*(\d{2,3}(?:\.\d+)?)\s*(ft|feet|foot|'|m|meter|metre|meters|metres)?/);
+  const plot = t.match(/(\d{1,3}(?:\.\d+)?)\s*(?:ft|feet|foot|'|metres?|meters?|m)?\s*(?:x|by|into|bai)\s*(\d{1,3}(?:\.\d+)?)\s*(ft|feet|foot|'|metres?|meters?|m\b)?/);
   if (plot) {
-    const unit = plot[3];
+    const unit = plot[3] || plot[0].match(/feet|foot|ft|'|metres?|meters?|m\b/)?.[0];
     if (!unit) missing.push("plot unit (feet or metres)");
     else {
       const k = /m/.test(unit) && !/f/.test(unit) ? 1000 : 304.8;
@@ -2218,7 +2290,7 @@ export function briefFromText(text: string, base: HomeBrief = DEFAULT_BRIEF): { 
       understood.push(`plot ${plot[1]} × ${plot[2]} ${k === 1000 ? "m" : "ft"}`);
     }
   } else missing.push("plot size");
-  const face = t.match(/\b(north|south|east|west)[\s-]*(?:facing|face)|facing\s+(north|south|east|west)/);
+  const face = t.match(/\b(north|south|east|west)[\s-]*(?:facing|face|road|side road)|(?:facing|road (?:on|towards)(?: the)?)\s+(north|south|east|west)/);
   if (face) { const f = (face[1] ?? face[2])[0] as Side; b.facing = f; understood.push(`${face[1] ?? face[2]}-facing`); } else missing.push("which way the plot faces");
   const bath = t.match(/(\d)\s*(?:bath|bathroom|toilet|washroom)s?/); if (bath) { b.bathrooms = +bath[1]; understood.push(`${b.bathrooms} bathrooms`); }
   const gplus = t.match(/\bg\s*\+\s*([1-4])\b/);
@@ -2228,7 +2300,7 @@ export function briefFromText(text: string, base: HomeBrief = DEFAULT_BRIEF): { 
   else if (nfl) { b.floors = (words[nfl[1]] ?? +nfl[1]) as FloorCount; understood.push(floorLabel(b.floors)); }
   else if (/duplex/.test(t)) { b.floors = 2; understood.push("G + 1"); }
   else if (/triplex/.test(t)) { b.floors = 3; understood.push("G + 2"); }
-  if (/(single|one|1)\s*(?:floor|storey|story)|ground floor only/.test(t)) { b.floors = 1; understood.push("ground floor only"); }
+  if (/\b(single|one|1)\s*(?:floor|storey|story)|ground floor only|only ground floor/.test(t)) { b.floors = 1; understood.push("ground floor only"); }
   if (/\b(lift|elevator)\b/.test(t) && !/no (lift|elevator)/.test(t)) { b.lift = true; understood.push("lift"); }
   if (/flat on each floor|flats on each floor|separate flats?|independent floors|builder floors?|rental floors?|each floor (?:a|as a|is a) (?:separate )?(?:flat|unit)/.test(t)) { b.floorUse = "flats"; understood.push("a separate flat on each floor"); }
   if (/drawing room|guest room for visitors|formal living/.test(t)) { b.drawingRoom = true; understood.push("drawing room"); }
@@ -2246,7 +2318,31 @@ export function briefFromText(text: string, base: HomeBrief = DEFAULT_BRIEF): { 
   if (/vastu/.test(t)) { b.vastu = !/no vastu|without vastu/.test(t); understood.push(b.vastu ? "Vastu" : "no Vastu"); }
   const style = t.match(/\b(minimal|warm earthy|earthy|industrial|boho|traditional|eclectic)\b/);
   if (style) { b.style = (style[1] === "earthy" ? "warm-earthy" : style[1].replace(" ", "-")) as StyleId; understood.push(`${style[1]} style`); }
-  return { brief: b, missing, understood };
+  if (/ground (?:only|floor only)|single (?:storey|floor)|g\s*\+\s*0\b/.test(t)) { b.floors=1; understood.push("Ground only"); }
+  if (/mummy|papa|parents/.test(t)) {
+    b.elderly=/mummy.+papa|parents/.test(t) ? 2 : 1;
+    b.elderlyGround=!/(?:parents|papa).{0,24}(?:upstairs|first floor)/.test(t);
+    if(b.elderlyGround && !understood.some(v=>v.includes("ground-floor"))) understood.push("Parents on ground floor");
+  }
+  const city=t.match(/\b(indore|pune|ahmedabad|jaipur|surat|bhopal|bengaluru|mumbai|delhi|hyderabad|chennai|nagpur|kolkata|gurugram|noida|lucknow|kochi|vadodara|udaipur|raipur)\b/);
+  if (city) { b.city=city[1][0].toUpperCase()+city[1].slice(1); understood.push(b.city); }
+  if (/utility|laundry/.test(t)) { b.utility=true; understood.push("utility"); }
+  if (/sit.?out|verandah?/.test(t)) { b.sitout=true; understood.push("sit-out"); }
+  const seats=t.match(/(\d{1,2})\s*(?:seat(?:er|s)?|people)\s*(?:in (?:the )?)?(?:family|living|lounge)/);
+  if (seats) { b.loungeSeats=clamp(+seats[1],2,14); understood.push(b.loungeSeats+" lounge seats"); }
+  const dining=t.match(/(\d{1,2})\s*(?:seat(?:er|s)?|people)\s*dining|dining.{0,12}?(\d{1,2})\b/);
+  if(dining) { b.diningSeats=clamp(Number(dining[1]??dining[2]),2,12); understood.push(b.diningSeats+" dining seats"); }
+  const exclude=(word:string)=>new RegExp("(?:no|without|avoid|don't want|do not want)\\s+(?:a |an |any )?(?:"+word+")\\b|(?:"+word+")\\s+(?:nahi|nahin|mat|not needed)").test(t);
+  const negative=(label:string,pattern:RegExp)=>{for(let i=understood.length-1;i>=0;i--) if(pattern.test(understood[i])) understood.splice(i,1); understood.push("No "+label);};
+  if(exclude("lift|elevator")) { b.lift=false; negative("lift",/lift/i); }
+  if(exclude("puja|mandir|pooja|temple")) { b.puja=false; negative("puja",/puja/i); }
+  if(exclude("garden|lawn")) { b.garden=false; negative("garden",/garden/i); }
+  if(exclude("utility|laundry")) { b.utility=false; negative("utility",/utility/); }
+  if(exclude("study|office")) { b.study=false; negative("study",/study/); }
+  if(exclude("car parking|parking|car")) { b.parking="none"; negative("parking",/parking/); }
+  if(exclude("sit.?out|verandah?")) { b.sitout=false; negative("sit-out",/sit-out/); }
+  if(exclude("dining")) { b.dining=false; negative("dining",/dining/); }
+  return { brief: b, missing, understood:[...new Set(understood)] };
 }
 
 /** What goes on each floor for a brief, before anything is laid out: shown under the New design form. */

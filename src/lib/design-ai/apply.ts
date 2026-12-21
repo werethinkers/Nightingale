@@ -10,6 +10,7 @@ import {
   type Anchor, type Furniture, type Light, type PaletteEntry, type Plan, type Room, type Side,
 } from "../plan";
 import { productsFor } from "../products";
+import { composeFront, readElements } from "../road";
 import { facadeOf, type FacadeDesign, type FacadeSurface } from "../facade";
 import type { HomeBrief, RoomSize } from "../generator";
 import { nearestMaterial } from "./colour";
@@ -226,19 +227,29 @@ export function applyInterior(plan0: Plan, r: InteriorResult): { plan: Plan; log
   const use = new Map<string, "wall" | "floor" | "ceiling" | "other">();
   for (const s of r.surfaces) { const part = s.s.split(".").pop()!; use.set(s.c, part === "floor" ? "floor" : part === "ceiling" ? "ceiling" : use.get(s.c) ?? "wall"); }
   const { entries, matches } = paletteEntries(r.palette, (c) => use.get(c.id) ?? (/floor/.test(c.role) ? "floor" : c.role === "ceiling" ? "ceiling" : "other"));
-  plan.palette = { ...Object.fromEntries(Object.entries(plan.palette).filter(([k]) => !k.startsWith("ai-"))), ...entries };
+  const keys = new Map<string,string>();
+  for (const [id, value] of Object.entries(entries)) {
+    let key = id, n = 1;
+    while (plan.palette[key] && JSON.stringify(plan.palette[key]) !== JSON.stringify(value)) key = id + "-" + n++;
+    keys.set(id, key);
+    plan.palette[key] = value;
+  }
   for (const s of r.surfaces) {
     const i = s.s.lastIndexOf("."), roomId = s.s.slice(0, i), part = s.s.slice(i + 1);
     const room = plan.rooms.find((x) => x.id === roomId);
     if (!room) continue;
-    const ref = `palette:ai-${s.c}`;
+    const key = keys.get("ai-" + s.c);
+    if (!key) continue;
+    const ref = "palette:" + key;
     if (part === "walls") room.wallColor = ref;
     else if (part === "floor") room.floor = ref;
     else if (part === "ceiling") room.ceiling = ref;
     else room.accentWall = { side: part as Side, ref };
   }
-  const covered = new Set([...r.objects.map((o) => o.room), ...r.lights.map((l) => l.room)]);
-  plan.furniture = plan.furniture.filter((f) => !(f.roomId && covered.has(f.roomId) && f.kind !== "car"));
+  const covered = new Set(r.objects.map(o => o.room));
+  const replace = (f: Furniture) => !!f.roomId && covered.has(f.roomId) && !f.locked && !f.sku && f.kind !== "car" && (f.generated || !!f.params?.aiId);
+  const previous = plan.furniture.filter(replace);
+  plan.furniture = plan.furniture.filter(f => !replace(f));
   const pal = new Map(r.palette.map((c) => [c.id, c]));
   const placedMap = new Map<string, Furniture>();
   const log: InteriorLog = { placed: [], resized: [], fallback: [], failed: [], matches, surfaces: r.surfaces.length, lights: 0, products: 0 };
@@ -246,7 +257,12 @@ export function applyInterior(plan0: Plan, r: InteriorResult): { plan: Plan; log
   const order = (o: ObjectItem) => (o.ref ? 2 : o.kind === "rug" ? 3 : FURNITURE_CATALOG[o.kind as FurnitureKind]?.placement === "wall" ? 0 : 1);
   for (const o of [...r.objects].sort((a, b) => order(a) - order(b))) {
     const f = placeObject(plan, o, pal, placedMap, log);
-    if (f) { plan.furniture.push(f); placedMap.set(o.id, f); }
+    if (f) { f.generated = true; plan.furniture.push(f); placedMap.set(o.id, f); }
+  }
+  for (const id of covered) {
+    if (!plan.furniture.some(f => f.roomId === id && [...placedMap.values()].includes(f))) {
+      plan.furniture.push(...previous.filter(f => f.roomId === id));
+    }
   }
   const lit = new Set(r.lights.map((l) => l.room));
   plan.lights = plan.lights.filter((l) => !(l.roomId && lit.has(l.roomId)));
@@ -268,12 +284,22 @@ export function applyInterior(plan0: Plan, r: InteriorResult): { plan: Plan; log
 /** A repair answer: replace only the objects it names. */
 export function applyRepair(plan0: Plan, objects: ObjectItem[], palette: PaletteItem[]): { plan: Plan; log: PlaceLog } {
   const plan: Plan = structuredClone(plan0);
-  const ids = new Set(objects.map((o) => o.id));
-  plan.furniture = plan.furniture.filter((f) => !ids.has(String(f.params?.aiId ?? "")));
   const pal = new Map(palette.map((c) => [c.id, c]));
   const placed = new Map<string, Furniture>();
   const log: PlaceLog = { placed: [], resized: [], fallback: [], failed: [] };
-  for (const o of objects) { const f = placeObject(plan, o, pal, placed, log); if (f) { plan.furniture.push(f); placed.set(o.id, f); } }
+  for (const o of objects) {
+    const index = plan.furniture.findIndex(f => f.roomId === o.room && f.params?.aiId === o.id);
+    const original = plan.furniture[index];
+    if (original?.locked || original?.sku) continue;
+    if (original) plan.furniture.splice(index, 1);
+    const f = placeObject(plan, o, pal, placed, log);
+    if (f) {
+      f.generated = true;
+      if (original) f.id = original.id;
+      plan.furniture.push(f);
+      placed.set(o.id, f);
+    } else if (original) plan.furniture.splice(index, 0, original);
+  }
   return { plan, log };
 }
 
@@ -296,7 +322,9 @@ export function applyElevation(levels: Plan[], r: ElevationResult): { levels: Pl
     }
   }
   const frames = Object.fromEntries((r.frames ?? []).flatMap((f) => (pal.get(f.c) ? [[f.o, pal.get(f.c)!.hex]] : [])));
+  const elements = readElements(r.elements ?? [], new Map(r.palette.map(c => [c.id,c.hex])));
   const design: FacadeDesign = {
+    concept: elements.length ? composeFront(levels, r.style, { language: r.language ?? "", elements }) : undefined,
     style: facadeOf(r.style), colors, materials, frames,
     lighting: (r.lighting ?? []).map((l) => ({ kind: l.kind, kelvin: Math.round(l.k), target: l.target })),
   };

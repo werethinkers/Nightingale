@@ -9,12 +9,16 @@ import { FileImage, Layers, ListChecks, Mic, Sofa } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { DEFAULT_BRIEF, briefFromText, type HomeBrief, type GenReport } from "@/lib/generator";
+import { readHomeRequest, reviewText } from "@/lib/brief-review";
+import { runTask } from "@/lib/design-ai/client";
+import { supabase } from "@/lib/supabase";
+import type { BriefReview } from "@/lib/design-ai/contract";
+import { type GenReport } from "@/lib/generator";
 import { GuidedFlow, STEPS } from "@/components/studio/home-wizard";
 import { FloorPlansFlow } from "@/components/studio/floor-plans-flow";
 import type { FloorResult } from "@/lib/floorplans";
 import { OptionCard } from "@/components/studio/wizard-controls";
-import { DEFAULT_REQUIREMENTS, fromBrief, type Requirements } from "@/lib/requirements";
+import { DEFAULT_REQUIREMENTS, type Requirements } from "@/lib/requirements";
 import { STYLES, applyStyle, type StyleId } from "@/lib/styles";
 import { migrate, placeFurniture, addOpening, uid, type Plan, type RoomKind, type FurnitureKind } from "@/lib/plan";
 import { parseLength, formatFtIn } from "@/lib/units";
@@ -58,43 +62,87 @@ export function NewProjectDialog({ open, onClose, onLevels, onPlan, onFloorPlans
         </div>
       )}
       {mode === "guided" && <GuidedFlow key={startAt} req={req} setReq={setReq} startAt={startAt} onExit={() => setMode("start")} onDone={(l, r, text) => { onLevels(l, r, text); close(); }} />}
-      {mode === "talk" && <VoiceBrief onBack={() => setMode("start")} onUnderstood={(b) => { setReq((x) => fromBrief(b, x)); setStartAt(STEPS.findIndex((s) => s.id === "review")); setMode("guided"); }} />}
+      {mode === "talk" && <VoiceBrief onBack={() => setMode("start")} onUnderstood={(b) => { setReq(b); setStartAt(STEPS.findIndex((s) => s.id === (!b.touched.includes("plotW") || !b.touched.includes("facing") ? "property" : !b.touched.includes("bedrooms") || !b.touched.includes("floors") ? "floors" : "review"))); setMode("guided"); }} />}
       {mode === "plans" && onFloorPlans && <FloorPlansFlow onExit={() => setMode("start")} onDone={(l, r, scaled) => { onFloorPlans(l, r, scaled); close(); }} />}
       {mode === "room" && <RoomWizard onExit={() => setMode("start")} onDone={(p) => { onPlan(p); close(); }} />}
     </Dialog>
   );
 }
 
-function VoiceBrief({ onBack, onUnderstood }: { onBack: () => void; onUnderstood: (b: HomeBrief) => void }) {
+function VoiceBrief({ onBack, onUnderstood }: { onBack: () => void; onUnderstood: (b: Requirements) => void }) {
   const [text, setText] = React.useState("");
   const [listening, setListening] = React.useState(false);
-  const parsed = React.useMemo(() => (text.trim() ? briefFromText(text, DEFAULT_BRIEF) : null), [text]);
+  const parsed = React.useMemo(() => (text.trim() ? readHomeRequest(text) : null), [text]);
+  const [busy,setBusy]=React.useState(false);
+  const [feedback,setFeedback]=React.useState<{key:string;review?:BriefReview;error?:string}>();
+  const cache=React.useRef(new Map<string,BriefReview>());
+  const [language,setLanguage]=React.useState("en-IN");
+  const key = reviewText(text);
+  const review=feedback?.key===key ? feedback.review : undefined;
+  const [speechError,setSpeechError]=React.useState("");
+  async function refine() {
+    if(!key || busy) return;
+    const cached=cache.current.get(key);
+    if(cached) { setFeedback({key,review:cached}); return; }
+    setBusy(true);
+    try {
+      if(!(await supabase().auth.getSession()).data.session) throw new Error("Sign in to use Gemini. Your local brief is ready.");
+      const result=await runTask<BriefReview>("refine_brief",{message:key},{},"Brief",{economy:true});
+      const advice=result.env?.result;
+      if(!advice) throw new Error("Gemini review unavailable. Continue with your local brief.");
+      advice.evidence=advice.evidence.filter(s=>key.includes(s));
+      cache.current.set(key,advice);
+      setFeedback({key, review:advice});
+    } catch(e) {
+      setFeedback({key,error:e instanceof Error && e.message.startsWith("Sign in") ? e.message : "Gemini is unavailable. Your local brief is ready."});
+    } finally { setBusy(false); }
+  }
   const listen = () => {
     /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
     const SR = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
-    if (!SR) return;
-    const r = new SR(); r.lang = "en-IN"; r.interimResults = false;
+    if (!SR) { setSpeechError("Voice input is unavailable here. Type or paste your brief below."); return; }
+    setSpeechError("");
+    const r = new SR(); r.lang = language; r.interimResults = false;
     /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
     r.onresult = (e: any) => setText((t) => (t ? t + ", " : "") + e.results[0][0].transcript);
-    r.onend = () => setListening(false); r.start(); setListening(true);
+    r.onend = () => setListening(false);
+    r.onerror = () => {setListening(false);setSpeechError("Could not hear you. Check microphone access or type below.");};
+    try { r.start(); setListening(true); } catch { setSpeechError("Microphone unavailable."); }
   };
   return (
-    <div className="space-y-3" data-testid="voice-brief">
-      <div className="flex gap-2">
-        <button onClick={listen} className={cn("grid size-11 shrink-0 place-items-center rounded-full bg-pink-500 text-white", listening && "animate-pulse")} aria-label="Speak the brief"><Mic className="size-5" /></button>
-        <textarea data-testid="brief-text" value={text} onChange={(e) => setText(e.target.value)} rows={4} className="flex-1 rounded-lg border border-input bg-background p-3 text-sm"
-          placeholder="e.g. 4BHK on a 30 by 50 feet plot, north facing, G+2 with a lift, my parents live with us, I work from home, car parking, Vastu please" />
-      </div>
-      {parsed && (
-        <div className="rounded-lg border border-border p-3 text-xs" data-testid="brief-understood">
-          <p className="mb-1 font-medium">Here&apos;s what I understood</p>
-          <div className="flex flex-nowrap gap-1 overflow-x-auto pb-1 [scrollbar-width:none]">{parsed.understood.map((u) => <span key={u} className="shrink-0 whitespace-nowrap rounded-md border border-pink-500/30 bg-pink-500/10 px-2 py-0.5 text-pink-200">{u}</span>)}</div>
-          {!!parsed.missing.length && <p className="mt-2 text-amber-200">Not said, so I&apos;ll start from defaults you can change: {parsed.missing.join(", ")}.</p>}
+    <div className="flex min-h-0 flex-1 flex-col gap-4" data-testid="voice-brief">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pb-3">
+        <div>
+          <p className="mb-2 text-[10px] font-bold uppercase tracking-[.22em] text-emerald-300">01 &nbsp; / &nbsp; Your brief</p>
+          <h3 className="font-serif text-3xl leading-tight">How should home feel?</h3>
+          <p className="mt-2 text-sm text-muted-foreground">Start with the plot and road. Tell us who lives here, what a typical day looks like and what you want to avoid.</p>
         </div>
-      )}
-      <div className="flex justify-between border-t border-border pt-3">
+        <div className="overflow-hidden rounded-2xl border border-border bg-background focus-within:border-emerald-300">
+          <textarea data-testid="brief-text" aria-label="Your home requirements" value={text} maxLength={4000} onChange={e=>setText(e.target.value)} rows={5} className="block w-full resize-y bg-transparent px-4 py-3 text-base outline-none" placeholder="Indore, 30 by 50 feet, east road, G+1. Three bedrooms including one downstairs for my parents. No lift. We host six for dinner…" />
+          <div className="flex flex-wrap items-center gap-2 border-t border-border p-2">
+            <button onClick={listen} disabled={listening} className="flex min-h-10 items-center gap-2 rounded-full bg-secondary px-3 text-xs" aria-label="Speak the brief"><Mic className="size-4"/>{listening?"Listening…":"Dictate"}</button>
+            <select aria-label="Voice language" className="rounded bg-card p-2 text-xs" value={language} onChange={e=>setLanguage(e.target.value)}><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option></select>
+            <button className="ml-auto p-2 text-xs text-muted-foreground underline" onClick={()=>setText("Indore, 30 by 50 feet, east road. G+1, 3 bedrooms. Mummy Papa ground pe. No lift. Puja, utility, one car. Budget 85 lakh.")} disabled={!!text}>Try an example</button>
+          </div>
+        </div>
+        {speechError && <p role="alert" className="text-sm text-amber-200">{speechError}</p>}
+        {parsed && <>
+          <section className="space-y-3" aria-live="polite">
+            <p className="text-[10px] font-bold uppercase tracking-[.22em] text-emerald-300">02 &nbsp; / &nbsp; From your words</p>
+            <div className="flex flex-wrap gap-2">{parsed.facts.map(v=><span key={v} className="rounded-md border border-emerald-300/20 bg-emerald-300/10 px-2.5 py-1.5 text-sm text-emerald-100">{v}</span>)}</div>
+            {parsed.questions[0] && <div className="rounded-xl border border-amber-300/20 bg-amber-200/5 p-4"><b className="text-sm text-amber-100">{parsed.questions[0]}</b><p className="mt-1 text-xs text-muted-foreground">Add this above or review it in setup. Unspecified fields start with editable defaults.</p></div>}
+          </section>
+          <div className="rounded-xl border border-border p-4 text-sm">
+            <button className="font-semibold text-emerald-300 disabled:opacity-60" data-testid="refine-brief" onClick={refine} disabled={busy||!!review}>{busy?"Reviewing…":review?"Gemini review":"Review with Gemini →"}</button>
+            <p className="mt-1 text-xs text-muted-foreground">Optional · Sends the brief for one text review. Suggestions stay separate from your answers.</p>
+            {feedback?.key===key && feedback.error && <p className="mt-2 text-amber-200">{feedback.error}</p>}
+            {review && <div className="mt-3 space-y-2"><p>{review.summary}</p>{review.questions.map((q,i)=><p key={i} className="text-amber-100">{q}</p>)}{review.suggestions.map((s,i)=><p key={i} className="border-l-2 border-emerald-400/40 pl-3">{s}</p>)}</div>}
+          </div>
+        </>}
+      </div>
+      <div className="flex shrink-0 justify-between border-t border-border pt-3">
         <Button variant="ghost" onClick={onBack}>Back</Button>
-        <Button onClick={() => parsed && onUnderstood(parsed.brief)} disabled={!parsed} data-testid="voice-review">Check my answers</Button>
+        <Button onClick={()=>parsed && onUnderstood(parsed.answers)} disabled={!parsed} data-testid="voice-review">Check my answers</Button>
       </div>
     </div>
   );

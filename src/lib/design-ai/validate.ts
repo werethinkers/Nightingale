@@ -79,7 +79,14 @@ export function validate<T>(task: Task, raw: unknown, ctx: Ctx = {}): Checked<T>
   if (!j.result || typeof j.result !== "object") return { ok: false, status: j.status ?? "invalid", errors: [...errors, "no result"], env: null };
   let result: unknown = j.result;
 
-  if (task === "layout") {
+  if (task === "refine_brief") {
+    const p=j.result;
+    const clean=(v:unknown)=>typeof v==="string" ? v.replace(/\s+/g," ").trim().slice(0,500) : "";
+    const list=(v:unknown,limit:number)=>Array.isArray(v) ? v.map(clean).filter(Boolean).slice(0,limit) : [];
+    if (j.task!==task || !clean(p.summary) || errors.length)
+      return {ok:false,status:"invalid",errors:[...errors,"Invalid brief review"],env:null};
+    result={summary:clean(p.summary),questions:list(p.questions,2),suggestions:list(p.suggestions,3),evidence:list(p.evidence,8)};
+  } else if (task === "layout") {
     const p = j.result as LayoutResult;
     const run = (xs: unknown, what: string) => {
       const v = (Array.isArray(xs) ? xs : []).map(Number).filter((n) => Number.isFinite(n) && n > 0).map(Math.round);
@@ -155,7 +162,9 @@ export function validate<T>(task: Task, raw: unknown, ctx: Ctx = {}): Checked<T>
       return ok;
     });
     const lighting = (Array.isArray(p.lighting) ? p.lighting : []).filter((l) => num(l?.k, 1800, 6500));
-    result = { style: inList(p.style, FACADE_STYLES) ? p.style : FACADE_STYLES[0], palette, surfaces, frames, lighting };
+    result = { style: inList(p.style, FACADE_STYLES) ? p.style : FACADE_STYLES[0], palette, surfaces, frames, lighting,
+      language: typeof p.language === "string" ? p.language.slice(0,300) : undefined,
+      elements: Array.isArray(p.elements) ? p.elements.filter(e => e && typeof e === "object").slice(0,24) : [] };
   } else {
     const p = j.result as RepairResult;
     const pal = new Set((ctx.palette ?? []).map((c) => c.id));

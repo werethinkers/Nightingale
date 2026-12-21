@@ -4,7 +4,7 @@
 import { supabase } from "../supabase";
 import type { Plan } from "../plan";
 import { DEFAULT_BRIEF, furnishOptsOf, generateHome, hasBasement, reportFor, roomProgramme, type GenReport, type HomeBrief } from "../generator";
-import { furnishPlan } from "../furnish";
+import { furnishRoom } from "../furnish";
 import { DEFAULT_MODEL, QUALITY_MODEL, SCHEMA_VERSION, TASKS, type Task } from "./contract";
 import type { Conflict, Recommendation, ElevationResult, Envelope, InteriorResult, LayoutResult, PaletteItem, PlanningResult, RepairResult, ObjectItem } from "./contract";
 import { buildFromGrid, gridProblems, spaceProblems } from "./grid";
@@ -52,6 +52,7 @@ export function googleReason(detail: string): string {
 }
 
 export type Opts = {
+  economy?: boolean;
   call?: Caller; model?: string; project?: string; ledger?: (r: CallRecord) => void; maxRetries?: number;
   /** A model for a particular stage, so the thinking can be paid for only where it changes the design. */
   models?: Partial<Record<Task, string>>;
@@ -71,11 +72,11 @@ export type Outcome<T> = { env: Envelope<T> | null; errors: string[]; records: C
 /** One task: call, check, and ask once more if the answer was unusable. */
 export async function runTask<T>(task: Task, input: unknown, ctx: Ctx, scope: string, o: Opts = {}): Promise<Outcome<T>> {
   const call = o.call ?? edgeCaller, model = o.models?.[task] ?? o.model ?? DEFAULT_MODEL, records: CallRecord[] = [];
-  const maxRetries = Math.max(0, Math.min(o.maxRetries ?? 1, 2));
+  const maxRetries = o.economy ? 0 : Math.max(0, Math.min(o.maxRetries ?? 1, 2));
   let last: Outcome<T> = { env: null, errors: [], records };
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const note = attempt && last.errors.length ? { previous_answer_problems: last.errors.slice(0, 8) } : {};
-    const r = await call({ action: "generate", task, model, project_id: o.project ?? null, input: { ...(input as object), ...note } });
+    const r = await call({ action: "generate", economy: o.economy === true, task, model, project_id: o.project ?? null, input: { ...(input as object), ...note } });
     const usage = r.usage, cost = costOf(usage, r.model ?? model);
     const checked = r.ok && r.json !== undefined ? validate<T>(task, r.json, ctx) : null;
     const rec: CallRecord = {
@@ -86,6 +87,7 @@ export async function runTask<T>(task: Task, input: unknown, ctx: Ctx, scope: st
     records.push(rec); (o.ledger ?? addToLedger)(rec);
     if (!r.ok) return { env: null, errors: [r.error ?? "the design service did not answer"], records, error: r.error };
     if (!checked?.ok && attempt === maxRetries) logError("gemini", `${task}: the answer did not pass the checks`, (checked?.errors ?? [r.parse_error ?? "not JSON"]).slice(0, 5).join(" · "));
+    if (o.economy && (!checked?.ok || !(["success","partial"].includes(checked.status) || (task==="refine_brief" && checked.status==="clarification_required")))) return {env:null,errors:checked?.errors ?? ["Invalid response"],records};
     last = { env: checked?.env ?? null, errors: checked ? checked.errors : [r.parse_error ?? "the answer was not JSON"], records };
     // usable: keep it, with its listed problems; unusable: ask again with the problems named
     if (last.env && last.env.status !== "infeasible" && (last.errors.length <= 6 || attempt === maxRetries)) return last;
@@ -104,6 +106,7 @@ export type LayoutRun = {
   concept: string; problems: string[]; error?: string;
   /** The service itself could not be reached, so the later stages will fail the same way. */
   down?: boolean;
+  missing?: number;
   recommendations: Recommendation[]; conflicts: Conflict[];
 };
 
@@ -132,7 +135,7 @@ export async function layoutHouse(brief: HomeBrief, o: Opts = {}): Promise<Layou
   const records: CallRecord[] = [];
   const out: LayoutRun = { plans: null, report: null, records, concept: "", problems: [], recommendations: [], conflicts: [] };
   let problems: string[] = [];
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < (o.economy ? 1 : 2); attempt++) {
     const res = await runTask<LayoutResult>("layout", layoutInput(brief, { retry: problems }), { floors }, "house", { ...o, maxRetries: 0 });
     records.push(...res.records);
     if (!res.env) { out.error = res.error ?? res.errors[0] ?? "the design service did not answer"; out.down = !!res.error; return out; }
@@ -144,7 +147,8 @@ export async function layoutHouse(brief: HomeBrief, o: Opts = {}): Promise<Layou
     const report = reportFor(g.plans, brief);
     const found = [...gridProblems(g), ...spaceProblems(g.plans), ...journeyProblems(g.plans, brief).map((j) => j.text), ...hardProblems(report, brief)];
     // a second answer is not automatically a better one: keep whichever has less wrong with it
-    if (!out.plans || found.length < out.problems.length) { out.plans = g.plans; out.report = report; out.problems = found; }
+    if (!out.plans || g.missing.length < (out.missing ?? Infinity) ||
+        (g.missing.length === out.missing && found.length < out.problems.length)) { out.missing = g.missing.length; out.plans = g.plans; out.report = report; out.problems = found; }
     // good enough on the first go, or out of attempts: keep it and let the caller weigh it against the engine
     if (!found.length || attempt) return out;
     problems = found;
@@ -163,6 +167,10 @@ export async function planRooms(brief: HomeBrief, levels: Plan[], report: GenRep
   if (!out.env) return { ...out, brief: null, generated: null };
   const next = planningToBrief(brief, out.env.result, names);
   const generated = generateHome(next);
+  if(o.economy && (!generated.report.ok || !generated.plans.length || (report &&
+      penalty(generated.report,next,0,generated.plans)>penalty(report,brief,0,levels)))) {
+    return {...out,brief:null,generated:null,error:"The new room sizes did not improve the checked plan. Your current plan is unchanged."};
+  }
   return { ...out, brief: next, generated };
 }
 
@@ -170,7 +178,7 @@ export async function planRooms(brief: HomeBrief, levels: Plan[], report: GenRep
 // Stage 2: interiors floor by floor, one palette for the whole house
 // ---------------------------------------------------------------------------
 export type FloorRun = { level: number; name: string; log: InteriorLog | null; repairs: PlaceLog[]; errors: string[] };
-export async function designInteriors(levels: Plan[], opts: { style?: string; city?: string; brief?: Partial<HomeBrief> | null; palette?: PaletteItem[]; only?: number[] } & Opts = {}) {
+export async function designInteriors(levels: Plan[], opts: { style?: string; city?: string; brief?: Partial<HomeBrief> | null; palette?: PaletteItem[]; only?: number[]; roomIds?: string[] } & Opts = {}) {
   let palette = opts.palette ?? null;
   const out: Plan[] = [...levels], floors: FloorRun[] = [], records: CallRecord[] = [];
   const recs: Recommendation[] = [], conflicts: Conflict[] = [];
@@ -178,10 +186,11 @@ export async function designInteriors(levels: Plan[], opts: { style?: string; ci
   for (let li = 0; li < levels.length; li++) {
     if (opts.only && !opts.only.includes(li)) continue;
     let plan = out[li];
-    const rooms = plan.rooms.filter(designable);
+    const rooms = plan.rooms.filter(r=>designable(r) && (!opts.roomIds || opts.roomIds.includes(r.id)));
     if (!rooms.length) continue;
-    const input = interiorInput(plan, { level: plan.level ?? li, style: opts.style, city: opts.city, palette: palette ?? undefined, brief: opts.brief });
-    const ctx: Ctx = { roomIds: new Set(rooms.map((r) => r.id)), openingIds: new Set(plan.openings.map((x) => x.id)), palette: palette ?? undefined };
+    if (opts.economy && records.length) break;
+    const input = interiorInput(plan, { roomIds:opts.roomIds, level: plan.level ?? li, style: opts.style, city: opts.city, palette: palette ?? undefined, brief: opts.brief });
+    const ctx: Ctx = { roomIds: new Set(rooms.map((r) => r.id)), openingIds: new Set(input.o.map(x => String(x[0]))), palette: palette ?? undefined };
     const res = await runTask<InteriorResult>("interior", input, ctx, plan.name ?? `level ${li}`, opts);
     records.push(...res.records);
     if (!res.env) { floors.push({ level: li, name: plan.name, log: null, repairs: [], errors: res.errors }); status = "partial"; continue; }
@@ -193,7 +202,7 @@ export async function designInteriors(levels: Plan[], opts: { style?: string; ci
     // targeted repair, only for rooms with objects the engine could not place
     const repairs: PlaceLog[] = [];
     let failed = applied.log.failed;
-    for (let round = 0; round < 2 && failed.length; round++) {
+    for (let round = 0; !opts.economy && round < 2 && failed.length; round++) {
       const next: typeof failed = [];
       for (const roomId of Array.from(new Set(failed.map((f) => f.room)))) {
         const room = plan.rooms.find((r) => r.id === roomId)!;
@@ -210,7 +219,9 @@ export async function designInteriors(levels: Plan[], opts: { style?: string; ci
     applied.log.failed = failed;
     // whatever it still left out — an empty dressing room, a kitchen with no fridge — is filled in here,
     // so no room in a finished design is bare
-    const topped = furnishPlan(plan, furnishOptsOf({ ...DEFAULT_BRIEF, ...(opts.brief ?? {}) } as HomeBrief));
+    const furnitureRooms = new Set(res.env.result.objects.map(o => o.room));
+    const config = furnishOptsOf({ ...DEFAULT_BRIEF, ...(opts.brief ?? {}) } as HomeBrief);
+    const topped = rooms.reduce((n,r)=>n+(furnitureRooms.has(r.id) ? furnishRoom(plan,r,config).length : 0),0);
     if (topped) applied.log.toppedUp = topped;
     out[li] = plan;
     floors.push({ level: li, name: plan.name, log: applied.log, repairs, errors: res.errors });
@@ -265,13 +276,13 @@ export async function designHouse(brief: HomeBrief, plans: Plan[], report: GenRe
   o.onStep?.("engine", run.levels, run.report);
   if (laid.plans && laid.report) {
     const theirs = penalty(laid.report, brief, 0, laid.plans ?? []), ours = penalty(report, brief, 0, plans);
-    if (theirs <= ours) { run.levels = laid.plans; run.report = laid.report; run.done.push("layout"); run.builtFrom = "gemini"; run.concept = laid.concept; }
+    if (!laid.missing && (!o.economy || laid.report.ok) && theirs <= ours) { run.levels = laid.plans; run.report = laid.report; run.done.push("layout"); run.builtFrom = "gemini"; run.concept = laid.concept; }
     else run.failed.push({ step: "layout", error: `the layout it drew failed ${theirs} checks against the engine's ${ours}, so the engine's plan is shown` });
   } else run.failed.push({ step: "layout", error: laid.error ?? "the layout could not be used" });
 
   // the layout did not take: fall back to asking only for room sizes, which the engine then lays out.
   // No point when the service itself is down — the next call would fail the same way.
-  if (laid.down) return run;
+  if (laid.down || o.economy) return run;
   if (run.builtFrom !== "gemini" && !stop()) {
     o.onStep?.("plan", run.levels, run.report);
     const names = new Set(plans.flatMap((pl) => pl.rooms.map((r) => norm(r.name))));
@@ -281,7 +292,8 @@ export async function designHouse(brief: HomeBrief, plans: Plan[], report: GenRe
     run.records.push(...p.records);
     if (p.error) { run.failed.push({ step: "plan", error: p.error }); return run; }
     const built = p.env ? generateHome(planningToBrief(brief, p.env.result, names)) : null;
-    if (built && built.report.ok && built.plans.length) {
+    if (built && built.report.ok && built.plans.length &&
+        penalty(built.report, brief, 0, built.plans) <= penalty(report,brief,0,plans)) {
       run.levels = built.plans; run.report = built.report; run.done.push("plan"); run.builtFrom = "gemini"; note(p.env);
     } else run.failed.push({ step: "plan", error: p.env ? "the room sizes it chose did not fit the plot, so the engine built from your brief" : "the answer could not be used" });
   }
