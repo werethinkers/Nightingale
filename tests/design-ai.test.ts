@@ -64,7 +64,7 @@ describe("contract matches the app", () => {
     expect(MODELS.slice(0, first < 0 ? MODELS.length : first).every((m) => m.tier === "fast")).toBe(true);
     expect(MODELS.filter((m) => m.tier === "best").every((m) => m.input > d.input)).toBe(true);
     expect(SYSTEM_INSTRUCTION).toMatch(/Nightingale/);
-    expect(Object.keys(SCHEMAS).sort()).toEqual(["elevation", "interior", "layout", "planning", "refine_brief", "repair"]);
+    expect(Object.keys(SCHEMAS).sort()).toEqual(["elevation", "house_concept", "interior", "layout", "planning", "refine_brief", "repair"]);
   });
 });
 

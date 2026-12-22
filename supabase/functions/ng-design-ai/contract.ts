@@ -42,7 +42,7 @@ export type ModelSpec = {
  *  fallback should never cost more than what was asked for. Gemini 2.5 Flash-Lite only serves keys that
  *  used it before, so a new key gets 404 from it; Google points new projects to 3.5 Flash-Lite. */
 export const MODELS: ModelSpec[] = [
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", input: 0.30, output: 2.50, cached: 0.03, thinking: { level: "low" }, maxOutput: 32000, tier: "fast" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", input: 0.30, output: 2.50, cached: 0.03, thinking: { level: "low" }, maxOutput: 32768, tier: "fast" },
   { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", input: 0.25, output: 1.50, cached: 0.025, thinking: { level: "low" }, maxOutput: 65536, tier: "fast" },
   { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite", input: 0.10, output: 0.40, cached: 0.01, thinking: { budget: 0 }, maxOutput: 12000, tier: "fast" },
   { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", input: 1.50, output: 9.00, cached: 0.15, thinking: { level: "high" }, maxOutput: 65536, tier: "best" },
@@ -54,7 +54,7 @@ export const QUALITY_MODEL = "gemini-3.5-flash";
 export const PRICES_CHECKED = "2026-12-12";
 export const PRICES_SOURCE = "https://ai.google.dev/gemini-api/docs/pricing";
 
-export const TASKS = ["refine_brief", "layout", "planning", "interior", "elevation", "repair"] as const;
+export const TASKS = ["refine_brief", "layout", "planning", "interior", "elevation", "repair", "house_concept"] as const;
 export type Task = (typeof TASKS)[number];
 export const STATUSES = ["success", "partial", "clarification_required", "infeasible", "unsupported"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -163,7 +163,30 @@ const cellRoom = O({
   why: S("a few words"),
 }, ["name", "kind", "c0", "r0", "c1", "r1"]);
 
+// One independently reasoned home concept, using the user's front-left feet coordinate contract.
+const boxFt = O({ x: N(), y: N(), w: N(), d: N() }, ["x","y","w","d"]);
+const compassWall = E(["N","S","E","W"]);
+const coreRole = E(["staircase","lift_shaft","primary_wet_shaft","secondary_wet_shaft"]);
+const houseRoom = O({
+  id: S(), name: S(), kind: E(ROOM_KINDS), zone: E(["N","S","E","W","NE","NW","SE","SW","Center"]),
+  core_role: coreRole, box: boxFt, flooring: S("material ID from input"),
+  doors: A(O({ wall:compassWall, offset_ft:N(), width_ft:N(), swing:E(["inward_left","inward_right","outward_left","outward_right","sliding","opening"]), entrance:B() },["wall","offset_ft","width_ft","swing"])),
+  windows: A(O({ wall:compassWall, offset_ft:N(), width_ft:N(), sill_ft:N(), lintel_ft:N() },["wall","offset_ft","width_ft","sill_ft","lintel_ft"])),
+  furniture: A(O({ label:S(),kind:E([...FURNITURE_KINDS,"car"]),box:boxFt,rotation_deg:I("0, 90, 180, or 270") },["label","kind","box","rotation_deg"])),
+  vastu_or_access_note:S(),
+},["id","name","kind","zone","box","flooring","doors","windows","furniture","vastu_or_access_note"]);
+const faceElement=O({t:E(["band","volume","screen","clad","pergola","uplight"]),x0:N(),x1:N(),from:I(),to:I(),project:N(),depth:N(),spacing:N(),kind:E(["louver","fin","jaali"]),framed:B(),colour:S("#RRGGBB"),kelvin:I()},["t","from","to"]);
+export const HOUSE_SCHEMA=O({
+  design_number:I(), archetype_name:S(), design_philosophy:S(), buildable_width_ft:N(),buildable_depth_ft:N(),
+  conflict_resolutions:A(S()), locked_core:O({staircase:boxFt,lift_shaft:boxFt,primary_wet_shaft:boxFt,secondary_wet_shaft:boxFt,mandir_sky_cutout:boxFt},[]),
+  floors:A(O({level_id:S(),level_name:S(),slab_elevation_ft:N(),floor_to_floor_ft:N(),rooms:A(houseRoom),cantilever_balconies:A(houseRoom),open_cutouts:A(boxFt)},["level_id","level_name","slab_elevation_ft","floor_to_floor_ft","rooms","cantilever_balconies","open_cutouts"])),
+  elevations:A(O({side:E(["Front","Rear","Left","Right"]),compass_dir:compassWall,facade_materials:A(S()),architectural_features:A(S()),image_prompt:S(),main_wall_color:S("#RRGGBB"),window_frame_color:S("#RRGGBB"),elements:A(faceElement)},["side","compass_dir","facade_materials","architectural_features","image_prompt","main_wall_color","window_frame_color","elements"])),
+  floor_plan_image_prompts:A(S()),
+},["design_number","archetype_name","design_philosophy","buildable_width_ft","buildable_depth_ft","conflict_resolutions","locked_core","floors","elevations","floor_plan_image_prompts"]);
+export const HOUSE_MODEL = "gemini-3.5-flash-lite";
+
 export const SCHEMAS: Record<Task, unknown> = {
+  house_concept: HOUSE_SCHEMA,
   refine_brief: envelope(O({
     summary:S("Brief in the family's language, no invented facts"),
     questions:A(S("One unanswered layout decision and why it matters")),
@@ -243,6 +266,7 @@ export const MAX_INPUT_CHARS = 60000;
  * short answer costs no more for having been allowed to be long.
  */
 export const THINKING_FOR_TASK: Partial<Record<Task, "minimal" | "low" | "high">> = {
+  house_concept: "high",
   refine_brief: "minimal",
   layout: "high",
   repair: "high",

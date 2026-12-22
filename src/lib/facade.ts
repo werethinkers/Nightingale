@@ -26,7 +26,11 @@ export function facadeDefaults(style: FacadeStyle): Record<FacadeSurface, string
 }
 
 /** The facade the design layer chose: one treatment, a colour (and matched material) for each surface. */
+export type ArchitectureFace = { label: string; concept: FacadeConcept; colors: Partial<Record<FacadeSurface,string>>; materials: string[]; features: string[]; imagePrompt: string };
+
 export type FacadeDesign = {
+  /** AI-authored faces, each independent and tied to plan openings. */
+  sides?: Partial<Record<Side,ArchitectureFace>>;
   concept?: FacadeConcept;
   style: FacadeStyle;
   colors: Partial<Record<FacadeSurface, string>>;

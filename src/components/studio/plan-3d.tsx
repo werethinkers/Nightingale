@@ -88,7 +88,7 @@ function Wall({ plan, s, height, roomsById, doors }: { plan: Plan; s: WallSeg; h
   // which room sits on each face: "after" = +z (horizontal) / +x (vertical)
   const faceColor = (after: boolean) => {
     const r = s.rooms.map((id) => roomsById.get(id)!).find((rm) => rm && (s.horiz ? Math.abs(rm.y - s.y1) < 1 === after : Math.abs(rm.x - s.x1) < 1 === after));
-    if (!r || isOutdoor(r)) return plan.facadeDesign?.colors.main_wall ?? "#E6E0D5";
+    if (!r || isOutdoor(r)) {const side:Side=s.horiz?(after?"s":"n"):(after?"e":"w");return plan.facadeDesign?.sides?.[side]?.colors.main_wall??plan.facadeDesign?.colors.main_wall??"#E6E0D5";}
     if (r.accentWall) {
       const side = s.horiz ? (Math.abs(r.y - s.y1) < 1 ? "n" : "s") : (Math.abs(r.x - s.x1) < 1 ? "w" : "e");
       if (side === r.accentWall.side) return resolveMaterial(plan, r.accentWall.ref)?.hex ?? wallMat(plan, r).hex;
@@ -139,7 +139,7 @@ function Wall({ plan, s, height, roomsById, doors }: { plan: Plan; s: WallSeg; h
           return (
             <group key={o.id} position={base} rotation={[0, ry, 0]}>
               <mesh position={[0, o.sill * S + h / 2, 0]}><boxGeometry args={[w, h, 0.01]} /><meshStandardMaterial color="#8db0c4" transparent opacity={0.37} roughness={0.16} metalness={.26} /></mesh>
-              {[[-w / 2, h], [w / 2, h], [0, h]].map(([x], i) => <mesh key={i} position={[x as number, o.sill * S + h / 2, 0]}><boxGeometry args={[0.04, h, 0.06]} /><meshStandardMaterial color={plan.facadeDesign?.colors.window_frame??"#443f38"} metalness={.3} roughness={.48}/></mesh>)}
+              {[[-w / 2, h], [w / 2, h], [0, h]].map(([x], i) => <mesh key={i} position={[x as number, o.sill * S + h / 2, 0]}><boxGeometry args={[0.04, h, 0.06]} /><meshStandardMaterial color={plan.facadeDesign?.sides?.[o.side]?.colors.window_frame??plan.facadeDesign?.colors.window_frame??"#443f38"} metalness={.3} roughness={.48}/></mesh>)}
               <mesh position={[0, o.sill * S, 0]}><boxGeometry args={[w, 0.04, s.thick * S + 0.04]} /><meshStandardMaterial color="#D8D2C6" /></mesh>
             </group>
           );
@@ -474,7 +474,9 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
   const lift = stack.length ? (bases[bases.length - 1] + stack[stack.length - 1].wallHeight + SLAB) * S : 0;
   const upBases = ups.map((_, i) => lift / S + plan.wallHeight + SLAB + ups.slice(0, i).reduce((t, p) => t + p.wallHeight + SLAB, 0));
   const storeys = [...stack.map((p, i) => ({ base: bases[i], height: p.wallHeight })), { base: lift / S, height: plan.wallHeight }, ...ups.map((p, i) => ({ base: upBases[i], height: p.wallHeight }))];
-  const frame: ElevationFrame = React.useMemo(() => elevationFrame(fp, plan.facing ?? "s"), [fp.x, fp.y, fp.w, fp.h, plan.facing]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [viewFace,setViewFace]=React.useState<Side|null>(null);
+  const cameraFace=elev&&plan.facadeDesign?.sides&&viewFace?viewFace:plan.facing??"s";
+  const frame: ElevationFrame = React.useMemo(() => elevationFrame(fp, cameraFace), [fp.x, fp.y, fp.w, fp.h, cameraFace]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalH = (storeys[storeys.length - 1].base + storeys[storeys.length - 1].height + SLAB) * S + 1.1;
   const [aspect,setAspect]=React.useState(1.25);
   const [angle,setAngle]=React.useState(true);
@@ -493,6 +495,10 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
     return obj;
   },[center]);
   const style = facadeOf(plan.facade);
+  const authored=!!plan.facadeDesign?.sides;
+  const allLevels=[...stack,plan,...ups];
+  const aboveGround=allLevels.filter(p=>(p.level??0)>=0);
+  const aboveStoreys=storeys.filter((_,i)=>(allLevels[i]?.level??0)>=0);
   const presentationDoors=React.useMemo<DoorState>(()=>({shut:new Set(plan.openings.filter(o=>o.kind==="door").map(o=>o.id)),toggle:()=>{}}),[plan]);
   const wrap = React.useRef<HTMLDivElement>(null);
   React.useEffect(()=>{
@@ -559,10 +565,10 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
         {stack.map((p, i) => (
           <group key={`below-${i}`} position={[0, bases[i] * S, 0]}>
             <PlanModel plan={p} height={p.wallHeight} />
-            <mesh position={[(fp.x + fp.w / 2) * S, (p.wallHeight + SLAB / 2) * S, (fp.y + fp.h / 2) * S]} receiveShadow castShadow>
+            {authored?<>{(allLevels[i+1]?.rooms??p.rooms).filter(r=>!isUnbuilt(r)).map(r=><mesh key={"slab-"+r.id} position={[(r.x+r.w/2)*S,(p.wallHeight+SLAB/2)*S,(r.y+r.h/2)*S]} receiveShadow castShadow><boxGeometry args={[r.w*S,SLAB*S,r.h*S]}/><meshStandardMaterial color="#d9d4cc" roughness={.9}/></mesh>)}</>:<mesh position={[(fp.x + fp.w / 2) * S, (p.wallHeight + SLAB / 2) * S, (fp.y + fp.h / 2) * S]} receiveShadow castShadow>
               <boxGeometry args={[fp.w * S, SLAB * S, fp.h * S]} />
               <meshStandardMaterial color={elev ? "#d9d4cc" : "#6b6660"} roughness={0.9} transparent={!elev} opacity={elev ? 1 : wallsCut ? 0 : 0.35} />
-            </mesh>
+            </mesh>}
           </group>
         ))}
         <group position={[0, lift, 0]}>
@@ -574,13 +580,16 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
           </mesh>)}
         {elev && (
           <>
-            {[...storeys.slice(stack.length)].map((st, i) => (
+            {[...storeys.slice(stack.length)].map((st, i) => authored ? <group key={"slabs-"+i}>{(allLevels[stack.length+i+1]?.rooms??allLevels[stack.length+i].rooms.filter(r=>!isOutdoor(r))).filter(r=>!isUnbuilt(r)).map(r=><mesh key={r.id} position={[(r.x+r.w/2)*S,(st.base+st.height+SLAB/2)*S,(r.y+r.h/2)*S]} receiveShadow castShadow><boxGeometry args={[r.w*S,SLAB*S,r.h*S]}/><meshStandardMaterial color="#d9d4cc" roughness={.9}/></mesh>)}</group> : (
               <mesh key={`slab-${i}`} position={[(fp.x + fp.w / 2) * S, (st.base + st.height + SLAB / 2) * S, (fp.y + fp.h / 2) * S]} receiveShadow castShadow>
                 <boxGeometry args={[fp.w * S, SLAB * S, fp.h * S]} /><meshStandardMaterial color="#d9d4cc" roughness={0.9} />
               </mesh>
             ))}
             {ups.map((p, i) => <group key={`above-${i}`} position={[0, upBases[i] * S, 0]}><PlanModel plan={p} height={p.wallHeight} /></group>)}
-            <FacadeDressing lanes={frontAccess(stack[0]??plan)} concept={composeFront([...stack,plan,...ups],style,plan.facadeDesign?.concept)} frame={frame} levels={storeys} slab={SLAB} style={style} colors={facadeColors(style, plan.facadeDesign)} materials={plan.facadeDesign?.materials} />
+            {authored ? Object.entries(plan.facadeDesign!.sides!).map(([side,face])=>{
+              const f=side as Side, oriented=aboveGround.map(p=>({...p,facing:f}));
+              return <FacadeDressing key={side} architectMode concept={composeFront(oriented,style,face.concept)} frame={elevationFrame(fp,f)} levels={aboveStoreys} slab={SLAB} style={style} colors={{...facadeColors(style),...face.colors}}/>;
+            }) : <FacadeDressing lanes={frontAccess(stack[0]??plan)} concept={composeFront([...stack,plan,...ups],style,plan.facadeDesign?.concept)} frame={frame} levels={storeys} slab={SLAB} style={style} colors={facadeColors(style, plan.facadeDesign)} materials={plan.facadeDesign?.materials} />}
             {storeys.map((st, i) => {
               const at = frame;
               const c = Math.cos(at.turn), sn = Math.sin(at.turn), lx = at.width / 2 + 0.9, lz = at.depth / 2;
@@ -603,9 +612,10 @@ export default function Plan3D({ plan, mode = "3d", highlightIds = [], selectedI
       <div ref={labels} className="pointer-events-none absolute inset-0 isolate overflow-hidden" />
       {elev && (
         <div className="absolute bottom-3 left-3 right-3 flex items-center gap-2" data-testid="elevation-bar">
-          <span className="shrink-0 rounded-md bg-black/60 px-2 py-1 text-[11px] font-semibold text-white">Front elevation</span>
+          <span className="shrink-0 rounded-md bg-black/60 px-2 py-1 text-[11px] font-semibold text-white">{authored?plan.facadeDesign?.sides?.[cameraFace]?.label+" elevation":"Front elevation"}</span>
           <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none]">
-            {FACADE_STYLES.map((f) => (
+            {authored&&Object.entries(plan.facadeDesign!.sides!).map(([side,face])=><button key={side} onClick={()=>setViewFace(side as Side)} aria-pressed={cameraFace===side} className="shrink-0 rounded-full border border-white/25 bg-black/45 px-3 py-1 text-[11px] text-white aria-pressed:bg-primary aria-pressed:text-primary-foreground">{face.label}</button>)}
+            {!authored && FACADE_STYLES.map((f) => (
               <button key={f} type="button" onClick={() => onFacade?.(f)} aria-pressed={style === f} data-testid={`facade-${f.split(" ")[0].toLowerCase()}`}
                 className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium ${style === f ? "border-primary bg-primary text-primary-foreground" : "border-white/30 bg-black/45 text-white hover:bg-black/60"}`}>{f}</button>
             ))}

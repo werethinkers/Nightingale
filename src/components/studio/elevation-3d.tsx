@@ -117,7 +117,7 @@ function Street({W,z,lanes,c}:{W:number;z:number;lanes:Lane[];c:Record<FacadeSur
  * Slab bands, parapet, plinth and the facade treatment, in the road-facing frame.
  * levels: base and wall height of every storey in mm, ground first. slab: slab thickness in mm.
  */
-export function FacadeDressing({ frame, levels, slab, style, colors, materials, concept, lanes=[] }: { lanes?:Lane[]; frame: ElevationFrame; levels: { base: number; height: number }[]; slab: number; style: FacadeStyle; colors?: Record<FacadeSurface, string>; materials?: Partial<Record<FacadeSurface, string>>; concept?: FacadeConcept }) {
+export function FacadeDressing({ frame, levels, slab, style, colors, materials, concept, lanes=[], architectMode=false }: { architectMode?:boolean; lanes?:Lane[]; frame: ElevationFrame; levels: { base: number; height: number }[]; slab: number; style: FacadeStyle; colors?: Record<FacadeSurface, string>; materials?: Partial<Record<FacadeSurface, string>>; concept?: FacadeConcept }) {
   const c = colors ?? facadeDefaults(style);
   const m = materials ?? {};
   const { width: W, depth: D } = frame;
@@ -127,7 +127,8 @@ export function FacadeDressing({ frame, levels, slab, style, colors, materials, 
   const PAR = 1.0;
   const parts: React.ReactNode[] = [];
 
-  // plinth and parapet, every style
+  // Legacy default trims, not applied to Gemini-designed houses.
+  if(!architectMode){
   parts.push(<Box key="par-f" p={[0, roof + PAR / 2, zf - 0.06]} s={[W, PAR, 0.12]} color={c.parapet} rough={0.9} />);
   parts.push(<Box key="par-b" p={[0, roof + PAR / 2, -zf + 0.06]} s={[W, PAR, 0.12]} color={c.parapet} rough={0.9} />);
   parts.push(<Box key="par-l" p={[-W / 2 + 0.06, roof + PAR / 2, 0]} s={[0.12, PAR, D]} color={c.parapet} rough={0.9} />);
@@ -147,11 +148,12 @@ export function FacadeDressing({ frame, levels, slab, style, colors, materials, 
     parts.push(<Box key={`chajja-${i}`} p={[0, y + 0.02, zf + 0.35]} s={[W * 0.96, 0.08, 0.6]} color={c.sunshade} />);
   });
 
+  }
   // ---- draw the concept's moves ----------------------------------------------------------------
   // Each element is written in fractions of the frontage and in floor numbers, so the same concept
   // reads correctly on a narrow plot and a wide one. Spans map onto the facade left-to-right as seen
   // from the road; floors map onto the storey bases the plan gives us.
-  const conc = tidyConcept(concept ?? conceptFor(style, Math.max(1, levels.length)), Math.max(1, levels.length));
+  const conc = tidyConcept(concept ?? (architectMode ? {language:"",elements:[]} : conceptFor(style, Math.max(1, levels.length))), Math.max(1, levels.length));
   const px = (f: number) => -W / 2 + W * f;
   const floorBase = (i: number) => (levels[Math.min(i, levels.length - 1)]?.base ?? 0) * S;
   const floorTop = (i: number) => {
@@ -246,6 +248,7 @@ export function FacadeDressing({ frame, levels, slab, style, colors, materials, 
   return (
     <group position={[frame.cx, 0, frame.cz]} rotation={[0, frame.turn, 0]}>
       {parts}
+      {!architectMode&&<>
       {tops.map((y,i)=><group key={"fascia"+i} position={[0,y,zf]}>
         <Box p={[0,-.04,.27]} s={[W+.14,.12,.61]} color={c.coping}/>
         <Box p={[0,-.11,.28]} s={[W,.03,.52]} color="#976644" mat="teak"/>
@@ -262,6 +265,7 @@ export function FacadeDressing({ frame, levels, slab, style, colors, materials, 
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.025, zf + 1.2]} receiveShadow><planeGeometry args={[W + 30, 2]} /><meshStandardMaterial color="#9b968e" roughness={1} /></mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.028, zf + 6.2]} receiveShadow><planeGeometry args={[W + 30, 8]} /><meshStandardMaterial color="#3b3c40" roughness={1} /></mesh>
       {[-6, -3, 0, 3, 6].map((x) => <mesh key={x} rotation={[-Math.PI / 2, 0, 0]} position={[x * 2, -0.026, zf + 6.2]}><planeGeometry args={[2, 0.15]} /><meshBasicMaterial color="#e9e5d8" /></mesh>)}
+      </>}
     </group>
   );
 }

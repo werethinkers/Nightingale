@@ -1,6 +1,6 @@
 # Nightingale Studio design review
 
-These are browser screenshots from a local production build. The guided example uses Bengaluru defaults. The comparison, elevation and rooms use the separate Indore example below. Both work without a Gemini account. No reference photographs or AI-generated images were substituted for app output.
+These are browser screenshots from a local production build. The guided example uses Bengaluru defaults. The comparison, elevation and rooms use the separate Indore example below. These screenshots predate the AI-only empty-plot flow; the old local tools remain for other project types. No reference photographs or AI-generated images were substituted for app output.
 
 ## 1. Capture the brief
 
@@ -28,14 +28,14 @@ Try this in the text entry flow.
 
 Optionally sign in and choose **Review with Gemini**. Resolve the questions yourself. Check that G+1 means two floors, parents sleep downstairs, and no lift was added. Confirm what the ₹85 lakh covers. Check the reference city on any estimate.
 
-Generate locally first. **Explore more · Free** tests up to four extra rounds with different spatial priorities and arrangements. It retains earlier results and removes exact geometry repeats. A constrained site may yield no more options. Reopening an identical brief can reproduce the same shortlist.
+For a new empty plot, select **Generate 4 designs**. A signed-in session sends four parallel structured requests to the existing ng-design-ai Edge Function, pinned to gemini-3.5-flash-lite. The full reviewed project JSON (with contact details in notes redacted) is supplied to each concept, with distinct daylight, space, privacy and indoor–outdoor strategies. No local layout or facade is substituted. Each invalid geometry gets two attempts to repair it, with precise errors and the previous JSON. Failed slots remain visible and individually retryable. Other creation modes retain their previous local comparison.
 
-Compare both floors. Trace the visitor route to a toilet, groceries to kitchen, bedrooms to bathrooms, stair alignment and actual window access. Check fit-out cost and unresolved warnings. Choose **Keep this plan** only after reviewing trade-offs.
+Compare both floors. Trace the visitor route to a toilet, groceries to kitchen, bedrooms to bathrooms, stair alignment and actual window access. Check fit-out cost and unresolved warnings. Choose **Build this design** after reviewing the four slots and trade-offs. Floor drawings and four elevation views are drawn from the validated geometry; image prompts are retained with the chosen design but no separate image service is called. Smaller dimensions, relationships, daylight and local standards remain advisory. These are architectural concepts, not construction approval.
 
 ![Alternative layouts](more.jpg)
 ![Plan in the editor](flat.jpg)
 
-## 3. Get one additional Gemini layout
+## 3. Existing non-empty-plot workflows: get one additional Gemini layout
 
 Choose **Gemini alternative** after reviewing the brief. The request includes structured requirements, edited field names, notes and up to three prior layout summaries. Avoid personal identifiers in notes. The prompt asks for an internal comparison of three approaches and a single structured answer. The app cannot verify the model’s internal comparison. It rebuilds the returned grid, checks programme coverage and report issues, and withholds duplicate or unsuitable proposals. The user chooses the winner.
 
@@ -43,7 +43,7 @@ Choose **Gemini alternative** after reviewing the brief. The request includes st
 
 1. In the intended Supabase project, set the Edge Function secret `GEMINI_API_KEY`. The service also accepts numbered keys `GEMINI_API_KEY_1` through `_10` and the existing active key table. Keep keys out of client environment variables and source control.
 2. Verify the intended schema has `ng_ai_calls`. Set `NG_AI_DAILY_LIMIT` to match the pilot budget. The existing counter depends on the log table and is not a billing ceiling. Set provider quotas as well.
-3. Deploy `supabase functions deploy ng-design-ai --project-ref <project-ref>` from the repository with the correct account. Release the web build against the same project. A branch push alone does not configure secrets.
+3. Deploy the updated function (required for the new `house_concept` task): `supabase functions deploy ng-design-ai --project-ref <project-ref>` from the repository with the correct account. Release the web build against the same project. A branch push alone does not configure secrets.
 4. In a signed-in test session, request one short review and inspect the model, attempts, tokens and status in the call log. Then request one layout and compare its room counts with the brief. Check provider billing before increasing the limit.
 
 Economy starts with the lowest combined input and output rate in the configured fast catalogue. Verify rates and availability for your project. There is no premium escalation for a fast request. Brief review is capped at 1,200 output tokens and layout at 12,000. Explicit model, credential or format rejections can trigger fallback within six attempts and a 90-second generation window. Quota errors, uncertain transport failures, server errors and unusable completed answers stop automatic retries. A manual retry may incur a new charge.

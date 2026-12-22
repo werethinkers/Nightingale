@@ -60,4 +60,4 @@ export type ElevationResult = {
 
 export type RepairResult = { objects?: ObjectItem[]; rooms?: RoomPlanItem[]; note?: string };
 export type BriefReview = {summary:string; questions:string[]; suggestions:string[]; evidence:string[]};
-export type ResultOf<T extends Task> = T extends "refine_brief" ? BriefReview : T extends "layout" ? LayoutResult : T extends "planning" ? PlanningResult : T extends "interior" ? InteriorResult : T extends "elevation" ? ElevationResult : RepairResult;
+export type ResultOf<T extends Task> = T extends "house_concept" ? unknown : T extends "refine_brief" ? BriefReview : T extends "layout" ? LayoutResult : T extends "planning" ? PlanningResult : T extends "interior" ? InteriorResult : T extends "elevation" ? ElevationResult : RepairResult;

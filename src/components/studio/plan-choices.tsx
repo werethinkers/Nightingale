@@ -23,6 +23,7 @@ export function PlanPrint({plan:p,compact=false,active}:{plan:Plan;compact?:bool
           {r.h>size*3 && <tspan x={r.x+r.w/2} dy={size*1.3} fontSize={size*.82} fontWeight="400">{(r.w/1000).toFixed(1)} × {(r.h/1000).toFixed(1)} m</tspan>}
         </text>}
       </g>})}
+    {!compact&&p.architecture&&p.furniture.map(f=><rect key={f.id} x={f.x} y={f.y} width={f.w} height={f.h} rx={3*s} fill="#fffdf8" fillOpacity=".65" stroke="#857c6d" strokeWidth={s}><title>{f.kind}</title></rect>)}
     {p.openings.map(o=>{const g=openingGeom(p,o);return g && <line key={o.id} x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} stroke={o.entrance?"#c04e28":o.kind==="window"?"#619897":"white"} strokeWidth={(o.entrance?7:3)*s}/>})}
   </svg>
 }

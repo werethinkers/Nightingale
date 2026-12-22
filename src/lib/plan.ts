@@ -115,6 +115,8 @@ export type Plan = {
   facade?: string;
   /** Facade colours and materials surface by surface, when the design layer chose them. */
   facadeDesign?: import("./facade").FacadeDesign;
+  /** Source concept, model and original drawing prompt retained with an editable AI floor. */
+  architecture?: { designNumber: number; name: string; model: string; philosophy: string; floorImagePrompt: string; conflicts: string[] };
   revision: string;
   status?: "in-progress" | "client-review" | "approved" | "archived";
   underlay?: Underlay;
