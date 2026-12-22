@@ -6,13 +6,14 @@ import { Loader2 } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { supabase, authRedirect } from "@/lib/supabase";
+import { safeAuthPath } from "@/lib/auth-redirect";
+import { cloudConfigured, CLOUD_UNAVAILABLE, supabase, authRedirect } from "@/lib/supabase";
 
 export function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const raw = params.get("next") ?? "/projects";
-  const next = raw.startsWith("/") && !raw.startsWith("//") ? raw : "/projects"; // no open redirects
+  const next = safeAuthPath(raw); // no open redirects
   const [mode, setMode] = React.useState<"in" | "up">("in");
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -20,7 +21,7 @@ export function LoginForm() {
   const [msg, setMsg] = React.useState<{ kind: "err" | "ok"; text: string } | null>(null);
   const [unconfirmed, setUnconfirmed] = React.useState(false);
   // Already signed in (e.g. came back to /login): go straight on.
-  React.useEffect(() => { supabase().auth.getSession().then(({ data }) => { if (data.session) router.replace(next); }); }, [next, router]);
+  React.useEffect(() => { if (cloudConfigured) supabase().auth.getSession().then(({ data }) => { if (data.session) router.replace(next); }).catch(() => setMsg({ kind: "err", text: "Could not connect to sign-in. Try again." })); }, [next, router]);
   const friendly = (m: string) =>
     /invalid login credentials/i.test(m) ? "Wrong email or password. If you signed up with Google, use \u201cContinue with Google\u201d, or reset your password below."
     : /email not confirmed/i.test(m) ? "Please confirm your email first. We can send the link again."
@@ -28,7 +29,7 @@ export function LoginForm() {
     : m;
 
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true); setMsg(null); setUnconfirmed(false);
+    e.preventDefault(); if (!cloudConfigured) return; setBusy(true); setMsg(null); setUnconfirmed(false);
     const sb = supabase();
     if (mode === "in") {
       const { error } = await sb.auth.signInWithPassword({ email, password });
@@ -54,7 +55,7 @@ export function LoginForm() {
           <h1 className="text-xl font-semibold">{mode === "in" ? "Sign in" : "Create your account"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">Save projects to the cloud and open them on any device. The Studio works without an account.</p>
         </div>
-        <Button type="button" variant="outline" className="w-full" data-testid="google" onClick={async () => {
+        <Button type="button" variant="outline" className="w-full" disabled={!cloudConfigured} data-testid="google" onClick={async () => {
           const { error } = await supabase().auth.signInWithOAuth({ provider: "google", options: { redirectTo: authRedirect(next), queryParams: { prompt: "select_account" } } });
           if (error) setMsg({ kind: "err", text: error.message.includes("provider is not enabled") ? "Google sign-in isn't switched on for this site yet. Use email for now." : error.message });
         }}>
@@ -65,18 +66,19 @@ export function LoginForm() {
         <form onSubmit={submit} className="space-y-3">
           <Input type="email" autoComplete="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required data-testid="login-email" />
           <Input type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} placeholder="Password (8+ characters)" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required data-testid="login-password" />
+          {!cloudConfigured && <p role="alert" className="text-sm text-muted-foreground">{CLOUD_UNAVAILABLE} <Link href="/studio" className="underline">Open Studio</Link></p>}
           {msg && <p role="alert" data-testid="login-msg" className={msg.kind === "err" ? "text-sm text-destructive" : "text-sm text-emerald-300"}>{msg.text}</p>}
           {unconfirmed && <button type="button" className="text-xs text-primary hover:underline" onClick={async () => {
             const { error } = await supabase().auth.resend({ type: "signup", email, options: { emailRedirectTo: authRedirect(next) } });
             setMsg(error ? { kind: "err", text: error.message } : { kind: "ok", text: "Confirmation link sent again. Check your inbox." }); setUnconfirmed(false);
           }}>Resend confirmation email</button>}
-          <Button type="submit" className="w-full" disabled={busy}>{busy && <Loader2 className="animate-spin" />}{mode === "in" ? "Sign in" : "Sign up"}</Button>
+          <Button type="submit" className="w-full" disabled={busy || !cloudConfigured}>{busy && <Loader2 className="animate-spin" />}{mode === "in" ? "Sign in" : "Sign up"}</Button>
         </form>
-        <button type="button" className="w-full text-center text-xs text-muted-foreground hover:text-foreground" disabled={!email || busy} onClick={async () => {
+        <button type="button" className="w-full text-center text-xs text-muted-foreground hover:text-foreground" disabled={!cloudConfigured || !email || busy} onClick={async () => {
           setBusy(true); const { error } = await supabase().auth.signInWithOtp({ email, options: { emailRedirectTo: authRedirect(next) } }); setBusy(false);
           setMsg(error ? { kind: "err", text: error.message } : { kind: "ok", text: "Magic link sent. Open it on this device to sign in." });
         }}>Email me a magic link instead</button>
-        {mode === "in" && <button type="button" data-testid="forgot" className="-mt-4 w-full text-center text-xs text-muted-foreground hover:text-foreground" disabled={busy} onClick={async () => {
+        {mode === "in" && <button type="button" data-testid="forgot" className="-mt-4 w-full text-center text-xs text-muted-foreground hover:text-foreground" disabled={busy || !cloudConfigured} onClick={async () => {
           if (!email) return setMsg({ kind: "err", text: "Type your email above first, then tap \u201cForgot password\u201d." });
           setBusy(true); const { error } = await supabase().auth.resetPasswordForEmail(email, { redirectTo: authRedirect("/login/reset") }); setBusy(false);
           setMsg(error ? { kind: "err", text: error.message } : { kind: "ok", text: `Password reset link sent to ${email}. Open it in this browser.` });

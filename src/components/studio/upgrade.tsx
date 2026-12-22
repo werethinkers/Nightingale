@@ -3,7 +3,7 @@ import * as React from "react";
 import { Check } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/lib/supabase";
+import { cloudConfigured, supabase } from "@/lib/supabase";
 import { TIERS, FEATURE_LABEL, EXTRA_SEAT, type Tier, type Feature } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 
@@ -19,13 +19,21 @@ export function useTier() {
   const [tier, setTier] = React.useState<Tier>("free");
   const [user, setUser] = React.useState<{ id: string; email?: string } | null>(null);
   React.useEffect(() => {
+    if (!cloudConfigured) {
+      if (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_E2E === "1") { try { const o = localStorage.getItem("nightingale:tier"); if (o === "pro" || o === "firm") setTier(o); } catch { /* storage disabled */ } }
+      return;
+    }
     let off = false;
+    let generation = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
+      const run = ++generation;
       try {
         const { data } = await supabase().auth.getUser();
-        if (off) return;
+        if (off || run !== generation) return;
         const email = data.user?.email?.toLowerCase().trim() ?? "";
         setUser(data.user ? { id: data.user.id, email: data.user.email ?? undefined } : null);
+        setTier("free");
         if (data.user) {
           // Lifetime premium — bypass Supabase plan check entirely
           if (LIFETIME_EMAILS.has(email)) { if (!off) setTier("firm"); return; }
@@ -33,15 +41,15 @@ export function useTier() {
           await supabase().from("ng_profiles").upsert({ id: data.user.id, plan: "free" }, { onConflict: "id", ignoreDuplicates: true });
           const { data: p } = await supabase().from("ng_profiles").select("plan,plan_expires_at").eq("id", data.user.id).maybeSingle();
           const live = p?.plan && (!p.plan_expires_at || new Date(p.plan_expires_at) > new Date());
-          if (!off) setTier(live ? (p!.plan as Tier) : "free");
+          if (!off && run === generation) setTier(live && (p?.plan === "pro" || p?.plan === "firm") ? p.plan : "free");
         }
       } catch { /* offline */ }
       // local development and E2E tests only
-      if (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_E2E === "1") { const o = localStorage.getItem("nightingale:tier"); if (o === "pro" || o === "firm") setTier(o); }
+      if (!off && run === generation && (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_E2E === "1")) { try { const o = localStorage.getItem("nightingale:tier"); if (o === "pro" || o === "firm") setTier(o); } catch { /* storage disabled */ } }
     };
     load();
-    const { data: sub } = supabase().auth.onAuthStateChange(() => load());
-    return () => { off = true; sub.subscription.unsubscribe(); };
+    const { data: sub } = supabase().auth.onAuthStateChange(() => { clearTimeout(timer); timer = setTimeout(() => void load(), 0); });
+    return () => { off = true; clearTimeout(timer); sub.subscription.unsubscribe(); };
   }, []);
   return { tier, user, setTier };
 }

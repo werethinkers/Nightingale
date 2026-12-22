@@ -7,7 +7,7 @@ import { Download, Loader2, RefreshCw, Search } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { supabase } from "@/lib/supabase";
+import { cloudConfigured, CLOUD_UNAVAILABLE, supabase } from "@/lib/supabase";
 import { formatINR } from "@/lib/cost";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +47,7 @@ export function AdminPanel() {
   const [q, setQ] = React.useState("");
   const load = React.useCallback(async () => {
     setState("loading");
+    if (!cloudConfigured) { setErr(CLOUD_UNAVAILABLE); setState("error"); return; }
     const sb = supabase();
     const { data: s } = await sb.auth.getSession();
     if (!s.session) return setState("guest");

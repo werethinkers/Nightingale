@@ -9,7 +9,7 @@ import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { supabase, authRedirect } from "@/lib/supabase";
+import { cloudConfigured, CLOUD_UNAVAILABLE, supabase, authRedirect } from "@/lib/supabase";
 import { loadLocal } from "@/lib/store";
 import { costPlan, formatINR } from "@/lib/cost";
 import { migrate, type Plan } from "@/lib/plan";
@@ -39,11 +39,13 @@ export default function ProjectsPage() {
   React.useEffect(() => { if (user) supabase().rpc("ng_is_admin").then(({ data }) => setIsAdmin(data === true)); }, [user]);
 
   const load = React.useCallback(async () => {
+    if (!cloudConfigured) { setRows([]); setMsg(CLOUD_UNAVAILABLE); return; }
     const sb = supabase();
     const { data: { user: u } } = await sb.auth.getUser();
     if (!u) { setRows([]); return; }
     await sb.rpc("ng_accept_invites"); // any pending invites for this email become active
-    const { data } = await sb.from("ng_projects").select("id,name,updated_at,plan,status,revision,client_name,firm_id,user_id").order("updated_at", { ascending: false });
+    const { data, error } = await sb.from("ng_projects").select("id,name,updated_at,plan,status,revision,client_name,firm_id,user_id").order("updated_at", { ascending: false });
+    if (error) setMsg(error.message);
     setRows((data as Row[]) ?? []);
     const { data: f } = await sb.from("ng_firms").select("*").limit(1).maybeSingle();
     setFirm(f as Firm | null);
@@ -53,12 +55,17 @@ export default function ProjectsPage() {
 
   const del = async (id: string) => {
     if (!confirm("Delete this project from the cloud? This cannot be undone.")) return;
-    await supabase().from("ng_projects").delete().eq("id", id);
+    const { error } = await supabase().from("ng_projects").delete().eq("id", id);
+    if (error) { setMsg(error.message); return; }
     setRows((r) => r?.filter((x) => x.id !== id) ?? null);
   };
-  const setStatus = async (r: Row, status: string) => {
-    await supabase().from("ng_projects").update({ status, plan: { ...r.plan, status } }).eq("id", r.id);
-    setRows((x) => x?.map((y) => (y.id === r.id ? { ...y, status } : y)) ?? null);
+  const setStatus = async (r: Row, value: string) => {
+    const status = STATUSES.find((s) => s === value);
+    if (!status) return;
+    const plan: Plan = { ...r.plan, status, ...(r.plan.building ? { building: { ...r.plan.building, levels: r.plan.building.levels.map((level) => ({ ...level, status })) } } : {}) };
+    const { error } = await supabase().from("ng_projects").update({ status, plan }).eq("id", r.id);
+    if (error) { setMsg(error.message); return; }
+    setRows((x) => x?.map((y) => (y.id === r.id ? { ...y, status, plan } : y)) ?? null);
   };
   const createFirm = async () => {
     if (tier !== "firm") { setUpgrade(true); return; }

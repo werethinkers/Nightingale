@@ -26,7 +26,7 @@ import { checkPlan, migrate, splitRoom, addOpening, resizeRoom, neighbours, uid,
 import { splitViews } from "@/lib/cad";
 import { floorLabel } from "@/lib/generator";
 import { parseLength, formatFtIn } from "@/lib/units";
-import { supabase } from "@/lib/supabase";
+import { cloudConfigured, CLOUD_UNAVAILABLE, supabase } from "@/lib/supabase";
 import { logError, watchPageErrors } from "@/lib/error-log";
 import type { Feature } from "@/lib/tiers";
 import type { ViewMode } from "@/lib/voice";
@@ -66,7 +66,8 @@ export default function StudioPage() {
   const [sync, setSync] = React.useState<"local" | "pending" | "saving" | "saved" | "error">("local");
   const [referral, setReferral] = React.useState<string | undefined>();
   const loaded = React.useRef(false);
-  const restored = React.useRef(false);
+  const [restored, setRestored] = React.useState(false);
+  const saving = React.useRef(false);
   const issues = React.useMemo(() => checkPlan(plan), [plan]);
 
   const say = (m: string) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), 3500); };
@@ -81,25 +82,32 @@ export default function StudioPage() {
     if (loaded.current) return; loaded.current = true;
     const q = new URLSearchParams(window.location.search);
     const id = q.get("project");
-    if (id) {
-      supabase().from("ng_projects").select("id,plan").eq("id", id).single().then(({ data }) => {
+    s.setCloudId(null);
+    const version = useStudio.getState().documentVersion;
+    const restoreLocal = async () => { const local = await loadLocal(); if (local && useStudio.getState().documentVersion === version) restore(local); };
+    const finishRestore = () => {
+      const opt = q.get("options");
+      if (opt) s.setOptions({ tab: opt === "estimate" ? "estimate" : "browse", roomId: q.get("room") ?? undefined, category: q.get("cat") ?? undefined });
+      if (q.get("new")) setDlg("new");
+      setRestored(true);
+    };
+    if (id && cloudConfigured) {
+      Promise.resolve(supabase().from("ng_projects").select("id,plan").eq("id", id).single()).then(async ({ data }) => {
+        if (useStudio.getState().documentVersion !== version) return;
         if (data) { restore(migrate(data.plan)); s.setCloudId(data.id); setSync("saved"); }
-        else say("Couldn't open that project. It may have been deleted or not shared with you.");
-        restored.current = true;
-      });
+        else { say("Couldn't open that project. It may have been deleted or not shared with you."); await restoreLocal(); }
+      }).catch(async () => { say("Could not open that project."); await restoreLocal(); }).finally(finishRestore);
     } else {
-      loadLocal().then((local) => { if (local) restore(local); restored.current = true; });
+      if (id) say(CLOUD_UNAVAILABLE);
+      restoreLocal().finally(finishRestore);
     }
-    if (q.get("new")) setDlg("new");
-    const opt = q.get("options");
-    if (opt) s.setOptions({ tab: opt === "estimate" ? "estimate" : "browse", roomId: q.get("room") ?? undefined, category: q.get("cat") ?? undefined });
   }, [s]);
   React.useEffect(() => { if (user) supabase().from("ng_profiles").select("referral_code").eq("id", user.id).maybeSingle().then(({ data }) => setReferral(data?.referral_code)); }, [user]);
 
   // local autosave (debounced, every floor and the brief) + cloud autosave every 30 s when signed in
   const warnedLocal = React.useRef(false);
   React.useEffect(() => {
-    if (!restored.current) return; // don't overwrite the saved design before it has loaded
+    if (!restored) return; // don't overwrite the saved design before it has loaded
     const t = setTimeout(() => {
       saveLocal(bundle()).then((ok) => {
         if (ok) { warnedLocal.current = false; return; }
@@ -108,25 +116,38 @@ export default function StudioPage() {
     }, 600);
     setSync((x) => (s.cloudId ? "pending" : x === "saved" ? "pending" : "local"));
     return () => clearTimeout(t);
-  }, [plan, s.levels, s.levelIndex, s.requirements]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restored, plan, s.levels, s.levelIndex, s.requirements]); // eslint-disable-line react-hooks/exhaustive-deps
   /** manual: the Save button. fresh: a new design just made, saved as a new project when signed in. */
   const saveCloud = React.useCallback(async (manual = false, fresh = false) => {
-    const { data } = await supabase().auth.getUser();
-    if (!data.user) { if (manual) router.push("/login?next=/studio"); return; }
-    const st = useStudio.getState();
-    if (!manual && !fresh && !st.cloudId) return;
-    setSync("saving");
-    const { data: prof } = await supabase().from("ng_profiles").select("firm_id").eq("id", data.user.id).maybeSingle();
-    const row = { ...(st.cloudId ? {} : { user_id: data.user.id, firm_id: prof?.firm_id ?? null }), name: st.plan.name, plan: bundle(st), revision: st.plan.revision, status: st.plan.status ?? "in-progress", city: st.plan.city, updated_at: new Date().toISOString() };
-    const res = st.cloudId ? await supabase().from("ng_projects").update(row).eq("id", st.cloudId).select("id").single() : await supabase().from("ng_projects").insert(row).select("id").single();
-    if (res.error) {
-      setSync("error");
-      logError("save", `Cloud save failed${manual ? "" : " (autosave)"}: ${res.error.message}`, [res.error.code, res.error.details, res.error.hint].filter(Boolean).join(" · ") || undefined);
-      if (manual) say("Cloud save failed: " + res.error.message);
-      return;
-    }
-    st.setCloudId(res.data.id); setSync("saved");
-    if (manual) say("Saved to your projects, with every floor.");
+    if (!cloudConfigured) { if (manual) say(CLOUD_UNAVAILABLE); return; }
+    if (saving.current) { if (manual) say("A save is already in progress."); return; }
+    saving.current = true;
+    try {
+      const version = useStudio.getState().documentVersion;
+      const { data } = await supabase().auth.getUser();
+      if (version !== useStudio.getState().documentVersion) return;
+      if (!data.user) { if (manual) router.push("/login?next=/studio"); return; }
+      const st = useStudio.getState();
+      if (!manual && !fresh && !st.cloudId) return;
+      setSync("saving");
+      const { data: prof } = await supabase().from("ng_profiles").select("firm_id").eq("id", data.user.id).maybeSingle();
+      const row = { ...(st.cloudId ? {} : { user_id: data.user.id, firm_id: prof?.firm_id ?? null }), name: st.plan.name, plan: bundle(st), revision: st.plan.revision, status: st.plan.status ?? "in-progress", city: st.plan.city, updated_at: new Date().toISOString() };
+      if (useStudio.getState().documentVersion !== version) return;
+      const res = st.cloudId ? await supabase().from("ng_projects").update(row).eq("id", st.cloudId).select("id").single() : await supabase().from("ng_projects").insert(row).select("id").single();
+      if (useStudio.getState().documentVersion !== version) return;
+      if (res.error) {
+        setSync("error");
+        logError("save", `Cloud save failed${manual ? "" : " (autosave)"}: ${res.error.message}`, [res.error.code, res.error.details, res.error.hint].filter(Boolean).join(" · ") || undefined);
+        if (manual) say("Cloud save failed: " + res.error.message);
+        return;
+      }
+      const current = useStudio.getState();
+      // A save that finished after a different project was opened must not attach its ID.
+      if (current.documentVersion !== st.documentVersion || current.cloudId !== st.cloudId) return;
+      st.setCloudId(res.data.id); setSync(current.plan === st.plan && current.levels === st.levels ? "saved" : "pending");
+      if (manual) say(current.plan === st.plan && current.levels === st.levels ? "Saved to your projects, with every floor." : "Saved the earlier version. Latest changes are pending sync.");
+    } catch (error) { setSync("error"); if (manual) say(error instanceof Error ? error.message : "Cloud save failed."); }
+    finally { saving.current = false; }
   }, [router]);
   React.useEffect(() => { const t = setInterval(() => { if (useStudio.getState().cloudId) saveCloud(false); }, 30000); return () => clearInterval(t); }, [saveCloud]);
   React.useEffect(() => watchPageErrors(), []);
@@ -183,6 +204,7 @@ export default function StudioPage() {
   const inspectF = s.inspect ? plan.furniture.find((f) => f.id === s.inspect!.id) : undefined;
   const levels = s.levels;
 
+  if (!restored) return <div className="grid min-h-dvh place-items-center text-sm text-muted-foreground" role="status">Opening your design…</div>;
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       {/* The left part scrolls sideways on narrow screens; Export, Save, Options and Share stay pinned on the right so they never slide out of view. */}
@@ -341,13 +363,13 @@ export default function StudioPage() {
         onMultiFloor={() => { setNewWith("plans"); setDlg("new"); }} />
       <NewProjectDialog open={dlg === "new"} onClose={() => { setDlg(null); setNewWith(undefined); }} startWith={newWith}
         onFloorPlans={(l, results, scaled) => {
-          s.setLevels(l, null); s.setCloudId(null); setViewIdx(0); saveCloud(false, true);
+          s.setLevels(l, null, null, true); setViewIdx(0); saveCloud(false, true);
           const ready = results[0]?.ready;
           s.setView(ready ? "3d" : "2d"); setTool(ready ? "select" : l[0].underlay && !scaled ? "calibrate" : l[0].underlay ? "room" : "select");
           const todo = results.filter((r) => !r.ready).length;
           say(`${floorLabel(l.length)} built from your plans${todo ? `. ${todo === l.length ? "Trace the rooms on each floor" : `${todo} floor${todo > 1 ? "s" : ""} still need${todo > 1 ? "" : "s"} rooms traced`}; switch floors at the top left.` : ": every floor is in 3D."}`);
         }}
-        onLevels={(l, r, req) => { setInterior(false); s.setLevels(l, r, req); s.setCloudId(null); s.setView("3d"); saveCloud(false, true); say(`Generated ${l.length > 1 ? `${l.length} floors` : "the plan"}. Check the dimensions and walkthrough before approval.`); }}
+        onLevels={(l, r, req) => { setInterior(false); s.setLevels(l, r, req, true); s.setView("3d"); saveCloud(false, true); say(`Generated ${l.length > 1 ? `${l.length} floors` : "the plan"}. Check the dimensions and walkthrough before approval.`); }}
         onPlan={(p) => { s.setPlan(p, { label: "New room", newDesign: true }); s.setCloudId(null); s.setView("3d"); saveCloud(false, true); }}
         onImport={() => setDlg("import")} />
       <ShareDialog open={dlg === "share"} onClose={() => setDlg(null)} plan={plan} marginRate={s.marginRate} projectId={s.cloudId} />

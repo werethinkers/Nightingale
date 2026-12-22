@@ -3,10 +3,11 @@
 // user's DWG, and the secondary pages. Usage: node e2e/run.mjs <dwg>
 import { createRequire } from "module"; const { chromium } = createRequire(import.meta.url)("playwright");
 import { mkdirSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 const BASE = process.env.BASE ?? "http://localhost:3100";
 const DWG = process.argv[2];
-const OUT = "/home/user/nightingale/e2e-screenshots"; mkdirSync(OUT, { recursive: true });
-const DL = "/tmp/claude-0/s/674863508079/scratchpad/downloads"; mkdirSync(DL, { recursive: true });
+const OUT = resolve(process.env.E2E_SCREENSHOTS ?? "e2e-screenshots"); mkdirSync(OUT, { recursive: true });
+const DL = resolve(process.env.E2E_DOWNLOADS ?? "e2e-downloads"); mkdirSync(DL, { recursive: true });
 const log = []; let fails = 0;
 const check = (name, ok, detail = "") => { const l = `${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  · " + detail : ""}`; log.push(l); console.error(l); if (!ok) fails++; };
 const done = (code) => { console.log(log.join("\n")); console.log(`\n${log.length - fails}/${log.length} passed`); process.exit(code); };
@@ -23,7 +24,27 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.on("console", (m) => { if (m.type() === "error" && !/favicon|DevTools|WebGL|GPU stall|404|Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 200)); });
 const shot = (n, full = false) => page.screenshot({ path: `${OUT}/${n}.png`, fullPage: full });
-const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("nightingale:plan:v2") ?? "null"));
+const stored = () => page.evaluate(async () => {
+  const key = "nightingale:plan:v2";
+  const fallback = localStorage.getItem(key);
+  if (fallback) return JSON.parse(fallback);
+  try {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("nightingale", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("kv");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    try {
+      const text = await new Promise((resolve, reject) => {
+        const req = db.transaction("kv").objectStore("kv").get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      return JSON.parse(text ?? "null");
+    } finally { db.close(); }
+  } catch { return null; }
+});
 // tiling check in the browser: every pair of rooms disjoint, and room areas add up to the footprint's
 const tiling = async () => { await page.waitForTimeout(800); const p = await stored(); if (!p) return { ok: false, why: "no plan" };
   const R = p.rooms; let over = 0;

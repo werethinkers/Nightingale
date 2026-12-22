@@ -7,7 +7,7 @@ import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PlanCanvas } from "@/components/studio/plan-canvas";
-import { supabase } from "@/lib/supabase";
+import { cloudConfigured, supabase } from "@/lib/supabase";
 import { migrate, roomAreaSqft, type Plan } from "@/lib/plan";
 import { costPlan, formatINR } from "@/lib/cost";
 import { formatFtIn } from "@/lib/units";
@@ -21,6 +21,7 @@ export function ProjectDetail({ id }: { id: string }) {
   const [revs, setRevs] = React.useState<Rev[]>([]);
   const [appr, setAppr] = React.useState<Appr[]>([]);
   React.useEffect(() => {
+    if (!cloudConfigured) { setP("missing"); return; }
     (async () => {
       const sb = supabase();
       const { data } = await sb.from("ng_projects").select("name,plan,status,updated_at").eq("id", id).maybeSingle();
@@ -28,7 +29,7 @@ export function ProjectDetail({ id }: { id: string }) {
       setP({ ...data, plan: migrate(data.plan) });
       const r = await sb.from("ng_drawing_revisions").select("rev,note,created_at").eq("project_id", id).order("created_at"); setRevs((r.data as Rev[]) ?? []);
       const a = await sb.from("ng_approvals").select("rev,client_name,approved_at,plan_sha256").eq("project_id", id).order("approved_at"); setAppr((a.data as Appr[]) ?? []);
-    })();
+    })().catch(() => setP("missing"));
   }, [id]);
   if (p === null) return <div className="grid min-h-dvh place-items-center"><Loader2 className="animate-spin" /></div>;
   if (p === "missing") return <div className="grid min-h-dvh place-items-center text-sm text-muted-foreground">Project not found, or you don&apos;t have access. <Link href="/projects" className="text-pink-300">Back to projects</Link></div>;

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MATERIALS, CATEGORY_LABEL, RUGS, searchMaterials, type MaterialCategory } from "@/lib/library";
 import { Swatch, RugPicker, ColourDetect } from "@/components/studio/material-picker";
-import { supabase } from "@/lib/supabase";
+import { cloudConfigured, CLOUD_UNAVAILABLE, supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
 export default function MaterialsPage() {
@@ -20,6 +20,7 @@ export default function MaterialsPage() {
   const [msg, setMsg] = React.useState<string | null>(null);
   const list = searchMaterials(q, cat);
   const order = async () => {
+    if (!cloudConfigured) { setMsg(CLOUD_UNAVAILABLE); return; }
     const { data: { user } } = await supabase().auth.getUser();
     if (!user) { location.href = "/login?next=/materials"; return; }
     if (!/^\d{6}$/.test(form.pincode) || form.phone.replace(/\D/g, "").length < 10 || form.name.length < 2 || form.address.length < 8) { setMsg("Please fill name, a 10-digit phone, full address and a 6-digit PIN code."); return; }

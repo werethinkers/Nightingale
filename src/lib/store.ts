@@ -18,10 +18,12 @@ export type Change = {
 
 export type OptionsNav = { roomId?: string; category?: string; tab?: "browse" | "estimate" };
 
+type History = Pick<State, "plan" | "levels" | "levelIndex" | "genReport" | "requirements">;
+
 type State = {
   plan: Plan;
-  past: Plan[];
-  future: Plan[];
+  past: History[];
+  future: History[];
   selectedId: string | null;
   view: ViewMode;
   inspect: { id: string; mode: InspectMode } | null;
@@ -29,6 +31,7 @@ type State = {
   lastFurnitureIds: string[];
   highlightIds: string[];
   cloudId: string | null;
+  documentVersion: number;
   levels: Plan[] | null;
   levelIndex: number;
   genReport: GenReport | null;
@@ -53,7 +56,7 @@ type State = {
   redo: () => void;
   runVoice: (r: Extract<ParseResult, { ok: true }>) => string;
   setCloudId: (id: string | null) => void;
-  setLevels: (levels: Plan[], report: GenReport | null, requirements?: { text: string; fileName: string; type?: string } | null) => void;
+  setLevels: (levels: Plan[], report: GenReport | null, requirements?: { text: string; fileName: string; type?: string } | null, newDesign?: boolean) => void;
   switchLevel: (i: number) => void;
   /** Replace every floor at once (e.g. a design pass), keeping the floor you are on and one undo step. */
   replaceLevels: (levels: Plan[], label: string) => void;
@@ -65,6 +68,7 @@ type State = {
   endDrag: (label?: string) => void;
 };
 
+const snapshot = (s: History, plan = s.plan): History => ({ plan, levels: s.levels, levelIndex: s.levelIndex, genReport: s.genReport, requirements: s.requirements });
 const clone = (p: Plan): Plan => structuredClone(p);
 const LS_KEY = "nightingale:plan:v2";
 const total = (p: Plan) => costPlan(p).total;
@@ -104,6 +108,7 @@ export const useStudio = create<State>((set, get) => ({
   lastFurnitureIds: [],
   highlightIds: [],
   cloudId: null,
+  documentVersion: 0,
   levels: null,
   levelIndex: 0,
   genReport: null,
@@ -120,23 +125,23 @@ export const useStudio = create<State>((set, get) => ({
   beginDrag: () => set((s) => ({ dragStart: s.plan })),
   dragUpdate: (fn) => set((s) => ({ plan: fn(clone(s.plan)) })),
   endDrag: (label = "Drag") => set((s) => (s.dragStart && s.dragStart !== s.plan
-    ? { past: [...s.past, s.dragStart].slice(-100), future: [], dragStart: null, lastChange: changeOf(s.dragStart, s.plan, label) }
+    ? { past: [...s.past, snapshot(s, s.dragStart)].slice(-100), future: [], dragStart: null, lastChange: changeOf(s.dragStart, s.plan, label) }
     : { dragStart: null })),
-  setPlan: (p, opts) => set((s) => ({ ...(opts?.resetHistory || opts?.newDesign ? { levels: null, levelIndex: 0, genReport: null, requirements: null, aiNote: null } : {}), plan: migrate(p), past: opts?.resetHistory ? [] : [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: opts?.label ? changeOf(s.plan, p, opts.label) : s.lastChange })),
+  setPlan: (p, opts) => set((s) => ({ ...(opts?.resetHistory || opts?.newDesign ? { levels: null, levelIndex: 0, genReport: null, requirements: null, aiNote: null, cloudId: null, documentVersion: s.documentVersion + 1, inspect: null, options: null, dragStart: null, lastRoomIds: [], lastFurnitureIds: [], highlightIds: [] } : {}), plan: migrate(p), past: (opts?.resetHistory || opts?.newDesign) ? [] : [...s.past, snapshot(s)].slice(-100), future: [], selectedId: null, lastChange: opts?.label ? changeOf(s.plan, p, opts.label) : (opts?.resetHistory || opts?.newDesign) ? null : s.lastChange })),
   update: (fn, label = "Edit") => set((s) => {
     const next = fn(clone(s.plan));
-    return { past: [...s.past, s.plan].slice(-100), future: [], plan: next, lastChange: changeOf(s.plan, next, label) };
+    return { past: [...s.past, snapshot(s)].slice(-100), future: [], plan: next, lastChange: changeOf(s.plan, next, label) };
   }),
   select: (id) => set({ selectedId: id }),
   setView: (v) => set({ view: v }),
   setInspect: (i) => set({ inspect: i, view: i ? "inspect" : get().view === "inspect" ? "3d" : get().view }),
-  undo: () => set((s) => (s.past.length ? { plan: s.past[s.past.length - 1], past: s.past.slice(0, -1), future: [s.plan, ...s.future], lastChange: changeOf(s.plan, s.past[s.past.length - 1], "Undo") } : s)),
-  redo: () => set((s) => (s.future.length ? { plan: s.future[0], future: s.future.slice(1), past: [...s.past, s.plan], lastChange: changeOf(s.plan, s.future[0], "Redo") } : s)),
-  setLevels: (levels, report, requirements = null) => set((s) => ({ levels, levelIndex: 0, genReport: report, requirements, aiNote: null, plan: levels[0], past: [...s.past, s.plan].slice(-100), future: [], selectedId: null, lastChange: changeOf(s.plan, levels[0], "Generated plan") })),
+  undo: () => set((s) => (s.past.length ? { ...s.past[s.past.length - 1], selectedId: null, inspect: null, past: s.past.slice(0, -1), future: [snapshot(s), ...s.future], lastChange: changeOf(s.plan, s.past[s.past.length - 1].plan, "Undo") } : s)),
+  redo: () => set((s) => (s.future.length ? { ...s.future[0], selectedId: null, inspect: null, future: s.future.slice(1), past: [...s.past, snapshot(s)], lastChange: changeOf(s.plan, s.future[0].plan, "Redo") } : s)),
+  setLevels: (levels, report, requirements = null, newDesign = false) => set((s) => levels.length ? ({ levels, levelIndex: 0, genReport: report, requirements, aiNote: null, plan: levels[0], ...(newDesign ? { cloudId: null, documentVersion: s.documentVersion + 1, inspect: null, options: null, dragStart: null } : {}), past: newDesign ? [] : [...s.past, snapshot(s)].slice(-100), future: [], selectedId: null, lastChange: changeOf(s.plan, levels[0], "Generated plan") }) : s),
   replaceLevels: (levels, label) => set((s) => {
     if (!levels.length) return s;
     const i = Math.min(s.levelIndex, levels.length - 1);
-    return { levels: s.levels ? levels : null, plan: levels[i], levelIndex: s.levels ? i : 0, past: [...s.past, s.plan].slice(-100), future: [], lastChange: changeOf(s.plan, levels[i], label) };
+    return { levels: s.levels ? levels : null, plan: levels[i], levelIndex: s.levels ? i : 0, past: [...s.past, snapshot(s)].slice(-100), future: [], lastChange: changeOf(s.plan, levels[i], label) };
   }),
   switchLevel: (i) => set((s) => {
     if (!s.levels?.[i]) return s;
@@ -177,7 +182,7 @@ export const useStudio = create<State>((set, get) => ({
         case "generate": {
           const g = generateHome(e.brief);
           if (!g.plans.length) { spoken.push(g.report.errors.join(" ")); break; }
-          get().setLevels(g.plans, g.report);
+          get().setLevels(g.plans, g.report, null, true);
           spoken.push(e.say);
           break;
         }
@@ -186,7 +191,7 @@ export const useStudio = create<State>((set, get) => ({
     }
     if (planChanged) {
       const label = r.edits.filter((e) => e.kind === "plan").map((e) => e.chip).join(" · ");
-      set((st) => ({ past: [...st.past, before].slice(-100), future: [], plan: r.plan, lastChange: changeOf(before, r.plan, label) }));
+      set((st) => ({ past: [...st.past, snapshot(s, before)].slice(-100), future: [], plan: r.plan, lastChange: changeOf(before, r.plan, label) }));
       const lc = get().lastChange!;
       const d = lc.costAfter - lc.costBefore;
       if (Math.abs(d) >= 1) spoken.push(`Cost ${d > 0 ? "up" : "down"} ${formatINR(Math.abs(d))}.`);
@@ -212,7 +217,7 @@ export function restore(saved: Plan) {
   const b = saved.building;
   if (b?.levels?.length) {
     const levels = b.levels.map((l) => migrate(strip(l)));
-    const i = Math.min(Math.max(0, b.levelIndex ?? 0), levels.length - 1);
+    const i = Number.isInteger(b.levelIndex) ? Math.min(Math.max(0, b.levelIndex), levels.length - 1) : 0;
     useStudio.getState().setPlan(levels[i], { resetHistory: true });
     useStudio.setState({ levels: levels.length > 1 ? levels : null, levelIndex: levels.length > 1 ? i : 0, requirements: b.requirements ?? null });
   } else useStudio.getState().setPlan(strip(saved), { resetHistory: true });
@@ -254,7 +259,9 @@ export async function saveLocal(p: Plan = bundle()): Promise<boolean> {
 }
 export async function loadLocal(): Promise<Plan | null> {
   let t: string | null | undefined;
-  try { t = await idbDo<string | undefined>("readonly", (s) => s.get(LS_KEY) as IDBRequest<string | undefined>); } catch { /* fall back below */ }
-  try { t ??= localStorage.getItem(LS_KEY) ?? localStorage.getItem("nightingale:plan:v1"); } catch { /* private mode */ }
+  // A v2 fallback is newer than a failed IndexedDB write: successful IDB saves remove it.
+  try { t = localStorage.getItem(LS_KEY); } catch { /* private mode */ }
+  if (!t) try { t = await idbDo<string | undefined>("readonly", (s) => s.get(LS_KEY) as IDBRequest<string | undefined>); } catch { /* fall back below */ }
+  try { t ??= localStorage.getItem("nightingale:plan:v1"); } catch { /* private mode */ }
   try { return t ? migrate(JSON.parse(t)) : null; } catch { return null; }
 }

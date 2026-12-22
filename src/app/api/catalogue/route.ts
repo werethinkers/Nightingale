@@ -7,9 +7,10 @@ import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { admin } from "@/lib/server";
 
-const pub = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, { auth: { persistSession: false } });
+const pub = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, { db: { schema: process.env.NEXT_PUBLIC_DB_SCHEMA ?? "public" }, auth: { persistSession: false } });
 
 export async function GET(req: Request) {
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) return NextResponse.json({ error: "Catalogue is not configured." }, { status: 503 });
   const u = new URL(req.url);
   let q = pub().from("ng_catalogue_products").select("id, code, kind, name, width_mm, depth_mm, height_mm, price_inr, lead_days, params, ng_brands(name)").order("price_inr").limit(100);
   const kind = u.searchParams.get("kind"); if (kind) q = q.eq("kind", kind);

@@ -33,3 +33,36 @@ describe("saving a design", () => {
     expect(useStudio.getState().plan.rooms.length).toBe(g.plans[0].rooms.length);
   });
 });
+
+it("undoes and redoes an entire multi-floor design pass", () => {
+  const g = generateHome({ ...toBrief({ ...DEFAULT_REQUIREMENTS, plotW: 12192, plotD: 18288 }), floors: 3, bedrooms: 4, bathrooms: 4 });
+  restore(g.plans[0]);
+  useStudio.getState().setLevels(g.plans, g.report);
+  const before = bundle();
+  const changed = g.plans.map((p, i) => ({ ...p, name: "Changed " + i }));
+  useStudio.getState().replaceLevels(changed, "Whole house edit");
+  useStudio.getState().undo();
+  expect(bundle()).toEqual(before);
+  useStudio.getState().redo();
+  expect(bundle().building?.levels.map(p => p.name)).toEqual(changed.map(p => p.name));
+});
+it("clears the previous cloud project when opening a different local design", () => {
+  const original = bundle();
+  useStudio.getState().setCloudId("old-cloud-id");
+  restore(original);
+  expect(useStudio.getState().cloudId).toBeNull();
+  expect(useStudio.getState().past).toHaveLength(0);
+});
+
+it("starts a separate design without retaining an old project's cloud identity or undo history", () => {
+  const current = useStudio.getState();
+  current.setCloudId("another-project");
+  const version = current.documentVersion;
+  current.update(p => ({...p, name: "Prior edit"}));
+  current.setLevels([current.plan], null, null, true);
+  const next = useStudio.getState();
+  expect(next.cloudId).toBeNull();
+  expect(next.documentVersion).toBeGreaterThan(version);
+  expect(next.past).toHaveLength(0);
+  expect(next.future).toHaveLength(0);
+});

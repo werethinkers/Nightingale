@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { supabase } from "@/lib/supabase";
+import { cloudConfigured, supabase } from "@/lib/supabase";
 
 export default function ResetPassword() {
   const router = useRouter();
@@ -15,7 +15,7 @@ export default function ResetPassword() {
   const [busy, setBusy] = React.useState(false);
   const [msg, setMsg] = React.useState<{ kind: "err" | "ok"; text: string } | null>(null);
   const [signedIn, setSignedIn] = React.useState<boolean | null>(null);
-  React.useEffect(() => { supabase().auth.getSession().then(({ data }) => setSignedIn(!!data.session)); }, []);
+  React.useEffect(() => { if (!cloudConfigured) { setSignedIn(false); return; } supabase().auth.getSession().then(({ data }) => setSignedIn(!!data.session)).catch(() => setSignedIn(false)); }, []);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (pw !== pw2) return setMsg({ kind: "err", text: "The two passwords don't match." });
@@ -31,7 +31,7 @@ export default function ResetPassword() {
       <div className="w-full max-w-sm space-y-5 rounded-2xl border border-border bg-card/80 p-6 shadow-2xl backdrop-blur">
         <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-7" /> Nightingale</Link>
         <h1 className="text-xl font-semibold">Set a new password</h1>
-        {signedIn === false ? (
+        {signedIn === null ? <Loader2 className="animate-spin" aria-label="Checking reset link" /> : signedIn === false ? (
           <p className="text-sm text-muted-foreground">This reset link has expired. <Link href="/login" className="text-primary hover:underline">Request a new one</Link>.</p>
         ) : (
           <form onSubmit={submit} className="space-y-3">

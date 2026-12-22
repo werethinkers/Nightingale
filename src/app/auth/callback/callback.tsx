@@ -5,15 +5,17 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { safeAuthPath } from "@/lib/auth-redirect";
+import { cloudConfigured, CLOUD_UNAVAILABLE, supabase } from "@/lib/supabase";
 
 export function AuthCallback() {
   const router = useRouter();
   const params = useSearchParams();
   const [err, setErr] = React.useState<string | null>(null);
   React.useEffect(() => {
+    if (!cloudConfigured) { setErr(CLOUD_UNAVAILABLE); return; }
     const raw = params.get("next") ?? "/projects";
-    const next = raw.startsWith("/") && !raw.startsWith("//") ? raw : "/projects";
+    const next = safeAuthPath(raw);
     const hash = new URLSearchParams(window.location.hash.slice(1));
     const bad = params.get("error_description") ?? hash.get("error_description");
     if (bad) { setErr(bad.replace(/\+/g, " ")); return; }
@@ -28,7 +30,7 @@ export function AuthCallback() {
       }
       if (!session) { setErr("The sign-in link has expired or was already used. Please sign in again."); return; }
       router.replace(next);
-    })();
+    })().catch(() => setErr("Could not connect to sign-in. Please try again."));
   }, [params, router]);
   return (
     <div className="grid min-h-dvh place-items-center p-6 text-center" data-testid="auth-callback">

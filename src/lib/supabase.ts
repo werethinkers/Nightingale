@@ -1,6 +1,9 @@
 "use client";
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 import { createClient } from "@supabase/supabase-js";
+import { safeAuthPath } from "./auth-redirect";
+
+export const cloudConfigured = !!(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
+export const CLOUD_UNAVAILABLE = "Cloud services are not configured. You can still design and save locally in Studio.";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyClient = ReturnType<typeof createClient<any, any, any>>;
 
@@ -27,6 +30,6 @@ export const isProduction = appEnv === "production";
 /** Where every sign-in, confirmation and reset link lands: /auth/callback finishes the sign-in
  *  on this site, then goes to `next`. The URL must be in Supabase Auth's Redirect URLs list. */
 export function authRedirect(next = "/projects") {
-  const safe = next.startsWith("/") && !next.startsWith("//") ? next : "/projects";
+  const safe = safeAuthPath(next);
   return `${window.location.origin}/auth/callback?next=${encodeURIComponent(safe)}`;
 }

@@ -10,7 +10,7 @@ import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { supabase } from "@/lib/supabase";
+import { cloudConfigured, CLOUD_UNAVAILABLE, supabase } from "@/lib/supabase";
 import { migrate, roomAreaSqft, wallMat, floorMat, type Plan } from "@/lib/plan";
 import { costPlan, formatINR } from "@/lib/cost";
 import { FURNITURE_CATALOG, bom } from "@/lib/furniture";
@@ -40,6 +40,7 @@ export function ShareView({ token }: { token: string }) {
   const [sha, setSha] = React.useState("");
 
   const load = React.useCallback(() => {
+    if (!cloudConfigured) { setState({status: "error", msg: CLOUD_UNAVAILABLE}); return; }
     supabase().rpc("ng_get_share", { p_token: token }).then(({ data, error }) => {
       if (error || !data) setState({ status: "error", msg: error?.message ?? "This link has expired or does not exist." });
       else {
@@ -49,9 +50,10 @@ export function ShareView({ token }: { token: string }) {
       }
     });
   }, [token]);
-  React.useEffect(() => { setAuthor(localStorage.getItem("nightingale:author") ?? ""); load(); }, [load]);
+  React.useEffect(() => { try { setAuthor(localStorage.getItem("nightingale:author") ?? ""); } catch { /* storage disabled */ } load(); }, [load]);
 
   const loadComments = React.useCallback(async () => {
+    if (!cloudConfigured) return;
     const { data } = await supabase().rpc("ng_list_comments", { p_token: token });
     if (Array.isArray(data)) setComments(data as Comment[]);
   }, [token]);
@@ -76,7 +78,7 @@ export function ShareView({ token }: { token: string }) {
     e.preventDefault();
     if (!author.trim() || !body.trim()) return;
     setPosting(true); setPostErr(null);
-    localStorage.setItem("nightingale:author", author.trim());
+    try { localStorage.setItem("nightingale:author", author.trim()); } catch { /* storage unavailable */ }
     const { error } = await supabase().rpc("ng_add_comment", { p_token: token, p_author: author.trim().slice(0, 60), p_body: body.trim().slice(0, 1000), p_element: sel });
     setPosting(false);
     if (error) setPostErr(error.message);

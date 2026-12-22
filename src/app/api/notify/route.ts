@@ -20,6 +20,7 @@ export async function POST(req: Request) {
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
     body: JSON.stringify({ from: process.env.NOTIFY_FROM ?? "Nightingale <onboarding@resend.dev>", to, subject, text: `${subject}\n\nOpen it: ${link}` }),
-  });
-  return Response.json({ sent: r.ok });
+    signal: AbortSignal.timeout(10000),
+  }).catch(() => null);
+  return Response.json({ sent: r?.ok ?? false });
 }
