@@ -51,10 +51,10 @@ export function NewProjectDialog({ open, onClose, onLevels, onPlan, onFloorPlans
   React.useEffect(() => { if (open && startWith) setMode(startWith); }, [open, startWith]);
   const title = mode === "talk" ? "Talk to your architect" : mode === "room" ? "Start with one room" : mode === "plans" ? "Your floor plans" : "New design";
   return (
-    <Dialog className={mode==="guided"?"md:max-w-5xl":undefined} open={open} onClose={close} title={mode==="guided"?"Design your home":title} description={mode === "start" ? "How would you like to begin?" : undefined} sheet>
+    <Dialog className={mode==="guided"?"ng-guided md:max-w-5xl":undefined} open={open} onClose={close} title={mode==="guided"?"Nightingale · Design your home":title} description={mode === "start" ? "How would you like to begin?" : undefined} sheet>
       {mode === "start" && (
         <div className="grid content-start gap-2 @xl:grid-cols-2 @xl:gap-3" data-testid="new-start">
-          <OptionCard testId="new-guided" icon={<ListChecks className="size-4.5" />} title="Guided setup" description="One question at a time, then a requirements brief to check and download" selected={false} onClick={() => { setStartAt(0); setMode("guided"); }} />
+          <OptionCard testId="new-guided" icon={<ListChecks className="size-4.5" />} title="Guided setup" description="Tap through visual choices, then review your requirements and floor plan" selected={false} onClick={() => { setStartAt(0); setMode("guided"); }} />
           <OptionCard testId="new-voice" icon={<Mic className="size-4.5" />} title="Talk to my architect" description="Say or type what you need. I fill in the answers for you to check." selected={false} onClick={() => setMode("talk")} />
           {onFloorPlans && <OptionCard testId="new-plans" icon={<Layers className="size-4.5" />} title="I already have floor plans" description="One plan per floor, or one DWG with every floor. Arrange them floor by floor and we build the model" selected={false} onClick={() => setMode("plans")} />}
           {onImport && <OptionCard testId="new-drawing" icon={<FileImage className="size-4.5" />} title="Use a site plan or drawing" description="Upload a plan, PDF or photo and trace it" selected={false} onClick={() => { close(); onImport(); }} />}
@@ -62,7 +62,7 @@ export function NewProjectDialog({ open, onClose, onLevels, onPlan, onFloorPlans
         </div>
       )}
       {mode === "guided" && <GuidedFlow key={startAt} req={req} setReq={setReq} startAt={startAt} onExit={() => setMode("start")} onDone={(l, r, text) => { onLevels(l, r, text); close(); }} />}
-      {mode === "talk" && <VoiceBrief onBack={() => setMode("start")} onUnderstood={(b) => { setReq(b); setStartAt(STEPS.findIndex((s) => s.id === (!b.touched.includes("plotW") || !b.touched.includes("facing") ? "property" : !b.touched.includes("bedrooms") || !b.touched.includes("floors") ? "floors" : "review"))); setMode("guided"); }} />}
+      {mode === "talk" && <VoiceBrief onBack={() => setMode("start")} onUnderstood={(b) => { setReq(b); setStartAt(STEPS.findIndex((s) => s.id === (!b.touched.includes("plotW") || !b.touched.includes("facing") ? "creating" : !b.touched.includes("bedrooms") || !b.touched.includes("floors") ? "floors" : "review"))); setMode("guided"); }} />}
       {mode === "plans" && onFloorPlans && <FloorPlansFlow onExit={() => setMode("start")} onDone={(l, r, scaled) => { onFloorPlans(l, r, scaled); close(); }} />}
       {mode === "room" && <RoomWizard onExit={() => setMode("start")} onDone={(p) => { onPlan(p); close(); }} />}
     </Dialog>

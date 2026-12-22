@@ -92,3 +92,56 @@
 .ng-sheet-in { animation: ng-up 300ms cubic-bezier(0.32, 0.72, 0, 1); }
 @media (min-width: 40rem) { .ng-sheet-in { animation-name: ng-left; } }
 @media (prefers-reduced-motion: reduce) { .ng-fade-in, .ng-sheet-in { animation: none; } }
+
+/* Guided home brief: scoped light theme, leaving the dark studio/editor intact. */
+.ng-guided {
+  color-scheme: light;
+  --background: 43 50% 96%;
+  --foreground: 158 41% 16%;
+  --card: 42 46% 98%;
+  --card-foreground: 158 41% 16%;
+  --popover: 42 46% 98%;
+  --popover-foreground: 158 41% 16%;
+  --primary: 158 45% 23%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 76 25% 89%;
+  --secondary-foreground: 158 41% 16%;
+  --muted: 50 23% 93%;
+  --muted-foreground: 151 12% 36%;
+  --accent: 36 40% 70%;
+  --accent-foreground: 158 41% 16%;
+  --border: 44 24% 82%;
+  --input: 44 24% 78%;
+  --ring: 158 45% 28%;
+  --destructive: 0 67% 39%;
+  background: #fbf7ed;
+  color: hsl(var(--foreground));
+}
+.ng-guided [data-testid="guided-flow"] button:focus-visible,
+.ng-guided [data-testid="guided-flow"] summary:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 3px;
+}
+.ng-guided [data-testid="guided-flow"] button { touch-action: manipulation; }
+.ng-guided [data-testid="guided-flow"] summary { min-height: 32px; padding-block: 5px; }
+.ng-guided [data-testid="guided-flow"] .text-emerald-200,
+.ng-guided [data-testid="guided-flow"] .text-emerald-300,
+.ng-guided [data-testid="guided-flow"] .text-emerald-400 { color: #285b43; }
+.ng-guided [data-testid="guided-flow"] .text-amber-100,
+.ng-guided [data-testid="guided-flow"] .text-amber-200,
+.ng-guided [data-testid="guided-flow"] .text-amber-300 { color: #8b551d; }
+.ng-guided [data-testid="guided-flow"] .text-red-200,
+.ng-guided [data-testid="guided-flow"] .text-red-300 { color: #a12c2c; }
+.ng-guided [data-testid="guided-flow"] .text-sky-200 { color: #245979; }
+.ng-guided [data-testid="guided-flow"] .text-pink-200,
+.ng-guided [data-testid="guided-flow"] .text-pink-300 { color: #843b68; }
+.ng-guided [data-testid="guided-flow"] input[type="range"] { accent-color: hsl(var(--primary)); }
+.ng-guided [data-testid="guided-flow"] [aria-pressed=true] { outline-offset: -2px; }
+.ng-guided [data-testid="guided-flow"] [role=radio],
+.ng-guided [data-testid="guided-flow"] [role=checkbox],
+.ng-guided [data-testid="guided-flow"] [role=switch] { min-height: 44px; }
+.ng-guided [data-testid="guided-flow"] .ng-room-option { background: #fffdf8; }
+.ng-guided [data-testid="guided-flow"] .ng-room-option[data-selected=true] { background: #e6ebdc; }
+.ng-guided .text-emerald-200, .ng-guided .text-emerald-300, .ng-guided .text-emerald-400 { color: #285b43; }
+.ng-guided .text-amber-200, .ng-guided .text-amber-300 { color: #86531e; }
+.ng-guided .text-red-200, .ng-guided .text-red-300 { color: #a12c2c; }

@@ -59,12 +59,12 @@ export function Pills({ options, value, onChange, multiple = true, testId }: { o
     else onChange(value.includes(o) ? [] : [o]);
   };
   return (
-    <div data-testid={testId} className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+    <div data-testid={testId} className="flex flex-wrap gap-1.5 pb-1">
       {options.map((o) => {
         const on = value.includes(o);
         return (
           <button key={o} type="button" onClick={() => toggle(o)} aria-pressed={on}
-            className={cn("inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors", on ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
+            className={cn("inline-flex min-h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-3 py-2 text-xs font-medium transition-colors", on ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
             <motion.span initial={false} animate={{ width: on ? 12 : 0, opacity: on ? 1 : 0 }} transition={{ duration: 0.15 }} className="overflow-hidden">
               <Check className="size-3" strokeWidth={3} />
             </motion.span>
@@ -84,9 +84,9 @@ export function Counter({ label, hint, value, onChange, min = 0, max = 12, testI
         {hint && <span className="block text-[11px] text-muted-foreground">{hint}</span>}
       </span>
       <span className="flex shrink-0 items-center gap-3">
-        <button type="button" aria-label={`Fewer ${label}`} disabled={value <= min} onClick={() => onChange(value - 1)} className="grid size-7 place-items-center rounded-full border border-border text-foreground disabled:opacity-30"><Minus className="size-3.5" /></button>
+        <button type="button" aria-label={`Fewer ${label}`} disabled={value <= min} onClick={() => onChange(value - 1)} className="grid size-10 place-items-center rounded-lg border border-border text-foreground disabled:opacity-30"><Minus className="size-3.5" /></button>
         <span className="w-5 text-center text-sm font-semibold tabular-nums" data-testid={testId}>{value}</span>
-        <button type="button" aria-label={`More ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)} className="grid size-7 place-items-center rounded-full border border-border text-foreground disabled:opacity-30"><Plus className="size-3.5" /></button>
+        <button type="button" aria-label={`More ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)} className="grid size-10 place-items-center rounded-lg border border-border text-foreground disabled:opacity-30"><Plus className="size-3.5" /></button>
       </span>
     </div>
   );
@@ -109,10 +109,10 @@ export function LengthField({ label, mm, onMm, testId }: { label: string; mm: nu
 /** One choice from a row of chips. The row stays on one line and scrolls sideways. */
 export function Chips<T extends string | number>({ options, value, onChange, testId }: { options: { v: T; label: string }[]; value: T; onChange: (v: T) => void; testId?: string }) {
   return (
-    <div data-testid={testId} role="radiogroup" className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+    <div data-testid={testId} role="radiogroup" className="flex flex-wrap gap-1.5 pb-1">
       {options.map((o) => (
         <button key={String(o.v)} type="button" role="radio" aria-checked={value === o.v} onClick={() => onChange(o.v)}
-          className={cn("shrink-0 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors", value === o.v ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
+          className={cn("min-h-10 shrink-0 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-medium transition-colors", value === o.v ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
           {o.label}
         </button>
       ))}
@@ -150,11 +150,11 @@ export function Switch({ label, hint, checked, onChange, testId }: { label: stri
  *  (https://21st.dev/@mahmoudilyan/components/checkbox-card-item), with a picture on top. */
 export function PictureCard({ picture, title, sub, selected, onClick, testId, children }: { picture: React.ReactNode; title: string; sub?: string; selected: boolean; onClick: () => void; testId?: string; children?: React.ReactNode }) {
   return (
-    <div className={cn("relative overflow-hidden rounded-xl border transition-colors", selected ? "border-primary ring-1 ring-primary/40" : "border-border hover:border-muted-foreground/50")}>
+    <div data-selected={selected} className={cn("ng-room-option relative overflow-hidden rounded-xl border transition-colors", selected ? "border-primary ring-1 ring-primary/40" : "border-border hover:border-muted-foreground/50")}>
       <button type="button" onClick={onClick} aria-pressed={selected} data-testid={testId} className="block w-full text-left">
         <span className="block aspect-[16/10] overflow-hidden bg-secondary">{picture}</span>
         <span className="block px-2.5 py-2">
-          <span className="block truncate text-[13px] font-medium">{title}</span>
+          <span className="block text-[13px] font-semibold leading-snug">{title}</span>
           {sub && <span className="block truncate text-[11px] text-muted-foreground">{sub}</span>}
         </span>
       </button>

@@ -53,7 +53,7 @@ export function PlotMap({ r, onCycle, className }: { r: Pick<Requirements, "plot
       {/* road */}
       <rect x={0} y={bottom + 8} width={W} height={H - bottom - 8} fill="#2E2E36" />
       <line x1={8} y1={(bottom + 8 + H) / 2} x2={W - 8} y2={(bottom + 8 + H) / 2} stroke="#8E8E9A" strokeDasharray="10 8" />
-      <text x={W / 2} y={H - 8} textAnchor="middle" fontSize={9} className="fill-muted-foreground">Road (front) · {SIDE_NAME[c.front]}</text>
+      <text x={W / 2} y={H - 8} textAnchor="middle" fontSize={9} fill="#F4F0E6">Road (front) · {SIDE_NAME[c.front]}</text>
       {/* neighbours */}
       <Block x={6} y={py} w={px - 12} h={pd} kind={r.left} edge="left" dir={c.left} onCycle={onCycle} />
       <Block x={px + pw + 6} y={py} w={W - (px + pw) - 12} h={pd} kind={r.right} edge="right" dir={c.right} onCycle={onCycle} />
