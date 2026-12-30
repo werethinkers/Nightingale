@@ -1,17 +1,20 @@
 "use client";
 import * as React from "react";
-import { Camera, ImagePlus, Trash2 } from "lucide-react";
-import { TEMPLATES, templateFor } from "@/lib/maker/templates";
+import Link from "next/link";
+import { Camera, ImagePlus } from "lucide-react";
+import { TEMPLATES } from "@/lib/maker/templates";
 import { EXAMPLES } from "@/lib/maker/examples";
 import { CUSTOM, paramsOf } from "@/lib/maker/free";
 import { readPhoto, type Photo } from "@/lib/maker/photo";
 import { Thumb } from "./bits";
 import type { Params } from "@/lib/maker/model";
 import type { Saved } from "./maker";
+import { LOCAL } from "./account";
+import { DesignCard } from "./my-designs";
 
 const MADE = EXAMPLES.map(([id, s]) => ({ id, name: s.name, seen: s.seen, params: paramsOf(s)! }));
 
-export function PhotoStep({ ai, work, miss, onCancel, photo, setPhoto, onPick, saved, onOpen, onDelete }: { ai: string[]; work: string; miss: string; onCancel: () => void; photo: Photo | null; setPhoto: (p: Photo | null) => void; onPick: (template: string, start?: Params) => void; saved: Saved[]; onOpen: (s: Saved) => void; onDelete: (id: string) => void }) {
+export function PhotoStep({ ai, work, miss, onCancel, photo, setPhoto, onPick, saved, onOpen, onDelete }: { ai: string[]; work: string; miss: string; onCancel: () => void; photo: Photo | null; setPhoto: (p: Photo | null) => void; onPick: (template: string, start?: Params) => void; saved: Saved[]; onOpen: (s: Saved) => void; onDelete: (id: string) => Promise<boolean> }) {
   const [over, setOver] = React.useState(false), [busy, setBusy] = React.useState(false), [error, setError] = React.useState<string | null>(null), [browse, setBrowse] = React.useState(false), file = React.useRef<HTMLInputElement>(null), cam = React.useRef<HTMLInputElement>(null);
   const take = React.useCallback(async (f?: Blob | null) => { if (!f) return; setBusy(true); setError(null); try { setPhoto(await readPhoto(f)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }, [setPhoto]);
   React.useEffect(() => { const paste = (e: ClipboardEvent) => { const f = [...(e.clipboardData?.files ?? [])].find((q) => q.type.startsWith("image/")); if (f) take(f); }; window.addEventListener("paste", paste); return () => window.removeEventListener("paste", paste); }, [take]);
@@ -35,11 +38,11 @@ export function PhotoStep({ ai, work, miss, onCancel, photo, setPhoto, onPick, s
         <div className={`mk-drop${over ? " over" : ""}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files[0]); }}>
           <div className="mk-arch"><Thumb id="sofa" /></div>
           <div className="row"><button className="mk-btn terra" disabled={busy} onClick={() => file.current?.click()}><ImagePlus />{busy ? "Opening photo" : "Add a photo"}</button><button className="mk-btn line" disabled={busy} onClick={() => cam.current?.click()}><Camera />Take a photo</button></div>
-          <p className="muted small">Drop or paste a picture here too. {ai.length ? `Your photo is sent to ${ai.join(", ").replace(/, ([^,]*)$/, " and $1")} so the AI can read it.` : "It stays on this device."}</p>
-          {error && <p className="mk-alert" role="alert">{error}</p>}
+          <p className="muted small">Drop or paste a picture here too. {ai.length ? `Your photo is sent to ${ai.join(", ").replace(/, ([^,]*)$/, " and $1")} so the AI can read it.` : "It is kept with your design."}</p>
+          {(error || miss) && <p className="mk-alert" role="alert">{error || miss}</p>}
         </div>
       </div>
-      {saved.length > 0 && <section className="mk-again"><h2>Your designs</h2><p className="muted small">Kept in this browser</p><div className="mk-grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(280px,1fr))", marginTop: 14 }}>{saved.map((s) => { const t = templateFor(s.template, s.params); if (!t) return null; return <div className="mk-saved" key={s.id}><button onClick={() => onOpen(s)}><Thumb id={s.template} params={s.params} /><span><h3>{t.name}</h3><span className="muted small">{["width", "depth", "height"].map((k) => s.params[k]).filter(Boolean).join(" × ")} mm</span></span></button><button className="del" aria-label={`Delete ${t.name}`} onClick={() => onDelete(s.id)}><Trash2 /></button></div>; })}</div></section>}
+      {saved.length > 0 && <section className="mk-again"><h2>My designs</h2><p className="muted small">{LOCAL ? "Kept in this browser" : "Saved to your account"}{saved.length > 6 && <> · <Link href="/designs" style={{ textDecoration: "underline" }}>See all {saved.length}</Link></>}</p><div className="mk-grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(min(100%,320px),1fr))", marginTop: 14 }}>{saved.slice(0, 6).map((s) => <DesignCard key={s.id} s={s} onOpen={() => onOpen(s)} onDelete={onDelete} />)}</div></section>}
       <section className="mk-again"><h2>No photo? Ideas to start from</h2>{browse || saved.length === 0 ? cards : <button className="mk-btn line" style={{ marginTop: 14 }} onClick={() => setBrowse(true)}>Show ideas</button>}</section>
     </main>
   );

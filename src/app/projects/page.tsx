@@ -94,6 +94,7 @@ export default function ProjectsPage() {
           {isAdmin && <Button variant="outline" size="sm" asChild><Link href="/admin" data-testid="admin-link">Admin</Link></Button>}
           {user ? <Button variant="ghost" size="sm" onClick={async () => { await supabase().auth.signOut(); router.replace("/"); }}><LogOut /> Sign out</Button>
             : <Button variant="outline" size="sm" asChild><Link href="/login?next=/projects">Sign in</Link></Button>}
+          <Button variant="outline" size="sm" asChild><Link href="/designs">My furniture designs</Link></Button>
           <Button size="sm" asChild><Link href="/studio?new=1"><Plus /> New design</Link></Button>
         </div>
       </header>

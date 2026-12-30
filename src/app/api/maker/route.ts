@@ -4,7 +4,7 @@ import { connection } from "next/server";
 import { z } from "zod";
 import { trimUnderTops } from "@/lib/maker/spec";
 import { adopt, adoptPhoto, askSchema, askSystem, askUser, changeSchema, changeSystem, changeUser, fixText, lookSchema, lookSystem, pictureText, type Answer, type Changed, type Looked } from "@/lib/maker/ai";
-import { allowed, askAll, askOne, picture, pictureOn, services } from "@/lib/maker/ai-server";
+import { allowed, askAll, askOne, person, picture, pictureOn, services } from "@/lib/maker/ai-server";
 import { defaults, make, validate, type Params, type Template } from "@/lib/maker/model";
 import { check } from "@/lib/maker/checks";
 import { CUSTOM, alter, paramsOf, specOf } from "@/lib/maker/free";
@@ -33,8 +33,9 @@ export async function GET() { await connection(); return Response.json({ ai: ser
 
 export async function POST(req: Request) {
   if (!services().length) return no("AI is off", 503);
+  const id = await person(req); if (!id) return no("Sign in to use the AI.", 401);
   const got = Body.safeParse(await req.json().catch(() => null)); if (!got.success) return no("Bad request", 400);
-  const b = got.data; if (!allowed(req)) return no("The AI has had a lot of requests. Try again in a minute.", 429);
+  const b = got.data; if (!allowed(req, id)) return no("The AI has had a lot of requests. Try again in a minute.", 429);
   if (b.kind === "look") {
     const all = await askAll<Looked>({ system: lookSystem(), text: "Describe the piece of furniture in this photo so it can be built.", images: [raw(b.photo)], schema: lookSchema(), effort: "high", tokens: 32000, ms: 150_000, signal: req.signal });
     const good = all.flatMap((r) => (r.ok ? [{ ...r.data, by: r.by }] : [])); if (!good.length) return no(all.map((r) => (r.ok ? "" : r.why)).join(" "), 502);

@@ -52,7 +52,7 @@ export function LoginForm() {
         <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-7" /> Arqzen</Link>
         <div>
           <h1 className="text-xl font-semibold">{mode === "in" ? "Sign in" : "Create your account"}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Save projects to the cloud and open them on any device. The Studio works without an account.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Your designs are saved to your account, so you can open them on any device.</p>
         </div>
         <Button type="button" variant="outline" className="w-full" data-testid="google" onClick={async () => {
           const { error } = await supabase().auth.signInWithOAuth({ provider: "google", options: { redirectTo: authRedirect(next), queryParams: { prompt: "select_account" } } });

@@ -5,6 +5,7 @@ import { ArrowRight, ArrowUp, Boxes, Mic, Minus, Plus, Redo2, Ruler, Undo2 } fro
 import { MATS, colourName, fmt, qtyOf, sizeText, type Design, type EnumDef, type NumDef, type Params, type Template } from "@/lib/maker/model";
 import { sheets, type Meta } from "@/lib/maker/sheets";
 import { svg } from "@/lib/maker/render";
+import { askMaker } from "./account";
 import { photographs, shoot } from "./geometry";
 import { Mark } from "./bits";
 import { useSpeech, type Lang } from "./use-speech";
@@ -36,7 +37,7 @@ export function DesignStep({ t, design, params, meta, photo, pictures, reply, li
   const [real, setReal] = React.useState<{ key: string; src?: string; error?: string; busy?: boolean } | null>(null), key = JSON.stringify(params), realNow = real?.key === key ? real : null;
   const paint = async () => {
     setView("real"); if (realNow?.src || realNow?.busy) return; const model = shoot(design, 0, true)?.src; if (!model) { setReal({ key, error: "This device can’t draw the 3D model for the picture." }); return; } setReal({ key, busy: true });
-    try { const r = await fetch("/api/maker", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "picture", template: t.id, params, model, photo: photo ?? null }) }), a = (await r.json()) as { image?: string; error?: string }; setReal({ key, src: a.image, error: a.image ? undefined : a.error ?? "The picture couldn’t be made." }); } catch { setReal({ key, error: "The picture couldn’t be made. Check your connection." }); }
+    try { const r = await askMaker({ kind: "picture", template: t.id, params, model, photo: photo ?? null }), a = (await r.json()) as { image?: string; error?: string }; setReal({ key, src: a.image, error: a.image ? undefined : a.error ?? "The picture couldn’t be made." }); } catch { setReal({ key, error: "The picture couldn’t be made. Check your connection." }); }
   };
   React.useEffect(() => { const k = (e: KeyboardEvent) => { if (/INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return; if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); } else if (e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey) { if (mic.on) mic.stop(); else mic.start(); } }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [mic, undo, redo]);
   const open = t.params.filter((p) => !p.when || p.when(params)), nums = open.filter((p): p is NumDef => p.kind === "num"), row = (d: NumDef) => <div className="mk-set" key={d.key}><span>{d.label}</span><Num d={d} v={Number(params[d.key])} onSet={(n) => onSet(d.key, n)} /></div>;

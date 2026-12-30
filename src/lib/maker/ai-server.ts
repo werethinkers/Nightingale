@@ -14,10 +14,20 @@ const claudeOn = () => !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || e
 export const services = (): Name[] => (off() ? [] : ([["Gemini", !!env.GEMINI_API_KEY], ["OpenAI", !!env.OPENAI_API_KEY], ["Claude", claudeOn()]] as [Name, boolean][]).filter((q) => q[1]).map((q) => q[0]));
 export const pictureOn = () => !off() && !!env.GEMINI_API_KEY;
 
-// The page is open to everyone, so each visitor and the whole site have a limit. Counts restart with the server.
+// Each person and the whole site have a limit. Counts restart with the server.
 const LIMIT = 20, DAY = Number(env.ARQZEN_AI_DAILY ?? 400), seen = new Map<string, number[]>(); let day = "", used = 0;
-export function allowed(req: Request): boolean {
-  const now = Date.now(), today = new Date(now).toISOString().slice(0, 10), who = req.headers.get("x-forwarded-for")?.split(",").pop()?.trim() || "local"; if (today !== day) { day = today; used = 0; seen.clear(); }
+/** The signed-in person behind a request, or null. Checked with the sign-in service, then remembered for a minute. Off only on a developer's machine. */
+const known = new Map<string, { id: string; until: number }>();
+export async function person(req: Request): Promise<string | null> {
+  if (env.NODE_ENV !== "production") return "local"; const token = /^Bearer (\S{20,4000})$/.exec(req.headers.get("authorization") ?? "")?.[1]; if (!token) return null;
+  const now = Date.now(), have = known.get(token); if (have && have.until > now) return have.id;
+  try {
+    const r = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/user`, { headers: { apikey: env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "", Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(8000) }), u = r.ok ? ((await r.json()) as { id?: string }) : null;
+    if (!u?.id) return null; if (known.size > 2000) known.clear(); known.set(token, { id: u.id, until: now + 60_000 }); return u.id;
+  } catch { return null; }
+}
+export function allowed(req: Request, id: string): boolean {
+  const now = Date.now(), today = new Date(now).toISOString().slice(0, 10), who = id !== "local" ? id : req.headers.get("x-forwarded-for")?.split(",").pop()?.trim() || "local"; if (today !== day) { day = today; used = 0; seen.clear(); }
   const mine = (seen.get(who) ?? []).filter((t) => now - t < 60_000); if (used >= DAY || mine.length >= LIMIT) return false;
   if (seen.size > 5000) seen.clear(); mine.push(now); seen.set(who, mine); used++; return true;
 }
