@@ -3,6 +3,8 @@
 // and the browser runs that through the same deterministic parser (which still clarifies).
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { person } from "@/lib/maker/ai-server";
+import { billed, ledgerOn } from "@/lib/maker/ledger";
 
 const Body = z.object({ text: z.string().min(1).max(400), rooms: z.array(z.string().max(60)).max(60), furniture: z.array(z.string().max(40)).max(60) });
 
@@ -18,12 +20,14 @@ Use only these rooms: ROOMS. Never invent a size or colour the speaker did not s
 Reply with the command only, or NONE if it is not a design request.`;
 
 export async function POST(req: Request) {
-  if (!process.env.ANTHROPIC_API_KEY) return Response.json({ command: null, reason: "AI fallback is off" }, { status: 200 });
+  if (!process.env.ANTHROPIC_API_KEY || !ledgerOn()) return Response.json({ command: null, reason: "AI fallback is off" }, { status: 200 });
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "bad request" }, { status: 400 });
   const { text, rooms, furniture } = parsed.data;
+  const user = await person(req); if (!user) return Response.json({ command: null, reason: "Sign in to use the AI" });
   const client = new Anthropic();
-  try {
+  return billed({ user, kind: "voice", holdUsd: 0.001 }, async (bill) => { try {
+    const t0 = Date.now();
     const res = await client.messages.create({
       // the smallest current model keeps this fallback cheap; it only rewrites one sentence
       model: "claude-haiku-5-5",
@@ -31,9 +35,10 @@ export async function POST(req: Request) {
       system: SYSTEM.replace("ROOMS", rooms.join(", ") || "none") + `\nFurniture present: ${furniture.join(", ") || "none"}.`,
       messages: [{ role: "user", content: text }],
     });
+    bill.push({ provider: "Claude", model: res.model, ok: true, input: res.usage.input_tokens, cached: 0, output: res.usage.output_tokens, image: 0, ms: Date.now() - t0 });
     const out = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(" ").trim().split("\n")[0];
-    return Response.json({ command: !out || /^none$/i.test(out) ? null : out.slice(0, 300) });
+    const none = !out || /^none$/i.test(out); return { res: Response.json({ command: none ? null : out.slice(0, 300) }), good: !none };
   } catch (e) {
-    return Response.json({ command: null, reason: e instanceof Anthropic.APIError ? `AI error ${e.status}` : "AI unavailable" });
-  }
+    return { res: Response.json({ command: null, reason: e instanceof Anthropic.APIError ? `AI error ${e.status}` : "AI unavailable" }), good: false };
+  } });
 }

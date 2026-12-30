@@ -3,6 +3,7 @@
 // edit chips, several edits per sentence, clarify instead of guess, spoken confirmation, one undo
 // per command, and the downstream-updates panel. English, Hindi and Hinglish.
 import * as React from "react";
+import { supabase } from "@/lib/supabase";
 import { Mic, Send, Undo2, Volume2, VolumeX, Sparkles, ChevronDown, ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -121,7 +122,7 @@ export function VoiceBar() {
       setThinking(true);
       try {
         const st = useStudio.getState();
-        const res = await fetch("/api/voice", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: command, rooms: st.plan.rooms.map((x) => x.name), furniture: [...new Set(st.plan.furniture.map((f) => f.kind))] }) });
+        const res = await fetch("/api/voice", { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${(await supabase().auth.getSession()).data.session?.access_token ?? ""}` }, body: JSON.stringify({ text: command, rooms: st.plan.rooms.map((x) => x.name), furniture: [...new Set(st.plan.furniture.map((f) => f.kind))] }) });
         const j = res.ok ? await res.json() : null;
         if (j?.command && j.command !== asked) {
           const r2 = parseCommand(j.command, ctxOf());

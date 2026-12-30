@@ -27,10 +27,11 @@ export function useAccount(): { ready: boolean; user: string | null; email: stri
 }
 export const signOut = async () => { await supabase().auth.signOut(); };
 
-/** Calls the AI as the signed-in person. */
-export async function askMaker(body: unknown): Promise<Response> {
+const USED = "arqzen:ai-used";
+/** Calls the AI as the signed-in person, for one design, and has the balance read again afterwards. */
+export async function askMaker(body: { design: string } & Record<string, unknown>): Promise<Response> {
   const token = LOCAL ? null : (await supabase().auth.getSession()).data.session?.access_token;
-  return fetch("/api/maker", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+  try { return await fetch("/api/maker", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ ...body, design: UUID.test(body.design) ? body.design : undefined }) }); } finally { window.dispatchEvent(new Event(USED)); }
 }
 
 type Row = { id: string; template: string; params: Saved["params"]; order_info: Saved["order"]; updated_at: string; photo?: Saved["photo"] };
@@ -87,4 +88,14 @@ export function useDesigns(user: string | null) {
   }, [user, load, send]);
   React.useEffect(() => { const ask = (e: BeforeUnloadEvent) => { if (queue.current.size) { void send(); e.preventDefault(); } }, back = () => { if (queue.current.size) void send(); }; window.addEventListener("beforeunload", ask); window.addEventListener("online", back); return () => { window.removeEventListener("beforeunload", ask); window.removeEventListener("online", back); void (queue.current.size ? send() : null); }; }, [send]);
   return { list, error, state, load, keep, remove, fetchOne, flush: send };
+}
+
+export type Wallet = { balance: number; free: boolean };
+export const inr = (n: number, d = 2) => `${n < 0 ? "−" : ""}₹${Math.abs(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+/** The person's balance, read again after every AI request. */
+export function useWallet(user: string | null) {
+  const [wallet, setWallet] = React.useState<Wallet | null>(null);
+  const refresh = React.useCallback(async () => { if (!user || LOCAL) return; const { data } = await supabase().rpc("ng_my_wallet"); if (data) setWallet({ balance: Number(data.balance), free: !!data.free }); }, [user]);
+  React.useEffect(() => { const go = () => void refresh(); void (async () => { await refresh(); })(); window.addEventListener(USED, go); return () => window.removeEventListener(USED, go); }, [refresh]);
+  return { wallet, refresh };
 }

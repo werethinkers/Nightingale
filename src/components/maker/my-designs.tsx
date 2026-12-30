@@ -22,7 +22,7 @@ export function MyDesigns() {
   const me = useAccount(), { list, error, load, remove } = useDesigns(me.user);
   return (
     <>
-      <header className="mk-top"><Link href="/" className="mk-brand" aria-label="Arqzen home"><Logo className="size-8" />Arqzen</Link><span style={{ marginLeft: "auto" }} />{me.user && !LOCAL && <button className="mk-btn quiet" onClick={signOut}>Sign out</button>}<Link className="mk-btn dark" href="/create"><Plus />New design</Link></header>
+      <header className="mk-top"><Link href="/" className="mk-brand" aria-label="Arqzen home"><Logo className="size-8" />Arqzen</Link><span style={{ marginLeft: "auto" }} />{me.user && !LOCAL && <button className="mk-btn quiet" onClick={signOut}>Sign out</button>}<Link className="mk-btn quiet" href="/wallet">Wallet</Link><Link className="mk-btn dark" href="/create"><Plus />New design</Link></header>
       <main className="mk-main"><h1>My designs</h1>{me.email && <p className="muted" style={{ marginTop: 8 }}>Saved to {me.email}</p>}
         {error ? <div className="mk-alert" role="alert" style={{ marginTop: 22 }}>Your designs couldn’t be loaded. <button style={{ textDecoration: "underline", background: "none", border: 0 }} onClick={() => void load()}>Try again</button></div>
           : !list ? <p className="mk-busy" role="status" style={{ marginTop: 22 }}><i />Opening your designs</p>

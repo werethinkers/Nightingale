@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { supabase } from "@/lib/supabase";
 import { formatINR } from "@/lib/cost";
 import { cn } from "@/lib/utils";
+import { AiCosts } from "./ai-costs";
 
 type Row = Record<string, unknown>;
 type Overview = { stats: Record<string, number>; users: Row[]; payments: Row[]; projects: Row[]; shares: Row[]; firms: Row[]; samples: Row[]; subscriptions: Row[] };
@@ -89,6 +90,8 @@ export function AdminPanel() {
         </div>
       </header>
       <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
+        <AiCosts />
+        <h2 className="pt-4 text-lg font-semibold">Studio, users and plans</h2>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5" data-testid="admin-stats">
           {cards.map(([k, v]) => (
             <div key={k} className="rounded-xl border border-border bg-card/60 p-3">
