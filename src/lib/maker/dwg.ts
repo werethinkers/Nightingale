@@ -1,11 +1,14 @@
 // DWG files. AutoCAD itself, run by Autodesk Platform Services, opens Arqzen's checked drawing and saves it as a DWG.
 // Off until APS_CLIENT_ID and APS_CLIENT_SECRET are set. A drawing that was made in the last day is reused.
+import { LONGEST } from "./dwg-price";
 import { createHash } from "node:crypto";
 import { readBack } from "./cad";
 
 const env = process.env, API = () => env.APS_BASE_URL ?? "https://developer.api.autodesk.com", DA = () => `${API()}/da/us-east/v3`, OSS = () => `${API()}/oss/v2/buckets`;
 export const dwgOn = () => !!(env.APS_CLIENT_ID && env.APS_CLIENT_SECRET);
-export type Dwg = { ok: true; data: Uint8Array; seconds: number } | { ok: false; status: number; why: string };
+export type Dwg = { ok: true; data: Uint8Array; seconds: number } | { ok: false; status: number; why: string; /** Time Autodesk still charges for. */ seconds: number };
+/** Dollars set aside before AutoCAD starts: the longest it may take, at $3 for 12 minutes. */
+export const DWG_HOLD = (LONGEST * 3) / 720, DWG_MODEL = "autocad-automation";
 class Trouble extends Error { constructor(readonly step: string, readonly status: number) { super(`${step} ${status}`); } }
 
 /** Only drawings Arqzen made, with every dimension matching its lines, are sent. */
@@ -42,20 +45,25 @@ const fetched = async (bucket: string, key: string): Promise<Uint8Array | null> 
   const r = await call<{ url?: string; status?: string }>("result", "GET", `${OSS()}/${bucket}/objects/${key}/signeds3download`, undefined, [404]); if (r.status === 404 || !r.json?.url) return null;
   const f = await fetch(r.json.url, { signal: AbortSignal.timeout(60_000) }); if (!f.ok) throw new Trouble("result", f.status); return new Uint8Array(await f.arrayBuffer());
 };
+/** The DWG of a drawing made in the last day, or null. It costs nothing to fetch again. */
+export async function madeBefore(dxf: string): Promise<Uint8Array | null> {
+  try { const { bucket } = await (ready ??= setup().catch((e) => { ready = null; throw e; })), b = await fetched(bucket, `${createHash("sha256").update(dxf).digest("hex")}.dwg`); return b && isDwg(b) ? b : null; } catch { return null; }
+}
 type Work = { id: string; status: string; stats?: { timeDownloadStarted?: string; timeInstructionsStarted?: string; timeFinished?: string } };
 export async function toDwg(dxf: string, wait = 3000): Promise<Dwg> {
+  let seconds = 0;
   try {
     const key = createHash("sha256").update(dxf).digest("hex"), { bucket, activity } = await (ready ??= setup().catch((e) => { ready = null; throw e; })), have = await fetched(bucket, `${key}.dwg`); if (have && isDwg(have)) return { ok: true, data: have, seconds: 0 };
     const at = `${OSS()}/${bucket}/objects/${key}.dxf/signeds3upload`, up = (await call<{ uploadKey: string; urls: string[] }>("upload", "GET", `${at}?minutesExpiration=10`)).json, put = await fetch(up.urls[0], { method: "PUT", body: dxf, signal: AbortSignal.timeout(60_000) }); if (!put.ok) throw new Trouble("upload", put.status);
     await call("upload", "POST", at, { uploadKey: up.uploadKey });
     const urn = (ext: string) => `urn:adsk.objects:os.object:${bucket}/${key}.${ext}`, headers = { Authorization: `Bearer ${await auth()}` };
-    let w = (await call<Work>("start", "POST", `${DA()}/workitems`, { activityId: activity, limitProcessingTimeSec: 150, arguments: { Drawing: { url: urn("dxf"), verb: "get", headers }, Result: { url: urn("dwg"), verb: "put", headers } } })).json;
-    for (const t0 = Date.now(); w.status === "pending" || w.status === "inprogress"; ) { if (Date.now() - t0 > 220_000) return { ok: false, status: 504, why: "AutoCAD is busy. Try again in a few minutes." }; await new Promise((k) => setTimeout(k, wait)); w = (await call<Work>("wait", "GET", `${DA()}/workitems/${w.id}`)).json; }
-    const s = w.stats, seconds = s?.timeFinished ? Math.max(0, Math.round((Date.parse(s.timeFinished) - Date.parse(s.timeDownloadStarted ?? s.timeInstructionsStarted ?? s.timeFinished)) / 1000)) : 0; console.info("dwg", w.status, `${seconds}s`);
-    if (w.status !== "success") return { ok: false, status: 502, why: "AutoCAD couldn’t save this drawing. Use the DXF for now." };
-    const data = await fetched(bucket, `${key}.dwg`); return data && isDwg(data) ? { ok: true, data, seconds } : { ok: false, status: 502, why: "AutoCAD’s file didn’t pass our check. Use the DXF for now." };
+    let w = (await call<Work>("start", "POST", `${DA()}/workitems`, { activityId: activity, limitProcessingTimeSec: LONGEST, arguments: { Drawing: { url: urn("dxf"), verb: "get", headers }, Result: { url: urn("dwg"), verb: "put", headers } } })).json;
+    for (const t0 = Date.now(); w.status === "pending" || w.status === "inprogress"; ) { if (Date.now() - t0 > 220_000) return { ok: false, status: 504, why: "AutoCAD is busy. Try again in a few minutes.", seconds }; await new Promise((k) => setTimeout(k, wait)); w = (await call<Work>("wait", "GET", `${DA()}/workitems/${w.id}`)).json; }
+    const s = w.stats; seconds = s?.timeFinished ? Math.max(0, Math.ceil((Date.parse(s.timeFinished) - Date.parse(s.timeDownloadStarted ?? s.timeInstructionsStarted ?? s.timeFinished)) / 1000)) : 0; console.info("dwg", w.status, `${seconds}s`);
+    if (w.status !== "success") return { ok: false, status: 502, why: "AutoCAD couldn’t save this drawing. Use the DXF for now.", seconds };
+    const data = await fetched(bucket, `${key}.dwg`); return data && isDwg(data) ? { ok: true, data, seconds } : { ok: false, status: 502, why: "AutoCAD’s file didn’t pass our check. Use the DXF for now.", seconds };
   } catch (e) {
     const t = e instanceof Trouble ? e : null; console.error("dwg failed", t ? t.message : "no answer"); if (t && [401, 403].includes(t.status)) { token = null; ready = null; }
-    return { ok: false, status: t?.status === 429 ? 429 : 502, why: t?.step === "sign-in" ? "The Autodesk key isn’t working." : t?.status === 429 ? "Autodesk’s limit is used up for now. Use the DXF." : "Autodesk didn’t answer. Try again, or use the DXF." };
+    return { ok: false, status: t?.status === 429 ? 429 : 502, why: t?.step === "sign-in" ? "The Autodesk key isn’t working." : t?.status === 429 ? "Autodesk’s limit is used up for now. Use the DXF." : "Autodesk didn’t answer. Try again, or use the DXF.", seconds };
   }
 }

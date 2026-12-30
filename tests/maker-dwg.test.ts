@@ -1,5 +1,7 @@
 import { createServer, type Server } from "node:http";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { dwgPrice } from "../src/lib/maker/dwg-price";
+import { POST } from "../src/app/api/dwg/route";
 import { dxf } from "../src/lib/maker/cad";
 import { isDwg, newest, ours, SCRIPT, toDwg } from "../src/lib/maker/dwg";
 import { defaults, make } from "../src/lib/maker/model";
@@ -37,5 +39,14 @@ describe("DWG through AutoCAD", () => {
   });
   it("reuses a drawing made today", async () => { seen.length = 0; const r = await toDwg(file, 5); expect(r.ok && r.seconds).toBe(0); expect(seen.some((q) => q.path.endsWith("/workitems"))).toBe(false); });
   it("says so when AutoCAD fails, and never passes on a bad file", async () => { end = "failedInstructions"; const r = await toDwg(`${file}\n`, 5); expect(r.ok).toBe(false); store.set([...store.keys()].find((k) => k.endsWith(".dwg"))!, Buffer.from("not a drawing")); expect(isDwg(Buffer.from("not a drawing"))).toBe(false); end = "success"; });
+  it("rounds the price up, so nobody pays more than they were told", () => expect(dwgPrice(1.171)).toEqual({ from: 36, to: 71, most: 118 }));
+  it("charges a new drawing by time, a repeat not at all, and stops when the wallet is too low", async () => {
+    const led: { name: string; body: Record<string, unknown> }[] = [], real = globalThis.fetch; let low = false; for (const [k, v] of Object.entries({ NODE_ENV: "production", ARQZEN_LEDGER_SECRET: "s", NEXT_PUBLIC_SUPABASE_URL: "http://db.test" })) vi.stubEnv(k, v);
+    vi.stubGlobal("fetch", async (u: string, o: RequestInit) => { if (!String(u).startsWith("http://db.test")) return real(u, o); if (String(u).endsWith("/user")) return Response.json({ id: "ann" }); const name = String(u).split("/").pop()!; led.push({ name, body: JSON.parse(String(o.body)) }); return Response.json(name === "ng_ai_begin" ? (low ? { ok: false, balance: 5, need: 117.11 } : { ok: true }) : {}); });
+    const ask = (d: string, token = "t".repeat(30), agreed = true) => POST(new Request("http://x/api/dwg", { method: "POST", headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify({ design: "10000000-0000-4000-8000-000000000001", name: "Oak bed", agreed, dxf: d }) })), fresh = `${file}\n\n`;
+    expect((await ask(fresh, "")).status).toBe(401); expect((await ask(fresh, undefined, false)).status).toBe(428); expect(led).toHaveLength(0); low = true; const poor = await ask(fresh); expect(poor.status).toBe(402); expect((await poor.json()).error).toMatch(/₹117.11.*DXF for free/); expect(led.map((l) => l.name)).toEqual(["ng_ai_begin"]); low = false; led.length = 0;
+    const r = await ask(fresh); expect(r.status).toBe(200); expect(isDwg(new Uint8Array(await r.arrayBuffer()))).toBe(true); expect(led[0].body).toMatchObject({ p_kind: "dwg", p_hold_usd: 100 * 3 / 720 }); expect(led[1].body).toMatchObject({ p_good: true, p_name: "Oak bed", p_calls: [{ provider: "Autodesk", model: "autocad-automation", seconds: 12, input: 0 }] });
+    led.length = 0; expect((await ask(fresh)).status).toBe(200); expect(led).toHaveLength(0); vi.unstubAllGlobals(); vi.unstubAllEnvs();
+  }, 20000);
   it("reads AI colours with or without the #", () => { expect(hexTest([" #E6DFD3", "9EB0B8", "#abcdef", "teal"])).toEqual(["#E6DFD3", "#9EB0B8", "#ABCDEF", "#B9A88F"]); });
 });

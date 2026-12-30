@@ -157,8 +157,8 @@ export function Maker() {
         <Link className="mk-btn quiet" href="/designs" data-testid="my-designs">My designs</Link>{!LOCAL && !t && <button className="mk-btn quiet" onClick={async () => { await flush(); await signOut(); }}>Sign out</button>}</header>
       {at === "photo" && <PhotoStep ai={ai} work={work} miss={miss} onCancel={() => { job.current++; setWork(""); }} photo={photo} setPhoto={addPhoto} onPick={begin} saved={saved} onOpen={open} onDelete={async (x) => { const ok = await remove(x); if (ok && x === id) { setTid(null); setId(""); } return ok; }} />}
       {at === "design" && <DesignStep key={id} t={t!} design={design!} params={shown} meta={meta} id={id} photo={photo?.url} pictures={pictures} reply={reply} live={live} busy={busy} onWords={words} onSet={set} look={look} setLook={setLook} explode={explode} setExplode={setExplode} undo={undo} redo={redo} canUndo={!!hist.past.length} canRedo={!!hist.next.length} onNext={() => go("cad")} />}
-      {at === "cad" && <CadStep design={settled!} meta={metaDone} onBack={() => go("design")} onNext={() => go("boq")} />}
-      {at === "boq" && <BoqStep design={settled!} meta={metaDone} photo={photo?.url} order={order} setOrder={setOrder} onBack={() => go("cad")} />}
+      {at === "cad" && <CadStep id={id} free={LOCAL || !!wallet?.free} design={settled!} meta={metaDone} onBack={() => go("design")} onNext={() => go("boq")} />}
+      {at === "boq" && <BoqStep id={id} free={LOCAL || !!wallet?.free} design={settled!} meta={metaDone} photo={photo?.url} order={order} setOrder={setOrder} onBack={() => go("cad")} />}
     </>
   );
 }
