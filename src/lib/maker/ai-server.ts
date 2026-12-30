@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 export type Name = "Gemini" | "OpenAI" | "Claude";
 export type Outcome<T> = { ok: true; data: T } | { ok: false; status: number; why: string };
-export type Ask = { system: string; text: string; images?: string[]; schema: Record<string, unknown>; effort: "low" | "medium" | "high"; tokens: number; ms: number; /** Every call adds its tokens here, whether or not its answer could be used. */ bill: Use[] };
+export type Ask = { system: string; text: string; images?: string[]; schema: Record<string, unknown>; effort: "low" | "medium" | "high"; /** What a photo request is for, which decides the model. */ job?: "look" | "fix"; tokens: number; ms: number; /** Every call adds its tokens here, whether or not its answer could be used. */ bill: Use[] };
 const env = process.env, off = () => env.ARQZEN_AI === "off" || !ledgerOn();
 const claudeOn = () => !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || existsSync(join(env.ANTHROPIC_CONFIG_DIR ?? join(homedir(), ".config", "anthropic"), "configs", "default.json")));
 /** Quickest and cheapest first. */
@@ -47,8 +47,15 @@ export const googleUse = (j: unknown) => { const u = (j as { usage?: GoogleUse }
 export const openaiUse = (j: unknown) => { const u = (j as { usage?: { input_tokens?: number; input_tokens_details?: { cached_tokens?: number }; output_tokens?: number } } | null)?.usage ?? {}; return { input: n(u.input_tokens), cached: n(u.input_tokens_details?.cached_tokens), output: n(u.output_tokens), image: 0 }; };
 const google = (body: Record<string, unknown>, ms: number) => post(`${env.GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com"}/v1beta/interactions`, { "x-goog-api-key": env.GEMINI_API_KEY!, "Api-Revision": "2026-05-20" }, { ...body, store: false }, ms);
 const said = (j: unknown) => ((j as { steps?: Step[] } | null)?.steps ?? []).filter((s) => s.type === "model_output").flatMap((s) => s.content ?? []);
+/** Photos go to the stronger model. If it fails or takes too long, the quick one answers instead. */
 async function gemini<T>(o: Ask): Promise<Outcome<T>> {
-  const model = env.GEMINI_MODEL || "gemini-3.8-flash", t0 = Date.now(), r = await google({ model, system_instruction: o.system, input: [...(o.images ?? []).map((data) => ({ type: "image", mime_type: "image/jpeg", data })), { type: "text", text: o.text }], generation_config: { thinking_level: o.effort }, response_format: { type: "text", mime_type: "application/json", schema: o.schema } }, o.ms);
+  const quick = env.GEMINI_MODEL || "gemini-3.8-flash", strong = o.job === "look" ? env.GEMINI_PHOTO_MODEL || "gemini-4-neon" : o.job === "fix" ? env.GEMINI_FIX_MODEL || quick : quick;
+  if (strong === quick) return geminiWith<T>(quick, o);
+  const mark = o.bill.length, r = await geminiWith<T>(strong, o).catch(() => fail(`Gemini ${strong}`, 502)); if (r.ok) return r; for (const u of o.bill.slice(mark)) u.ok = false;
+  return geminiWith<T>(quick, { ...o, ms: 100_000 });
+}
+async function geminiWith<T>(model: string, o: Ask): Promise<Outcome<T>> {
+  const t0 = Date.now(), r = await google({ model, system_instruction: o.system, input: [...(o.images ?? []).map((data) => ({ type: "image", mime_type: "image/jpeg", data })), { type: "text", text: o.text }], generation_config: { thinking_level: o.effort }, response_format: { type: "text", mime_type: "application/json", schema: o.schema } }, o.ms);
   if (r.json) o.bill.push({ provider: "Gemini", model, ok: true, ...googleUse(r.json), ms: Date.now() - t0 });
   return r.json ? parse<T>("Gemini", said(r.json).filter((c) => c.type === "text").map((c) => c.text ?? "").join("")) : fail("Gemini", r.status);
 }
@@ -68,7 +75,7 @@ async function claude<T>(o: Ask): Promise<Outcome<T>> {
 /** An answer that came back but couldn't be read still cost money, so it stays on the bill, marked as failed. */
 const call = async <T,>(who: Name, o: Ask): Promise<Outcome<T>> => { const r = await ({ Gemini: gemini, OpenAI: openai, Claude: claude })[who]<T>(o).catch(() => fail(who, 502)); if (!r.ok) for (const u of o.bill) if (u.provider === who) u.ok = false; return r; };
 /** Roughly the most each request costs in dollars, which the wallet must cover before it starts. */
-const TOP: Record<Name, { look: number; fix: number; ask: number }> = { Gemini: { look: 0.06, fix: 0.05, ask: 0.02 }, OpenAI: { look: 0.06, fix: 0.05, ask: 0.01 }, Claude: { look: 0.25, fix: 0.2, ask: 0.06 } };
+const TOP: Record<Name, { look: number; fix: number; ask: number }> = { Gemini: { look: 0.3, fix: 0.06, ask: 0.02 }, OpenAI: { look: 0.06, fix: 0.05, ask: 0.01 }, Claude: { look: 0.25, fix: 0.2, ask: 0.06 } };
 export const holdFor = (kind: "look" | "fix" | "ask" | "picture"): number => { const s = services(); return kind === "picture" ? 0.05 : kind === "look" ? s.reduce((k, q) => k + TOP[q].look, 0) : s.length ? TOP[kind === "fix" ? s.at(-1)! : s[0]][kind] : 0; };
 /** Everyone answers at once, for photos, where the best reading wins. */
 export const askAll = async <T,>(o: Ask) => Promise.all(services().map(async (by) => ({ by, ...(await call<T>(by, o)) })));

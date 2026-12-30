@@ -45,7 +45,7 @@ export async function POST(req: Request) {
 
 async function answer(b: z.infer<typeof Body>, bill: Use[]): Promise<Done> {
   if (b.kind === "look") {
-    const all = await askAll<Looked>({ system: lookSystem(), text: "Describe the piece of furniture in this photo so it can be built.", images: [raw(b.photo)], schema: lookSchema(), effort: "high", tokens: 32000, ms: 150_000, bill });
+    const all = await askAll<Looked>({ system: lookSystem(), text: "Describe the piece of furniture in this photo so it can be built.", images: [raw(b.photo)], schema: lookSchema(), job: "look", effort: "medium", tokens: 32000, ms: 170_000, bill });
     const good = all.flatMap((r) => (r.ok ? [{ ...r.data, by: r.by }] : [])); if (!good.length) return bad(all.map((r) => (r.ok ? "" : r.why)).join(" "), 502);
     const answers = good.flatMap((g) => { const a = built(g); return a ? [{ by: g.by, ...a, seen: String(g.seen ?? ""), different: String(g.different ?? "") }] : []; });
     return sent({ answers, seen: String(good[0].seen ?? ""), failed: all.flatMap((r) => (r.ok ? [] : [r.why])) }, answers.length > 0, answers.length ? make(templateFor(answers.at(-1)!.product, answers.at(-1)!.params)!, answers.at(-1)!.params).name : undefined);
@@ -53,7 +53,7 @@ async function answer(b: z.infer<typeof Body>, bill: Use[]): Promise<Done> {
   const t = templateFor(b.template, b.params); if (!t) return bad("Unknown template", 400); const now = known(t, b.params), spec = t.id === CUSTOM ? specOf(now) : null;
   if (b.kind === "fix") {
     const problems = spec ? check(make(t, now)).filter((c) => c.state !== "ok").map((c) => `${c.label}: ${c.detail}`) : [];
-    const r = await askOne<Looked>({ system: lookSystem(), text: fixText(now, spec ? JSON.stringify(spec) : null, problems), images: [raw(b.photo), raw(b.model)], schema: lookSchema(), effort: "medium", tokens: 32000, ms: 150_000, bill }, true);
+    const r = await askOne<Looked>({ system: lookSystem(), text: fixText(now, spec ? JSON.stringify(spec) : null, problems), images: [raw(b.photo), raw(b.model)], schema: lookSchema(), job: "fix", effort: "medium", tokens: 32000, ms: 150_000, bill }, true);
     if (!r.ok) return bad(r.why, r.status); const a = built(r.data, t.id === "sofa" ? now : undefined); if (!a || a.product !== t.id) return bad("The AI gave no answer.", 502);
     return sent({ params: a.params, seen: String(r.data.seen ?? ""), different: String(r.data.different ?? "") });
   }

@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { askDwg, useDwg } from "./account";
 import { photographs } from "./geometry";
 import { ArrowLeft, FileSpreadsheet, PackageCheck } from "lucide-react";
 import { boq } from "@/lib/maker/boq";
@@ -12,7 +13,7 @@ import { rupees } from "./bits";
 
 export type Order = { pieces: number; city: string; margin: number; rates: Record<string, number> };
 export function BoqStep({ design: d, meta, photo, order, setOrder, onBack }: { design: Design; meta: Meta; photo?: string; order: Order; setOrder: (o: Order) => void; onBack: () => void }) {
-  const [text, setText] = React.useState(String(order.pieces)), [busy, setBusy] = React.useState<string | null>(null), [error, setError] = React.useState<string | null>(null), [seen, setSeen] = React.useState(order.pieces);
+  const [text, setText] = React.useState(String(order.pieces)), [busy, setBusy] = React.useState<string | null>(null), [error, setError] = React.useState<string | null>(null), hasDwg = useDwg(), [seen, setSeen] = React.useState(order.pieces);
   if (seen !== order.pieces) { setSeen(order.pieces); setText(String(order.pieces)); } // also changes by voice
   const b = React.useMemo(() => boq(d, order.pieces, order), [d, order]), one = React.useMemo(() => boq(d, 1, order), [d, order]), each = b.total / b.pieces, saved = one.total - each, groups = [...new Set(b.rows.map((r) => r.group))];
   const run = async (id: string, f: () => Promise<Blob>, name: string) => { setBusy(id); setError(null); try { download(await f(), name); } catch { setError("The file could not be made. Try again."); } finally { setBusy(null); } };
@@ -33,7 +34,7 @@ export function BoqStep({ design: d, meta, photo, order, setOrder, onBack }: { d
             <label className="mk-field">Workshop margin, %<input type="number" min={0} max={100} value={order.margin} onChange={(e) => setOrder({ ...order, margin: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} /></label>
           </div>
           <div className="mk-panel"><p className="muted small">Price for each piece, with GST</p><p className="display" style={{ fontSize: 34, fontWeight: 600, lineHeight: 1.2 }} data-testid="each">{rupees(each)}</p>{b.pieces > 1 && saved > 1 && <p className="small" style={{ color: "var(--olive)" }}>{rupees(saved)} less than making one, from shared boards and setting out.</p>}
-            <div className="mk-stack" style={{ marginTop: 18 }}><button className="mk-btn terra" disabled={!!busy} onClick={() => run("zip", () => bundle(d, b, { ...meta, ...photographs(d) }, photo), `${fileName(d)}.zip`)} data-testid="zip"><PackageCheck />{busy === "zip" ? "Packing files" : "Download everything"}</button><button className="mk-btn line" disabled={!!busy} onClick={() => run("x", () => xlsx(d, b), `${fileName(d)}-boq.xlsx`)} data-testid="xlsx"><FileSpreadsheet />{busy === "x" ? "Making sheet" : "Workbook in Excel"}</button><button className="mk-btn quiet" onClick={onBack}><ArrowLeft />CAD drawing</button></div>{error && <p className="mk-alert" role="alert">{error}</p>}</div>
+            <div className="mk-stack" style={{ marginTop: 18 }}><button className="mk-btn terra" disabled={!!busy} onClick={() => run("zip", () => bundle(d, b, { ...meta, ...photographs(d) }, photo, hasDwg ? (f) => askDwg(f).catch((e: Error) => { setError(`The download has the DXF but not the DWG. ${e.message}`); return null; }) : undefined), `${fileName(d)}.zip`)} data-testid="zip"><PackageCheck />{busy === "zip" ? "Packing files" : "Download everything"}</button><button className="mk-btn line" disabled={!!busy} onClick={() => run("x", () => xlsx(d, b), `${fileName(d)}-boq.xlsx`)} data-testid="xlsx"><FileSpreadsheet />{busy === "x" ? "Making sheet" : "Workbook in Excel"}</button><button className="mk-btn quiet" onClick={onBack}><ArrowLeft />CAD drawing</button></div>{error && <p className="mk-alert" role="alert">{error}</p>}</div>
         </aside>
       </div>
     </main>

@@ -44,13 +44,14 @@ export async function xlsx(d: Design, b: Boq): Promise<Blob> {
   return new Blob([await wb.xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 
-export async function bundle(d: Design, b: Boq, meta: Meta, photo?: string): Promise<Blob> {
+export async function bundle(d: Design, b: Boq, meta: Meta, photo?: string, toDwg?: (dxf: string) => Promise<Blob | null>): Promise<Blob> {
   const root = fileName(d), bytes = async (q: Blob) => new Uint8Array(await q.arrayBuffer()), f: ZipFile[] = [];
   if (photo) f.push({ path: `${root}/1-photo.jpg`, data: Uint8Array.from(atob(photo.split(",")[1]), (c) => c.charCodeAt(0)) });
-  const drawn = sheets(d, meta), page = (t: string) => drawn.find((q) => q.title === t)!, exploded = meta.shot?.src;
+  const drawn = sheets(d, meta), cad = dxf(drawn), native = toDwg ? await toDwg(cad) : null, page = (t: string) => drawn.find((q) => q.title === t)!, exploded = meta.shot?.src;
   f.push({ path: `${root}/2-3d-views.png`, data: await bytes(await png(svg(page("3D views")), page("3D views"))) });
   if (exploded) f.push({ path: `${root}/3-exploded-view.png`, data: Uint8Array.from(atob(exploded.split(",")[1]), (c) => c.charCodeAt(0)) });
-  f.push({ path: `${root}/4-drawings-and-making-guide.pdf`, data: await bytes(await pdf(sheets(d, meta, b), d.name)) }, { path: `${root}/5-cad-design-sheet.png`, data: await bytes(await png(darkSvg(drawn[0]), drawn[0])) }, { path: `${root}/cad/cad-drawing.dxf`, data: dxf(drawn) }, { path: `${root}/cad/layer-guide.txt`, data: layerGuide(d) }, { path: `${root}/6-3d-model.dae`, data: dae(d) }, { path: `${root}/7-boq-and-cut-lists.xlsx`, data: await bytes(await xlsx(d, b)) },
+  f.push({ path: `${root}/4-drawings-and-making-guide.pdf`, data: await bytes(await pdf(sheets(d, meta, b), d.name)) }, { path: `${root}/5-cad-design-sheet.png`, data: await bytes(await png(darkSvg(drawn[0]), drawn[0])) }, { path: `${root}/cad/cad-drawing.dxf`, data: cad }, { path: `${root}/cad/layer-guide.txt`, data: layerGuide(d) }, { path: `${root}/6-3d-model.dae`, data: dae(d) }, { path: `${root}/7-boq-and-cut-lists.xlsx`, data: await bytes(await xlsx(d, b)) },
     { path: `${root}/8-design-data.json`, data: JSON.stringify({ made_with: "Arqzen", date: meta.date, product: d.name, template: d.template, settings: d.params, size_mm: { width: d.W, depth: d.D, height: d.H }, checks: meta.checks, parts: d.parts.map((p) => ({ no: p.no, name: p.name, material: MATS[p.mat].name, qty: qtyOf(p), finished_size_mm: cutSize(p) })) }, null, 2) });
+  if (native) f.push({ path: `${root}/cad/cad-drawing.dwg`, data: await bytes(native) });
   return new Blob([zipBytes(f) as BlobPart], { type: "application/zip" });
 }

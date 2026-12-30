@@ -33,7 +33,8 @@ export type Spec = { kind: (typeof KINDS)[number]; name: string; seen: string; f
 const one = <T extends string>(v: unknown, list: readonly T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
 const num = (v: unknown, lo: number, hi: number, d = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.max(lo, Math.min(hi, n)) * 10) / 10 : d; };
 const txt = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u001f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
-const hex = (v: unknown, d: string) => (/^#[0-9a-f]{6}$/i.test(String(v)) ? String(v).toUpperCase() : d);
+/** Some AIs leave out the # or add a space, so both are accepted. */
+const hex = (v: unknown, d: string) => { const m = /^\s*#?([0-9a-f]{6})\s*$/i.exec(String(v)); return m ? `#${m[1].toUpperCase()}` : d; };
 const arr = (v: unknown) => (Array.isArray(v) ? v : []);
 const key = (v: unknown, i: number, p: string) => txt(v, 30).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `${p}${i + 1}`;
 const NEED: Partial<Record<Piece["shape"], [number, number]>> = { turned: [2, 2], "cut-top": [3, 2], "cut-front": [3, 2], "cut-side": [3, 2], leg: [2, 5], tube: [2, 3] };

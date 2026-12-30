@@ -34,6 +34,16 @@ export async function askMaker(body: { design: string } & Record<string, unknown
   try { return await fetch("/api/maker", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ ...body, design: UUID.test(body.design) ? body.design : undefined }) }); } finally { window.dispatchEvent(new Event(USED)); }
 }
 
+/** Whether the site can make DWG files yet. */
+export function useDwg(): boolean {
+  const [on, setOn] = React.useState(false); React.useEffect(() => { let live = true; fetch("/api/dwg").then((r) => r.json()).then((r: { on?: boolean }) => { if (live) setOn(!!r.on); }).catch(() => {}); return () => { live = false; }; }, []); return on;
+}
+/** AutoCAD turns the finished DXF into a DWG. The message says what to do if it can't. */
+export async function askDwg(dxf: string): Promise<Blob> {
+  const token = LOCAL ? null : (await supabase().auth.getSession()).data.session?.access_token, r = await fetch("/api/dwg", { method: "POST", headers: { "Content-Type": "application/dxf", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: dxf }).catch(() => null);
+  if (!r) throw new Error("The connection dropped. Try again."); if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? "The DWG could not be made. Use the DXF for now."); return r.blob();
+}
+
 type Row = { id: string; template: string; params: Saved["params"]; order_info: Saved["order"]; updated_at: string; photo?: Saved["photo"] };
 const saved = (r: Row): Saved => ({ id: r.id, at: Date.parse(r.updated_at), template: r.template, params: r.params, order: r.order_info, ...("photo" in r ? { photo: r.photo } : {}) });
 const nameOf = (s: Saved) => { try { return make(templateFor(s.template, s.params)!, s.params).name.slice(0, 160) || "Design"; } catch { return "Design"; } };
