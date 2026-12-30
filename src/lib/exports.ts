@@ -92,7 +92,7 @@ export async function planPdf(plan: Plan, opts: { sheet?: SheetSize; marginRate?
   doc.setFont("helvetica", "normal"); doc.setFontSize(6.5);
   doc.text(pdfText(`Rev ${plan.revision} | ${plan.city} | ${plan.status ?? "in-progress"}`), sx, PH - 21);
   if (opts.stamp) { doc.setTextColor(30, 130, 70); doc.text(pdfText(`APPROVED by ${opts.stamp.name} | ${opts.stamp.at} IST`), sx, PH - 16); doc.setFontSize(5); doc.text(`SHA-256 ${opts.stamp.sha}`, sx, PH - 12.5); doc.setTextColor(20); }
-  else doc.text("Designed with Nightingale - nightingale.ezyourlife.com", sx, PH - 13);
+  else doc.text("Designed with Arqzen", sx, PH - 13);
   // north arrow
   doc.setFillColor(20, 20, 20); doc.triangle(PW - 22, 10, PW - 25, 18, PW - 19, 18, "F"); doc.setFontSize(7); doc.text("N", PW - 22, 8, { align: "center" });
   return doc;
@@ -180,7 +180,7 @@ export async function shopDrawingPdf(plan: Plan, f: Furniture, opts: { sheet: Sh
   doc.setFont("helvetica", "normal"); doc.setFontSize(7 * k);
   doc.text(pdfText(`${plan.name} | Rev ${f.revision ?? plan.revision}`), bx, tbY + 14 * k);
   doc.text(pdfText(`Scale 1:${S} on ${opts.sheet} | mm | ${W} W x ${D} D x ${H} H | ${comps.length} components`), bx, tbY + 19 * k);
-  doc.text("Drawn with Nightingale. Verify all dimensions on site before cutting.", bx, tbY + 27 * k);
+  doc.text("Drawn with Arqzen. Verify all dimensions on site before cutting.", bx, tbY + 27 * k);
   return doc;
 }
 export async function exportShopPdf(plan: Plan, f: Furniture, opts: { sheet: SheetSize; style: "blueprint" | "white" }) {
@@ -198,7 +198,7 @@ export async function exportBoqXlsx(plan: Plan, marginRate = 0.25) {
 }
 export async function boqXlsxBlob(plan: Plan, marginRate = 0.25): Promise<Blob> {
   const ExcelJS = (await import("exceljs")).default;
-  const wb = new ExcelJS.Workbook(); wb.creator = "Nightingale";
+  const wb = new ExcelJS.Workbook(); wb.creator = "Arqzen";
   const { c, rows } = boqRows(plan, marginRate);
   const sum = wb.addWorksheet("Summary");
   sum.columns = [{ width: 32 }, { width: 22 }];
@@ -255,7 +255,7 @@ export async function boqPdfBlob(plan: Plan, marginRate = 0.25): Promise<Blob> {
 }
 
 // ------------------------------------------------------------------ referral image
-/** "Designed with Nightingale" PNG: the plan drawn small, the project name and a referral link. */
+/** "Designed with Arqzen" PNG: the plan drawn small, the project name and a referral link. */
 export async function referralPng(plan: Plan, code: string, render?: string): Promise<Blob> {
   const W = 1200, H = 630;
   const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
@@ -273,11 +273,11 @@ export async function referralPng(plan: Plan, code: string, render?: string): Pr
     for (const sg of wallSegments(plan)) { g.lineWidth = Math.max(2, sg.thick * s); g.beginPath(); g.moveTo(ox + sg.x1 * s, oy + sg.y1 * s); g.lineTo(ox + sg.x2 * s, oy + sg.y2 * s); g.stroke(); }
   }
   g.fillStyle = "#ff4fa3"; g.beginPath(); g.arc(80, 90, 18, 0, Math.PI * 2); g.fill();
-  g.fillStyle = "#fff"; g.font = "600 28px system-ui, sans-serif"; g.fillText("Nightingale", 110, 100);
+  g.fillStyle = "#fff"; g.font = "600 28px system-ui, sans-serif"; g.fillText("Arqzen", 110, 100);
   g.font = "700 54px system-ui, sans-serif"; wrap(g, plan.name, 60, 230, 500, 62);
   g.fillStyle = "#c9c9d6"; g.font = "400 24px system-ui, sans-serif";
   g.fillText(`${plan.rooms.length} rooms · ${Math.round(plan.rooms.reduce((a, r) => a + roomAreaSqft(r), 0))} sqft`, 60, 420);
-  g.fillStyle = "#ff8cc6"; g.font = "600 26px system-ui, sans-serif"; g.fillText("Designed with Nightingale", 60, 520);
+  g.fillStyle = "#ff8cc6"; g.font = "600 26px system-ui, sans-serif"; g.fillText("Designed with Arqzen", 60, 520);
   g.fillStyle = "#c9c9d6"; g.font = "400 20px system-ui, sans-serif"; g.fillText(`nightingale.ezyourlife.com/?ref=${code}`, 60, 556);
   return await new Promise<Blob>((res) => cv.toBlob((b) => res(b!), "image/png"));
 }

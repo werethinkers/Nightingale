@@ -17,7 +17,7 @@ export function sheetDataTag(r: Requirements) {
 export type ReadResult = { ok: true; requirements: Requirements } | { ok: false; error: string };
 
 const OLD = "This file was made before uploads were possible, so it doesn't carry your answers. Download the sheet again from a design and upload that one.";
-const NOT_OURS = "This doesn't look like a requirements sheet or project data file from Nightingale.";
+const NOT_OURS = "This doesn't look like a requirements sheet or project data file from Arqzen.";
 
 /** Read a downloaded sheet (HTML) or project data (JSON) back into requirements. */
 export function readRequirementsFile(text: string): ReadResult {
@@ -27,7 +27,7 @@ export function readRequirementsFile(text: string): ReadResult {
     try { raw = JSON.parse(t); } catch { return { ok: false, error: NOT_OURS }; }
   } else {
     const m = t.match(new RegExp(`<script[^>]*id=["']${SHEET_DATA_ID}["'][^>]*>([\\s\\S]*?)</script>`, "i"));
-    if (!m) return { ok: false, error: /Nightingale/.test(t) ? OLD : NOT_OURS };
+    if (!m) return { ok: false, error: /Arqzen|Nightingale/.test(t) ? OLD : NOT_OURS };
     try { raw = JSON.parse(m[1]); } catch { return { ok: false, error: NOT_OURS }; }
   }
   const o = raw as { format?: string; requirements?: unknown; source?: { format?: string; requirements?: unknown } } | null;

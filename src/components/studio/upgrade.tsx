@@ -29,7 +29,7 @@ export function useTier() {
         if (data.user) {
           // Lifetime premium — bypass Supabase plan check entirely
           if (LIFETIME_EMAILS.has(email)) { if (!off) setTier("firm"); return; }
-          // every Nightingale user gets a profile row (always created on Free; only payments change the plan)
+          // every Arqzen user gets a profile row (always created on Free; only payments change the plan)
           await supabase().from("ng_profiles").upsert({ id: data.user.id, plan: "free" }, { onConflict: "id", ignoreDuplicates: true });
           const { data: p } = await supabase().from("ng_profiles").select("plan,plan_expires_at").eq("id", data.user.id).maybeSingle();
           const live = p?.plan && (!p.plan_expires_at || new Date(p.plan_expires_at) > new Date());
@@ -66,7 +66,7 @@ export function UpgradeDialog({ open, onClose, feature, onUpgraded }: { open: bo
       const j = await call({ action: "order", tier, cycle });
       if (!window.Razorpay) await new Promise<void>((res, rej) => { const s = document.createElement("script"); s.src = "https://checkout.razorpay.com/v1/checkout.js"; s.onload = () => res(); s.onerror = () => rej(new Error("Could not load Razorpay")); document.body.appendChild(s); });
       new window.Razorpay!({
-        key: j.keyId, amount: j.amount, currency: j.currency, order_id: j.orderId, name: "Nightingale", description: `${TIERS[tier].name} · ${cycle}`, theme: { color: "#ec4899" },
+        key: j.keyId, amount: j.amount, currency: j.currency, order_id: j.orderId, name: "Arqzen", description: `${TIERS[tier].name} · ${cycle}`, theme: { color: "#ec4899" },
         prefill: { email: j.email },
         handler: async (resp: Record<string, string>) => {
           try { await call({ action: "verify", ...resp }); onUpgraded?.(tier); setMsg(`You're on ${TIERS[tier].name}. Thank you!`); }
@@ -76,7 +76,7 @@ export function UpgradeDialog({ open, onClose, feature, onUpgraded }: { open: bo
     } catch (e) { setMsg(e instanceof Error ? e.message : "Payment failed."); } finally { setBusy(null); }
   };
   return (
-    <Dialog open={open} onClose={onClose} title={feature ? `${FEATURE_LABEL[feature]} is on Pro` : "Upgrade Nightingale"} description="Prices in ₹, GST extra. Cancel any time." className="max-w-3xl">
+    <Dialog open={open} onClose={onClose} title={feature ? `${FEATURE_LABEL[feature]} is on Pro` : "Upgrade Arqzen"} description="Prices in ₹, GST extra. Cancel any time." className="max-w-3xl">
       <div className="mb-4 flex justify-center gap-1">
         {(["monthly", "yearly"] as const).map((c) => <button key={c} onClick={() => setCycle(c)} className={cn("rounded-full border px-4 py-1 text-xs capitalize", cycle === c ? "border-pink-500 bg-pink-500/15" : "border-border text-muted-foreground")}>{c}{c === "yearly" && " · 2 months free"}</button>)}
       </div>

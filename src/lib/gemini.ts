@@ -1,4 +1,4 @@
-// Gemini, kept switched off. Nightingale calls it only when both of these are set on the server:
+// Gemini, kept switched off. Arqzen calls it only when both of these are set on the server:
 //   GEMINI_API_KEY  – added by the owner in the hosting settings (never committed, never read from the database)
 //   USE_GEMINI=1    – turned on only when the owner says to use it
 // Nothing in the app calls askGemini yet; a feature that wants it must check geminiOn() first.

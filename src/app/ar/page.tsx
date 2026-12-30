@@ -24,7 +24,7 @@ export default function ARPage() {
   return (
     <div className="flex h-dvh flex-col">
       <header className="flex h-14 items-center gap-3 border-b border-border px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Nightingale</Link>
+        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Arqzen</Link>
         <span className="truncate text-sm text-muted-foreground">{plan?.name} · AR</span>
         <Button size="sm" variant="outline" className="ml-auto" asChild><Link href="/studio">Back to studio</Link></Button>
       </header>

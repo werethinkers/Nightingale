@@ -60,7 +60,7 @@ export function ShareView({ token }: { token: string }) {
   if (state.status === "loading") return <div className="grid min-h-dvh place-items-center text-muted-foreground"><Loader2 className="animate-spin" /></div>;
   if (state.status === "error") return (
     <div className="grid min-h-dvh place-items-center p-6 text-center">
-      <div className="max-w-sm space-y-3"><Logo className="mx-auto size-10" /><h1 className="text-xl font-semibold">Link not available</h1><p className="text-sm text-muted-foreground">{state.msg}</p><Button asChild><Link href="/">Go to Nightingale</Link></Button></div>
+      <div className="max-w-sm space-y-3"><Logo className="mx-auto size-10" /><h1 className="text-xl font-semibold">Link not available</h1><p className="text-sm text-muted-foreground">{state.msg}</p><Button asChild><Link href="/">Go to Arqzen</Link></Button></div>
     </div>
   );
 
@@ -94,7 +94,7 @@ export function ShareView({ token }: { token: string }) {
   return (
     <div className="flex h-dvh flex-col">
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> <span className="hidden sm:inline">Nightingale</span></Link>
+        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> <span className="hidden sm:inline">Arqzen</span></Link>
         <span className="text-muted-foreground">/</span>
         <h1 className="truncate font-medium" data-testid="share-name">{state.name}</h1>
         <Badge variant="outline" className="hidden capitalize sm:inline-flex">{role} view · Rev {plan.revision}</Badge>
@@ -184,7 +184,7 @@ export function ShareView({ token }: { token: string }) {
               )}
             </section>
           )}
-          <p className="text-[11px] text-muted-foreground">Link expires {new Date(state.expires).toLocaleDateString("en-IN", { dateStyle: "medium" })}. Designed with Nightingale.</p>
+          <p className="text-[11px] text-muted-foreground">Link expires {new Date(state.expires).toLocaleDateString("en-IN", { dateStyle: "medium" })}. Designed with Arqzen.</p>
         </aside>
       </div>
     </div>

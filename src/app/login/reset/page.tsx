@@ -29,7 +29,7 @@ export default function ResetPassword() {
   return (
     <div className="grid min-h-dvh place-items-center bg-grid p-6">
       <div className="w-full max-w-sm space-y-5 rounded-2xl border border-border bg-card/80 p-6 shadow-2xl backdrop-blur">
-        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-7" /> Nightingale</Link>
+        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-7" /> Arqzen</Link>
         <h1 className="text-xl font-semibold">Set a new password</h1>
         {signedIn === false ? (
           <p className="text-sm text-muted-foreground">This reset link has expired. <Link href="/login" className="text-primary hover:underline">Request a new one</Link>.</p>

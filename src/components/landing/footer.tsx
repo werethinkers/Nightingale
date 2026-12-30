@@ -5,7 +5,7 @@ import { Separator } from "@/components/ui/separator";
 import { Logo } from "@/components/logo";
 
 const links = [
-  { label: "Studio", href: "/studio" }, { label: "My projects", href: "/projects" }, { label: "Pricing", href: "/#pricing" }, { label: "How it works", href: "/#how" },
+  { label: "Make furniture", href: "/create" }, { label: "Studio", href: "/studio" }, { label: "My projects", href: "/projects" }, { label: "Pricing", href: "/#pricing" }, { label: "How it works", href: "/#how" },
   { label: "Sign in", href: "/login" }, { label: "EzyYourLife", href: "https://ezyourlife.com" }, { label: "Features", href: "/#features" }, { label: "Contact", href: "https://ezyourlife.com" },
 ];
 
@@ -21,7 +21,7 @@ export default function Footer() {
               <Button asChild className="h-auto rounded-full bg-accent px-6 py-3.5 hover:bg-accent/80"><Link href="/studio">Start designing</Link></Button>
             </div>
             <div className="md:col-span-1" />
-            {[links.slice(0, 4), links.slice(4)].map((col, i) => (
+            {[links.slice(0, 5), links.slice(5)].map((col, i) => (
               <div key={i} className="col-span-6 md:col-span-2">
                 <div className="flex flex-col gap-4">
                   {col.map((l) => <Link key={l.label} href={l.href} className="block text-base text-muted-foreground hover:text-primary">{l.label}</Link>)}
@@ -32,7 +32,7 @@ export default function Footer() {
           <div className="flex flex-col gap-6">
             <Separator />
             <div className="flex items-center justify-between gap-4">
-              <span className="flex items-center gap-2 text-sm text-muted-foreground"><Logo className="size-5" /> Nightingale, part of EzyYourLife</span>
+              <span className="flex items-center gap-2 text-sm text-muted-foreground"><Logo className="size-5" /> Arqzen, part of EzyYourLife</span>
               <p className="text-sm text-muted-foreground">© 2026 EzyYourLife</p>
             </div>
           </div>

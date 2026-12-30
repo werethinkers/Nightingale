@@ -1,7 +1,7 @@
 "use client";
 /* eslint-disable react-hooks/static-components -- Item is a render helper closing over the menu state; it holds no state of its own */
 // Outputs: plan PDF and DXF, BOQ (xlsx + PDF), shop drawings (PDF + DXF, blueprint/white, A1–A3),
-// UHD renders from 4 angles, fly-through video, the "Designed with Nightingale" image, and the whole
+// UHD renders from 4 angles, fly-through video, the "Designed with Arqzen" image, and the whole
 // project as a zip arranged floor → room.
 import * as React from "react";
 import { Download, FileArchive, FileSpreadsheet, FileText, Film, Image as ImageIcon, Lock, PenTool, Share } from "lucide-react";
@@ -79,7 +79,7 @@ export function ExportMenu({ open, onClose, tier, onGate, referralCode }: { open
         <Item k="render-2k" icon={ImageIcon} title="Renders · 2048 px" sub="4 angles with shadows" feature={null} onClick={() => run("render-2k", null, async () => { await need3d(); const { requestRenders } = await import("@/components/studio/plan-3d"); setRenders(await requestRenders(2048)); })} />
         <Item k="render-4k" icon={ImageIcon} title="Renders · 4096 px (UHD)" sub="4 angles for print and clients" feature="render-4k" onClick={() => run("render-4k", "render-4k", async () => { await need3d(); const { requestRenders } = await import("@/components/studio/plan-3d"); setRenders(await requestRenders(4096)); })} />
         <Item k="video" icon={Film} title="Fly-through video" sub="Walk through every room, WebM" feature="flythrough" onClick={() => run("video", "flythrough", async () => { await need3d(); const { requestFlythrough } = await import("@/components/studio/plan-3d"); const b = await requestFlythrough(); if (!b) throw new Error("This browser can't record video. Use Chrome or Edge."); setVideo(URL.createObjectURL(b)); })} />
-        <Item k="referral" icon={Share} title="“Designed with Nightingale” image" sub="1200 × 630 PNG for Instagram, LinkedIn, WhatsApp" feature={null} onClick={() => run("referral", null, async () => { const e = await ex(); e.download(await e.referralPng(plan, referralCode ?? "guest", renders[0]), "designed-with-nightingale.png"); if (referralCode) (await import("@/lib/supabase")).supabase().rpc("ng_log_referral", { p_code: referralCode, p_kind: "share" }).then(() => {}, () => {}); })} />
+        <Item k="referral" icon={Share} title="“Designed with Arqzen” image" sub="1200 × 630 PNG for Instagram, LinkedIn, WhatsApp" feature={null} onClick={() => run("referral", null, async () => { const e = await ex(); e.download(await e.referralPng(plan, referralCode ?? "guest", renders[0]), "designed-with-nightingale.png"); if (referralCode) (await import("@/lib/supabase")).supabase().rpc("ng_log_referral", { p_code: referralCode, p_kind: "share" }).then(() => {}, () => {}); })} />
       </div>
 
       <div className="mt-4 rounded-xl border border-border p-3" data-testid="shop-drawing">

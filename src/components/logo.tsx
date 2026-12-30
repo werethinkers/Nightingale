@@ -1,12 +1,11 @@
 import { cn } from "@/lib/utils";
+/** The Arqzen mark: an arch ("arq") with a still circle resting in it ("zen"). */
 export function Logo({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" className={cn("size-7", className)} aria-hidden="true">
-      <defs>
-        <linearGradient id="ng-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="hsl(254 89% 72%)" /><stop offset="1" stopColor="hsl(186 78% 48%)" /></linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="9" fill="url(#ng-g)" />
-      <path d="M9 22V10l14 12V10" fill="none" stroke="white" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      <rect width="32" height="32" rx="8" fill="#B4492D" />
+      <path d="M6.5 25V15.5a9.5 9.5 0 0 1 19 0V25h-5v-9.5a4.5 4.5 0 0 0-9 0V25Z" fill="#FBF4E8" />
+      <circle cx="16" cy="22.4" r="2.6" fill="#FBF4E8" />
     </svg>
   );
 }

@@ -1486,7 +1486,7 @@ function Review({ req: r, goTo, gen, setReq }: BodyProps) {
       <div className="rounded-xl border border-border bg-background/60 p-4"><QualityPicker /></div>
       <article className="rounded-xl border border-border bg-background/60 p-5" data-testid="requirements-doc">
         <header className="border-b border-border pb-4 text-center">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-primary">Nightingale · Design brief</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-primary">Arqzen · Design brief</p>
           <h4 className="mt-1 font-serif text-2xl tracking-tight">{r.name.trim() || "Home requirements"}</h4>
           <p className="mt-1 text-xs text-muted-foreground">{CREATING[r.creating].label} · {floorLabel(r.floors)} · {r.city} · {date}</p>
         </header>

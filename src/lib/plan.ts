@@ -1,4 +1,4 @@
-// Nightingale plan model v2. All lengths are millimetres, integer where possible.
+// Arqzen plan model v2. All lengths are millimetres, integer where possible.
 // Sheet coordinates: x grows east, y grows south (north is at the top of the drawing).
 import { MATERIAL_BY_ID, FLOOR_MATERIALS, PAINTS } from "./library";
 import { MM_PER_FT, SQFT_PER_SQM } from "./units";

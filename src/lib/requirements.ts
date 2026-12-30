@@ -878,7 +878,7 @@ export function requirementsText(r: Requirements, opts: { generated?: Generated 
     for (const note of s.notes ?? []) for (const [j, line] of wrap(note, WIDTH - 6).entries()) L.push(`  ${j ? "  " : "• "}${line}`);
     L.push("");
   });
-  L.push("─".repeat(WIDTH), ...wrap("Made with Nightingale. Rooms follow NBC 2016 minimum sizes. Check local bye-laws for setbacks, coverage and height before approval.", WIDTH), "");
+  L.push("─".repeat(WIDTH), ...wrap("Made with Arqzen. Rooms follow NBC 2016 minimum sizes. Check local bye-laws for setbacks, coverage and height before approval.", WIDTH), "");
   return L.join("\n");
 }
 

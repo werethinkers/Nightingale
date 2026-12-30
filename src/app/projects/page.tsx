@@ -49,7 +49,7 @@ export default function ProjectsPage() {
     setFirm(f as Firm | null);
     if (f) { const { data: m } = await sb.from("ng_firm_members").select("*").eq("firm_id", f.id).order("invited_at"); setMembers((m as Member[]) ?? []); }
   }, []);
-  React.useEffect(() => { document.title = "Projects · Nightingale"; loadLocal().then(setLocal); load(); }, [load]);
+  React.useEffect(() => { document.title = "Projects · Arqzen"; loadLocal().then(setLocal); load(); }, [load]);
 
   const del = async (id: string) => {
     if (!confirm("Delete this project from the cloud? This cannot be undone.")) return;
@@ -88,7 +88,7 @@ export default function ProjectsPage() {
   return (
     <div className="min-h-dvh">
       <header className="flex h-14 items-center gap-3 border-b border-border px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Nightingale</Link>
+        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Arqzen</Link>
         <Badge variant="outline" className="capitalize">{TIERS[tier].name}</Badge>
         <div className="ml-auto flex items-center gap-2">
           {isAdmin && <Button variant="outline" size="sm" asChild><Link href="/admin" data-testid="admin-link">Admin</Link></Button>}

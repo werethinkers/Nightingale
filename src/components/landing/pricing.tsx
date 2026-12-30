@@ -1,5 +1,5 @@
 "use client";
-// From 21st.dev: uiable/block-pricing-18 (prices in ₹, plans from the Nightingale blueprint).
+// From 21st.dev: uiable/block-pricing-18 (prices in ₹, plans from the Arqzen blueprint).
 import { useCallback, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";

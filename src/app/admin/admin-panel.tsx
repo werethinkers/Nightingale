@@ -54,7 +54,7 @@ export function AdminPanel() {
     if (error) { if (error.code === "42501" || /admins only/i.test(error.message)) return setState("denied"); setErr(error.message); return setState("error"); }
     setData(d as Overview); setState("ok");
   }, []);
-  React.useEffect(() => { document.title = "Admin · Nightingale"; load(); }, [load]);
+  React.useEffect(() => { document.title = "Admin · Arqzen"; load(); }, [load]);
 
   if (state !== "ok" || !data) return (
     <div className="grid min-h-dvh place-items-center p-6 text-center" data-testid="admin-gate">
@@ -81,7 +81,7 @@ export function AdminPanel() {
   return (
     <div className="min-h-dvh" data-testid="admin">
       <header className="flex h-14 items-center gap-3 border-b border-border px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Nightingale</Link>
+        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Arqzen</Link>
         <span className="rounded-full border border-pink-500/40 px-2 py-px text-xs text-pink-300">Admin</span>
         <div className="ml-auto flex gap-2">
           <Button variant="ghost" size="sm" onClick={load}><RefreshCw /> Refresh</Button>

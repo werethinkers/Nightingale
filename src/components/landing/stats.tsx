@@ -11,7 +11,7 @@ export default function Stats() {
   return (
     <div className="mx-auto max-w-5xl px-6 py-20">
       <h2 className="text-balance text-center text-4xl font-medium tracking-tight">Built for precision, priced for everyone</h2>
-      <p className="mt-3.5 text-center text-xl tracking-[-0.015em] text-muted-foreground sm:text-lg">If something is unclear, Nightingale asks you. It never guesses.</p>
+      <p className="mt-3.5 text-center text-xl tracking-[-0.015em] text-muted-foreground sm:text-lg">If something is unclear, Arqzen asks you. It never guesses.</p>
       <div className="mt-14 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
         {items.map((it) => (
           <div key={it.value} className="rounded-xl border border-border bg-muted p-6 py-7">

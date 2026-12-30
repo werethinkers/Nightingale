@@ -14,7 +14,7 @@ export default function PricingPage() {
   return (
     <div className="min-h-dvh">
       <header className="flex h-14 items-center gap-3 border-b border-border px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Nightingale</Link>
+        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Arqzen</Link>
         <span className="ml-auto text-sm text-muted-foreground">You&apos;re on <b className="text-foreground">{TIERS[tier].name}</b></span>
         <Button size="sm" onClick={() => setOpen(true)} data-testid="upgrade-open">Upgrade</Button>
       </header>

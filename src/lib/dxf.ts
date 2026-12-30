@@ -120,7 +120,7 @@ export function planToDxf(plan: Plan): string {
   const fp = plan.footprint ?? { x: 0, y: 0, w: plan.width, h: plan.height };
   d.dim("DIMENSIONS", fp.x, Y(fp.y + fp.h), fp.x + fp.w, Y(fp.y + fp.h), -900, `OVERALL ${Math.round(fp.w)} (${formatFtIn(fp.w)})`, 140);
   d.dim("DIMENSIONS", fp.x, Y(fp.y), fp.x, Y(fp.y + fp.h), -900, `OVERALL ${Math.round(fp.h)} (${formatFtIn(fp.h)})`, 140);
-  d.text("ANNOTATIONS", fp.x, Y(fp.y + fp.h) - 1600, 250, `${plan.name} - Rev ${plan.revision} - Nightingale - all dimensions in mm`);
+  d.text("ANNOTATIONS", fp.x, Y(fp.y + fp.h) - 1600, 250, `${plan.name} - Rev ${plan.revision} - Arqzen - all dimensions in mm`);
   return d.toString();
 }
 
@@ -186,9 +186,9 @@ export function shopDrawingDxf(f: Furniture, opts: { sheet?: SheetSize; project?
   const tb = { x: PW - m - 160 * S, y: m, w: 160 * S, h: 40 * S };
   d.rect("TITLE", tb.x, tb.y, tb.w, tb.h);
   d.text("TITLE", tb.x + 4 * S, tb.y + tb.h - 8 * S, 5 * S, `${c.code ?? ""} ${c.name}`.trim());
-  d.text("TITLE", tb.x + 4 * S, tb.y + tb.h - 16 * S, 3 * S, `${opts.project ?? "Nightingale project"} - Rev ${f.revision ?? opts.revision ?? "A"}`);
+  d.text("TITLE", tb.x + 4 * S, tb.y + tb.h - 16 * S, 3 * S, `${opts.project ?? "Arqzen project"} - Rev ${f.revision ?? opts.revision ?? "A"}`);
   d.text("TITLE", tb.x + 4 * S, tb.y + tb.h - 23 * S, 3 * S, `Scale 1:${S} on ${opts.sheet ?? "A2"} - mm - ${W} W x ${D} D x ${H} H`);
-  d.text("TITLE", tb.x + 4 * S, tb.y + 6 * S, 2.6 * S, "Drawn with Nightingale. Verify all dimensions on site.");
+  d.text("TITLE", tb.x + 4 * S, tb.y + 6 * S, 2.6 * S, "Drawn with Arqzen. Verify all dimensions on site.");
   return d.toString();
 }
 

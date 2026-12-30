@@ -1,5 +1,5 @@
 // Optional AI fallback for voice. Only runs when ANTHROPIC_API_KEY is set on the server.
-// It never edits the plan: it rewrites an unparsed sentence into Nightingale's command grammar,
+// It never edits the plan: it rewrites an unparsed sentence into Arqzen's command grammar,
 // and the browser runs that through the same deterministic parser (which still clarifies).
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";

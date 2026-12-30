@@ -142,7 +142,7 @@ export function requirementsHtml(r: Requirements, opts: { generated?: Generated 
 </style></head>
 <body><main>
   <header>
-    <div class="kicker">Nightingale · Design brief</div>
+    <div class="kicker">Arqzen · Design brief</div>
     <h1>${esc(title)}</h1>
     <div class="sub">${esc(`${CREATING[r.creating].label} · ${floorLabel(r.floors)} · ${r.city} · Prepared ${date}`)}</div>
     <div class="cards">${cards.filter(([, v]) => v).map(([k, v]) => `<div class="card"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>
@@ -150,7 +150,7 @@ export function requirementsHtml(r: Requirements, opts: { generated?: Generated 
   ${conflicts ? `<div class="alert"><b>${conflicts.groups?.length === 1 ? "1 conflict" : `${conflicts.groups?.length ?? 0} conflicts`} to settle</b> before the design goes ahead. <a href="#conflicts" onclick="document.getElementById('conflicts').open = true">See ${conflicts.groups?.length === 1 ? "it" : "them"} here</a>.</div>` : ""}
   ${body}
   ${plans}
-  <footer>Made with Nightingale. Rooms follow NBC 2016 minimum sizes. Check local bye-laws for setbacks, coverage and height before approval.<br>Accordion layout after patterns on 21st.dev.</footer>
+  <footer>Made with Arqzen. Rooms follow NBC 2016 minimum sizes. Check local bye-laws for setbacks, coverage and height before approval.<br>Accordion layout after patterns on 21st.dev.</footer>
 </main>
 <script>
   // printing shows every section; on screen one section opens at a time

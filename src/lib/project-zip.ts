@@ -57,7 +57,7 @@ export function roomDetails(plan: Plan, r: Room, level: string, marginRate = 0.2
  */
 export function projectEntries(levelsIn: Plan[], parts: ZipParts, extras: ZipExtras = {}): ZipEntry[] {
   const levels = levelsIn.length ? levelsIn : [];
-  const root = clean((levels[0]?.name ?? "Nightingale project").replace(/ · (Basement|(Ground|First|Second|Third|Fourth) floor)\b.*$/, "").replace(/ · /g, ", "));
+  const root = clean((levels[0]?.name ?? "Arqzen project").replace(/ · (Basement|(Ground|First|Second|Third|Fourth) floor)\b.*$/, "").replace(/ · /g, ", "));
   const m = extras.marginRate ?? 0.25;
   const out: ZipEntry[] = [];
   const ex = () => import("./exports");
@@ -114,7 +114,7 @@ export function projectEntries(levelsIn: Plan[], parts: ZipParts, extras: ZipExt
     ...(extras.requirements ? ["Requirements: the client's brief"] : []),
     "", "Each room folder has Room details.txt (size, area, finishes, doors and windows, furniture, lights, cost)" + (parts.shop ? ", a furniture list and shop drawings for each piece." : " and a furniture list."),
     ...(left.length ? ["", `Not included on this plan: ${left.join(", ")}.`] : []),
-    "", "Made with Nightingale. Verify all dimensions on site.",
+    "", "Made with Arqzen. Verify all dimensions on site.",
   ];
   out.unshift({ path: `${root}/00 Read me.txt`, make: () => readme.join("\r\n") + "\r\n" });
   return out;
@@ -126,6 +126,6 @@ export async function projectZip(levels: Plan[], parts: ZipParts, extras: ZipExt
   const files: ZipFile[] = [];
   for (const [i, e] of entries.entries()) { files.push({ path: e.path, data: await e.make() }); onStep?.(i + 1, entries.length); }
   const bytes = zipBytes(files);
-  const root = entries[0]?.path.split("/")[0] ?? "Nightingale project";
+  const root = entries[0]?.path.split("/")[0] ?? "Arqzen project";
   return { blob: new Blob([bytes as BlobPart], { type: "application/zip" }), name: `${root}.zip`, count: files.length };
 }

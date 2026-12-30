@@ -49,7 +49,7 @@ export function LoginForm() {
   return (
     <div className="grid min-h-dvh place-items-center bg-grid p-6">
       <div className="w-full max-w-sm space-y-6 rounded-2xl border border-border bg-card/80 p-6 shadow-2xl backdrop-blur">
-        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-7" /> Nightingale</Link>
+        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-7" /> Arqzen</Link>
         <div>
           <h1 className="text-xl font-semibold">{mode === "in" ? "Sign in" : "Create your account"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">Save projects to the cloud and open them on any device. The Studio works without an account.</p>

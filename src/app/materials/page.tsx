@@ -30,7 +30,7 @@ export default function MaterialsPage() {
   return (
     <div className="min-h-dvh">
       <header className="flex h-14 items-center gap-3 border-b border-border px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Nightingale</Link>
+        <Link href="/" className="flex items-center gap-2 font-semibold"><Logo className="size-6" /> Arqzen</Link>
         <span className="text-sm text-muted-foreground">Materials · {MATERIALS.length} swatches · {RUGS.length} rugs</span>
         <Button size="sm" className="ml-auto" asChild><Link href="/studio">Open studio</Link></Button>
       </header>

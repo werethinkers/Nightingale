@@ -19,7 +19,7 @@ export async function POST(req: Request) {
   const subject = b.data.kind === "approval" ? `Approved: ${share.name}` : `New comment on ${share.name}${b.data.on ? ` (${b.data.on})` : ""}`;
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    body: JSON.stringify({ from: process.env.NOTIFY_FROM ?? "Nightingale <onboarding@resend.dev>", to, subject, text: `${subject}\n\nOpen it: ${link}` }),
+    body: JSON.stringify({ from: process.env.NOTIFY_FROM ?? "Arqzen <onboarding@resend.dev>", to, subject, text: `${subject}\n\nOpen it: ${link}` }),
   });
   return Response.json({ sent: r.ok });
 }

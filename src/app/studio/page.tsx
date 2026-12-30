@@ -186,7 +186,7 @@ export default function StudioPage() {
       {/* The left part scrolls sideways on narrow screens; Export, Save, Options and Share stay pinned on the right so they never slide out of view. */}
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none]">
-        <Link href="/" className="flex items-center gap-2 pr-1"><Logo className="size-7" /><span className="hidden font-semibold xl:inline">Nightingale</span></Link>
+        <Link href="/" className="flex items-center gap-2 pr-1"><Logo className="size-7" /><span className="hidden font-semibold xl:inline">Arqzen</span></Link>
         <Input value={plan.name} onChange={(e) => s.update((p) => ({ ...p, name: e.target.value }), "Renamed")} className="hidden h-8 max-w-52 border-transparent bg-transparent font-medium hover:border-border sm:block" aria-label="Project name" />
         <span className="hidden rounded-md border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground md:inline" title="Revision">Rev {plan.revision}</span>
         <div className="mx-auto flex items-center rounded-lg border border-border p-0.5" role="tablist">

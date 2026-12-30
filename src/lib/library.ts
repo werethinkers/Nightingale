@@ -1,11 +1,11 @@
-// Nightingale material library: 200+ swatches across the blueprint's six categories
+// Arqzen material library: 200+ swatches across the blueprint's six categories
 // (wall paint, floor, ceiling, fabric, metal, stone) plus wood and an India collection,
 // and 40 procedural rug patterns.
 //
 // Prices are INDICATIVE metro-India installed rates (₹ per m², material + labour) as of
 // the date below. They are labelled as such everywhere in the UI. Brand-specific SKUs and
 // prices arrive through the catalogue API once supplier partnerships are signed; until then
-// `brand` is "Nightingale generic" so we never show a made-up brand price as real.
+// `brand` is "Arqzen generic" so we never show a made-up brand price as real.
 
 export const RATES_UPDATED = "2026-12-01";
 
@@ -32,7 +32,7 @@ export type Material = {
 const SQFT_PER_SQM = 10.7639;
 const sq = (lowSqft: number, highSqft: number): [number, number] => [Math.round(lowSqft * SQFT_PER_SQM), Math.round(highSqft * SQFT_PER_SQM)];
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-const GENERIC = "Nightingale generic";
+const GENERIC = "Arqzen generic";
 
 // ---- Wall paint: 60 colours. Putty + primer + 2 coats emulsion. -----------------------
 const PAINT_RATE = sq(22, 35);
@@ -263,7 +263,7 @@ export type Trade = "painting" | "flooring" | "carpentry" | "upholstery" | "poli
 export type RateCard = { city: string; labourPerHour: Record<Trade, number>; materialFactor: number; updated: string; source: string };
 const base: Record<Trade, number> = { painting: 110, flooring: 140, carpentry: 180, upholstery: 170, polish: 150, electrical: 160, civil: 120 };
 const card = (city: string, labourFactor: number, materialFactor: number): RateCard => ({
-  city, materialFactor, updated: RATES_UPDATED, source: "Nightingale indicative rate card",
+  city, materialFactor, updated: RATES_UPDATED, source: "Arqzen indicative rate card",
   labourPerHour: Object.fromEntries(Object.entries(base).map(([k, v]) => [k, Math.round(v * labourFactor)])) as Record<Trade, number>,
 });
 export const RATE_CARDS: RateCard[] = [

@@ -68,11 +68,11 @@ export default function Home() {
       <SiteHeader />
       <ReferralCapture />
       <Hero
-        badgeText="New: plan a whole home by voice, then walk through it in 3D"
+        badgeText="New: turn a furniture photo into workshop drawings"
         title={<>Design your home <span className="bg-gradient-to-r from-primary via-violet-300 to-accent bg-clip-text text-transparent">by talking to it</span></>}
         subtitle="Describe the home or answer a few questions and get an exact floor plan. Change rooms, walls and furniture by voice, see it in real 3D with a live cost, export DXF and BOQ, and get client approval on WhatsApp."
-        primaryAction={{ label: "Plan my home", href: "/studio?new=1" }}
-        secondaryAction={{ label: "Open the Studio", href: "/studio", icon: <Play className="size-3.5" /> }}
+        primaryAction={{ label: "Make furniture from a photo", href: "/create" }}
+        secondaryAction={{ label: "Plan a home", href: "/studio?new=1", icon: <Play className="size-3.5" /> }}
         footerNote="Free to try · No sign-up · Works in Chrome, Edge and Safari"
         previewContent={<HeroPreview />}
       />
